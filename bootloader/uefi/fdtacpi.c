@@ -34,6 +34,7 @@ DBG_DEFAULT_CHANNEL(WINDOWS);
 #define FDTACPI_SERIAL_16550                0x00
 #define FDTACPI_SERIAL_PL011                0x03
 #define FDTACPI_SERIAL_16550_WITH_GAS       0x12
+#define FDTACPI_SERIAL_SDM845_7_372MHZ      0x13
 #define FDTACPI_SPCR_GIC_INTERRUPT          0x08
 #define FDTACPI_SPCR_BAUD_115200            7
 #define FDTACPI_GAS_ACCESS_BYTE             1
@@ -160,6 +161,12 @@ static const CHAR *const FdtAcpiNs16550Compatible[] =
     NULL
 };
 
+static const CHAR *const FdtAcpiQcomGeniCompatible[] =
+{
+    "qcom,geni-debug-uart",
+    NULL
+};
+
 static
 BOOLEAN
 FdtAcpiIsCompatible(
@@ -283,20 +290,19 @@ FdtAcpiFindNode(
                                 FoundParent);
 }
 
-/* Only nodes whose bus addresses are CPU physical addresses can be described. */
+/* Entry Index of a node's "reg", as a CPU physical address. */
 static
 BOOLEAN
-FdtAcpiParentMapsOneToOne(
+FdtAcpiReadPhysicalReg(
     _In_ PFDTACPI_PLATFORM Platform,
-    _In_ ULONG Parent)
+    _In_ ULONG Node,
+    _In_ ULONG Parent,
+    _In_ ULONG Index,
+    _Out_ PULONGLONG Address,
+    _Out_ PULONGLONG Size)
 {
-    ULONG Length;
-
-    if (Parent == Platform->Root)
-        return TRUE;
-
-    /* TODO: translate addresses through a non-empty parent "ranges" */
-    return FdtGetProperty(&Platform->Fdt, Parent, "ranges", &Length) != NULL && Length == 0;
+    return FdtReadReg(&Platform->Fdt, Node, Parent, Index, Address, Size) &&
+           FdtTranslateAddress(&Platform->Fdt, Parent, Address);
 }
 
 static
@@ -407,7 +413,7 @@ FdtAcpiDescribeMsiFrames(
     {
         if (!FdtAcpiIsCompatible(&Platform->Fdt, Node, FdtAcpiGicV2mCompatible) ||
             !FdtAcpiIsEnabled(&Platform->Fdt, Node) ||
-            !FdtReadReg(&Platform->Fdt, Node, Platform->Gic, 0, &Base, &Size) ||
+            !FdtAcpiReadPhysicalReg(Platform, Node, Platform->Gic, 0, &Base, &Size) ||
             Base == 0)
         {
             continue;
@@ -434,8 +440,7 @@ FdtAcpiDescribeGic(
     ULONG Parent;
 
     if (!FdtAcpiLocateGic(Platform, &Parent) ||
-        !FdtAcpiParentMapsOneToOne(Platform, Parent) ||
-        !FdtReadReg(&Platform->Fdt, Platform->Gic, Parent, 0, &Platform->GicdBase, &Size))
+        !FdtAcpiReadPhysicalReg(Platform, Platform->Gic, Parent, 0, &Platform->GicdBase, &Size))
     {
         ERR("The device tree has no usable GIC\n");
         return FALSE;
@@ -446,14 +451,14 @@ FdtAcpiDescribeGic(
 
     if (Platform->GicVersion == 3)
     {
-        if (!FdtReadReg(&Platform->Fdt, Platform->Gic, Parent, 1, &Platform->GicrBase, &Platform->GicrLength))
+        if (!FdtAcpiReadPhysicalReg(Platform, Platform->Gic, Parent, 1, &Platform->GicrBase, &Platform->GicrLength))
             return FALSE;
 
         /* TODO: describe more than the first "#redistributor-regions" entry */
         return TRUE;
     }
 
-    if (!FdtReadReg(&Platform->Fdt, Platform->Gic, Parent, 1, &Platform->GiccBase, &Size))
+    if (!FdtAcpiReadPhysicalReg(Platform, Platform->Gic, Parent, 1, &Platform->GiccBase, &Size))
         return FALSE;
 
     FdtAcpiDescribeMsiFrames(Platform);
@@ -677,8 +682,7 @@ FdtAcpiDescribeUart(
     if (!Path || Length == 0 || Path[Length - 1] != '\0' ||
         !FdtResolvePath(&Platform->Fdt, Path, &Node, &Parent, NULL) ||
         Parent == FDT_NO_NODE || !FdtAcpiIsEnabled(&Platform->Fdt, Node) ||
-        !FdtAcpiParentMapsOneToOne(Platform, Parent) ||
-        !FdtReadReg(&Platform->Fdt, Node, Parent, 0, &Platform->UartBase, &Size))
+        !FdtAcpiReadPhysicalReg(Platform, Node, Parent, 0, &Platform->UartBase, &Size))
     {
         return;
     }
@@ -716,6 +720,12 @@ FdtAcpiDescribeUart(
             /* TODO: describe byte-wide registers at a stride, which no address structure expresses */
             return;
         }
+    }
+    else if (FdtAcpiIsCompatible(&Platform->Fdt, Node, FdtAcpiQcomGeniCompatible))
+    {
+        Platform->UartInterfaceType = FDTACPI_SERIAL_SDM845_7_372MHZ;
+        Platform->UartBitWidth = 32;
+        Platform->UartAccessSize = FDTACPI_GAS_ACCESS_DWORD;
     }
     else
     {
