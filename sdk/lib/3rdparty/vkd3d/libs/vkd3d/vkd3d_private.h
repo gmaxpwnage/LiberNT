@@ -123,14 +123,18 @@ struct vkd3d_vulkan_info
     bool EXT_debug_report;
 
     /* KHR device extensions */
+    bool KHR_buffer_device_address;
     bool KHR_dedicated_allocation;
     bool KHR_draw_indirect_count;
+    bool KHR_dynamic_rendering;
     bool KHR_get_memory_requirements2;
     bool KHR_image_format_list;
     bool KHR_maintenance3;
+    bool KHR_maintenance5;
     bool KHR_portability_subset;
     bool KHR_push_descriptor;
     bool KHR_sampler_mirror_clamp_to_edge;
+    bool KHR_sampler_ycbcr_conversion;
     bool KHR_timeline_semaphore;
     bool KHR_zero_initialize_workgroup_memory;
     /* EXT device extensions */
@@ -140,9 +144,14 @@ struct vkd3d_vulkan_info
     bool EXT_custom_border_color;
     bool EXT_debug_marker;
     bool EXT_depth_range_unrestricted;
+    bool EXT_external_memory_host;
     bool EXT_depth_clip_enable;
     bool EXT_descriptor_indexing;
     bool EXT_fragment_shader_interlock;
+    bool EXT_image_view_min_lod;
+    bool EXT_line_rasterization;
+    bool EXT_device_generated_commands;
+    bool EXT_extended_dynamic_state;
     bool EXT_mutable_descriptor_type;
     bool EXT_primitive_restart_index;
     bool EXT_robustness2;
@@ -162,6 +171,9 @@ struct vkd3d_vulkan_info
 
     bool uav_read_without_format;
 
+    VkPhysicalDeviceLineRasterizationFeaturesEXT line_features;
+    bool wide_lines;
+
     bool vertex_attrib_zero_divisor;
     unsigned int max_vertex_attrib_divisor;
 
@@ -173,6 +185,11 @@ struct vkd3d_vulkan_info
     bool sparse_residency_3d;
 
     VkPhysicalDeviceTexelBufferAlignmentPropertiesEXT texel_buffer_alignment_properties;
+    VkPhysicalDeviceDeviceGeneratedCommandsPropertiesEXT generated_commands_properties;
+
+    /* The driver takes a VkPipelineCoverageReductionStateCreateInfoNV for rasterizing at any
+     * sample count, whatever the attachments have. */
+    bool mixed_samples;
 
     unsigned int shader_extension_count;
     enum vkd3d_shader_spirv_extension shader_extensions[VKD3D_MAX_SHADER_EXTENSIONS];
@@ -280,6 +297,9 @@ D3D12_GPU_VIRTUAL_ADDRESS vkd3d_gpu_va_allocator_allocate(struct vkd3d_gpu_va_al
         size_t alignment, uint64_t size, void *ptr);
 void *vkd3d_gpu_va_allocator_dereference(struct vkd3d_gpu_va_allocator *allocator, D3D12_GPU_VIRTUAL_ADDRESS address);
 void vkd3d_gpu_va_allocator_free(struct vkd3d_gpu_va_allocator *allocator, D3D12_GPU_VIRTUAL_ADDRESS address);
+bool vkd3d_gpu_va_get_slab(D3D12_GPU_VIRTUAL_ADDRESS address, size_t *index);
+
+#define VKD3D_VA_SLAB_COUNT (64 * 1024)
 
 struct vkd3d_render_pass_key
 {
@@ -428,11 +448,14 @@ struct d3d12_fence
 
     VkFence old_vk_fences[VKD3D_MAX_VK_SYNC_OBJECTS];
 
+
+    struct list device_entry;
     struct d3d12_device *device;
 
     struct vkd3d_private_store private_store;
 };
 
+void d3d12_fence_complete_all_locked(struct d3d12_fence *fence);
 bool d3d12_fence_add_waiting_event(struct d3d12_fence *fence,
         HANDLE event, PFN_vkd3d_signal_event signal, uint64_t value);
 HRESULT d3d12_fence_create(struct d3d12_device *device, uint64_t initial_value,
@@ -509,6 +532,7 @@ struct d3d12_resource
     const struct vkd3d_format *format;
 
     D3D12_GPU_VIRTUAL_ADDRESS gpu_address;
+    VkDeviceAddress vk_address;
     union
     {
         VkBuffer vk_buffer;
@@ -638,6 +662,7 @@ struct vkd3d_texture_view_desc
     const struct vkd3d_format *format;
     unsigned int miplevel_idx;
     unsigned int miplevel_count;
+    float min_lod;
     unsigned int layer_idx;
     unsigned int layer_count;
     VkImageAspectFlags vk_image_aspect;
@@ -905,6 +930,9 @@ struct d3d12_query_heap
     ID3D12QueryHeap ID3D12QueryHeap_iface;
     unsigned int refcount;
 
+    D3D12_QUERY_HEAP_TYPE type;
+    unsigned int count;
+
     VkQueryPool vk_query_pool;
 
     struct d3d12_device *device;
@@ -972,11 +1000,19 @@ struct d3d12_root_descriptor
     uint32_t binding;
 };
 
+/* A descriptor which the shaders read through its address, see
+ * d3d12_root_signature_get_indirect(). */
+struct d3d12_root_address
+{
+    uint32_t offset;
+};
+
 struct d3d12_root_parameter
 {
     D3D12_ROOT_PARAMETER_TYPE parameter_type;
     union
     {
+        struct d3d12_root_address address;
         struct d3d12_root_constant constant;
         struct d3d12_root_descriptor descriptor;
         struct d3d12_root_descriptor_table descriptor_table;
@@ -1013,7 +1049,7 @@ struct d3d12_root_signature
     uint32_t main_set;
 
     uint64_t descriptor_table_mask;
-    uint32_t push_descriptor_mask;
+    uint64_t push_descriptor_mask;
 
     D3D12_ROOT_SIGNATURE_FLAGS flags;
 
@@ -1031,6 +1067,11 @@ struct d3d12_root_signature
 
     unsigned int root_descriptor_count;
 
+    unsigned int root_address_count;
+    struct vkd3d_shader_root_address *root_addresses;
+    /* The same signature with addresses in place of root descriptors. */
+    struct d3d12_root_signature *indirect;
+
     unsigned int push_constant_range_count;
     /* Only a single push constant range may include the same stage in Vulkan. */
     VkPushConstantRange push_constant_ranges[D3D12_SHADER_VISIBILITY_PIXEL + 1];
@@ -1044,7 +1085,8 @@ struct d3d12_root_signature
 };
 
 HRESULT d3d12_root_signature_create(struct d3d12_device *device, const void *bytecode,
-        size_t bytecode_length, struct d3d12_root_signature **root_signature);
+        size_t bytecode_length, bool root_addresses, struct d3d12_root_signature **root_signature);
+struct d3d12_root_signature *d3d12_root_signature_get_indirect(struct d3d12_root_signature *root_signature);
 struct d3d12_root_signature *unsafe_impl_from_ID3D12RootSignature(ID3D12RootSignature *iface);
 
 int vkd3d_parse_root_signature_v_1_0(const struct vkd3d_shader_code *dxbc,
@@ -1071,13 +1113,19 @@ struct d3d12_graphics_pipeline_state
     VkRenderPass render_pass;
 
     D3D12_INDEX_BUFFER_STRIP_CUT_VALUE index_buffer_strip_cut_value;
+    bool dynamic_strip_cut_value;
+    bool dynamic_depth_bias;
+    float depth_bias[3];
     VkPipelineRasterizationStateCreateInfo rs_desc;
     VkPipelineMultisampleStateCreateInfo ms_desc;
+    VkPipelineCoverageReductionStateCreateInfoNV coverage_reduction;
+    VkSampleCountFlagBits target_samples;
     VkPipelineDepthStencilStateCreateInfo ds_desc;
 
     VkSampleMask sample_mask[2];
     VkPipelineRasterizationDepthClipStateCreateInfoEXT rs_depth_clip_info;
     VkPipelineRasterizationStateStreamCreateInfoEXT rs_stream_info;
+    VkPipelineRasterizationLineStateCreateInfoEXT rs_line_info;
 
     const struct d3d12_root_signature *root_signature;
 
@@ -1125,6 +1173,12 @@ struct d3d12_pipeline_state
     ID3D12RootSignature *implicit_root_signature;
     struct d3d12_device *device;
     uint8_t hash[16];
+
+    /* The same pipeline for generated commands, which can change root
+     * descriptors and vertex strides, and what is needed to create it. */
+    struct d3d12_pipeline_state *indirect;
+    struct d3d12_pipeline_state_desc *indirect_desc;
+    bool is_indirect;
 
     struct vkd3d_private_store private_store;
 };
@@ -1183,7 +1237,11 @@ struct d3d12_pipeline_state_desc
     uint8_t back_stencil_write_mask;
     bool float_depth_bias;
     float depth_bias;
+    /* Set for the pipeline of generated commands. */
+    D3D12_SHADER_BYTECODE indirect_root_signature;
 };
+
+struct d3d12_pipeline_state *d3d12_pipeline_state_get_indirect(struct d3d12_pipeline_state *state);
 
 HRESULT d3d12_pipeline_state_create_compute(struct d3d12_device *device,
         const D3D12_COMPUTE_PIPELINE_STATE_DESC *desc, struct d3d12_pipeline_state **state);
@@ -1195,7 +1253,8 @@ HRESULT d3d12_pipeline_library_create(struct d3d12_device *device, const void *b
         REFIID iid, void **library);
 VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_state *state,
         D3D12_PRIMITIVE_TOPOLOGY topology, const uint32_t *strides, VkFormat dsv_format,
-        DXGI_FORMAT index_buffer_format, VkRenderPass *vk_render_pass);
+        DXGI_FORMAT index_buffer_format, D3D12_INDEX_BUFFER_STRIP_CUT_VALUE strip_cut_value,
+        VkRenderPass *vk_render_pass);
 struct d3d12_pipeline_state *unsafe_impl_from_ID3D12PipelineState(ID3D12PipelineState *iface);
 
 struct vkd3d_buffer
@@ -1221,6 +1280,7 @@ struct d3d12_command_allocator
 {
     ID3D12CommandAllocator ID3D12CommandAllocator_iface;
     unsigned int refcount;
+    unsigned int internal_refcount;
 
     D3D12_COMMAND_LIST_TYPE type;
     VkQueueFlags vk_queue_flags;
@@ -1253,6 +1313,10 @@ struct d3d12_command_allocator
     struct vkd3d_buffer *transfer_buffers;
     size_t transfer_buffers_size;
     size_t transfer_buffer_count;
+
+    /* The rest of a transfer buffer, for translated indirect arguments. */
+    VkDeviceAddress argument_space;
+    VkDeviceSize argument_space_size;
 
     VkCommandBuffer *command_buffers;
     size_t command_buffers_size;
@@ -1306,14 +1370,17 @@ struct vkd3d_pipeline_bindings
     bool uav_counters_dirty;
 
     /* Needed when VK_KHR_push_descriptor is not available. */
-    struct vkd3d_push_descriptor push_descriptors[D3D12_MAX_ROOT_COST / 2];
-    uint32_t push_descriptor_dirty_mask;
-    uint32_t push_descriptor_active_mask;
-    uint32_t push_descriptor_pushed_mask;
+    struct vkd3d_push_descriptor push_descriptors[D3D12_MAX_ROOT_COST];
+    uint64_t push_descriptor_dirty_mask;
+    uint64_t push_descriptor_active_mask;
+    uint64_t push_descriptor_pushed_mask;
 
     uint32_t root_constants[D3D12_MAX_ROOT_COST];
     VkShaderStageFlags root_constant_stages[D3D12_MAX_ROOT_COST];
     uint64_t root_constant_sequence[D3D12_MAX_ROOT_COST];
+
+    /* Root descriptors for the pipelines of generated commands. */
+    VkDeviceAddress root_addresses[D3D12_MAX_ROOT_COST];
 };
 
 enum vkd3d_pipeline_bind_point
@@ -1357,8 +1424,11 @@ enum d3d12_bundle_command_type
     VKD3D_BUNDLE_SET_GRAPHICS_ROOT_UAV,
     VKD3D_BUNDLE_IA_SET_INDEX_BUFFER,
     VKD3D_BUNDLE_IA_SET_VERTEX_BUFFERS,
-    VKD3D_BUNDLE_SET_DESCRIPTOR_HEAPS,
+    VKD3D_BUNDLE_OM_SET_DEPTH_BOUNDS,
     VKD3D_BUNDLE_EXECUTE_INDIRECT,
+    VKD3D_BUNDLE_WRITE_BUFFER_IMMEDIATE,
+    VKD3D_BUNDLE_RS_SET_DEPTH_BIAS,
+    VKD3D_BUNDLE_IA_SET_INDEX_BUFFER_STRIP_CUT_VALUE,
 };
 
 struct d3d12_bundle_command
@@ -1400,10 +1470,13 @@ struct d3d12_command_list
     VkQueueFlags vk_queue_flags;
 
     bool is_recording;
-    bool is_valid;
+    HRESULT error;
     VkCommandBuffer vk_command_buffer;
 
     uint32_t strides[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    VkBuffer vertex_buffers[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    VkDeviceSize vertex_offsets[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
+    VkDeviceSize vertex_sizes[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
     D3D12_PRIMITIVE_TOPOLOGY primitive_topology;
 
     DXGI_FORMAT index_buffer_format;
@@ -1424,6 +1497,9 @@ struct d3d12_command_list
 
     bool xfb_enabled;
     bool has_depth_bounds;
+    bool has_depth_bias;
+    float depth_bias[3];
+    D3D12_INDEX_BUFFER_STRIP_CUT_VALUE strip_cut_value;
     bool is_predicated;
     VkBuffer predicate_vk_buffer;
     VkConditionalRenderingFlagsEXT predicate_flags;
@@ -1450,16 +1526,25 @@ struct d3d12_command_list
     {
         ID3D12Resource *dst;
         UINT dst_sub_resource_idx;
+        UINT dst_x, dst_y;
         ID3D12Resource *src;
         UINT src_sub_resource_idx;
+        D3D12_RECT src_rect;
         DXGI_FORMAT format;
+        D3D12_RESOLVE_MODE mode;
     } pass_resolves[D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT + 2];
     unsigned int pass_resolve_count;
+    D3D12_RENDER_PASS_FLAGS pass_flags;
+    bool pass_open;
+    bool pass_suspended;
+    bool pass_resumed;
+
+    unsigned int open_queries;
+    ID3D12DescriptorHeap *bound_heaps[D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER + 1];
 
     struct d3d12_bundle_command *bundle_commands;
     size_t bundle_command_count;
     size_t bundle_commands_size;
-    bool call_rejected;
 
     struct vkd3d_private_store private_store;
     struct vkd3d_dred_list *dred;
@@ -1610,6 +1695,8 @@ HRESULT d3d12_command_queue_create(struct d3d12_device *device,
         const D3D12_COMMAND_QUEUE_DESC *desc, struct d3d12_command_queue **queue);
 
 /* ID3D12CommandSignature */
+#define VKD3D_MAX_INDIRECT_ARG_DWORDS 256
+
 struct d3d12_command_signature
 {
     ID3D12CommandSignature ID3D12CommandSignature_iface;
@@ -1618,6 +1705,14 @@ struct d3d12_command_signature
 
     D3D12_COMMAND_SIGNATURE_DESC desc;
     ID3D12RootSignature *root_signature;
+
+    /* Created by the first use which needs generated commands. */
+    VkIndirectCommandsLayoutEXT vk_layout;
+    uint32_t vk_stride;
+    /* The arguments contain addresses; without them no translation is necessary. */
+    bool translate;
+    uint32_t address_mask[VKD3D_MAX_INDIRECT_ARG_DWORDS / 32];
+    uint32_t view_mask[VKD3D_MAX_INDIRECT_ARG_DWORDS / 32];
 
     struct d3d12_device *device;
 
@@ -1637,6 +1732,9 @@ struct vkd3d_null_resources
     VkBuffer vk_storage_buffer;
     VkDeviceMemory vk_storage_buffer_memory;
 
+    VkBuffer vk_so_buffer;
+    VkDeviceMemory vk_so_buffer_memory;
+
     VkImage vk_2d_image;
     VkDeviceMemory vk_2d_image_memory;
 
@@ -1646,6 +1744,24 @@ struct vkd3d_null_resources
 
 HRESULT vkd3d_init_null_resources(struct vkd3d_null_resources *null_resources, struct d3d12_device *device);
 void vkd3d_destroy_null_resources(struct vkd3d_null_resources *null_resources, struct d3d12_device *device);
+
+/* The Vulkan addresses of all buffers, for shaders which translate the
+ * addresses that an application wrote into an argument buffer. */
+struct vkd3d_address_table
+{
+    VkBuffer vk_buffer;
+    VkDeviceMemory vk_memory;
+    uint64_t *map;
+
+    VkDeviceAddress vk_address;
+    /* For null descriptors. Behind the table. */
+    VkDeviceSize zero_offset;
+    VkDeviceSize zero_size;
+    VkDeviceAddress vk_zero_address;
+};
+
+HRESULT vkd3d_address_table_init(struct vkd3d_address_table *table, struct d3d12_device *device);
+void vkd3d_address_table_cleanup(struct vkd3d_address_table *table, struct d3d12_device *device);
 
 struct vkd3d_format_compatibility_list
 {
@@ -1661,6 +1777,23 @@ struct vkd3d_uav_clear_args
     VkExtent2D extent;
 };
 
+/* Arguments of cs_indirect_args_code. */
+struct vkd3d_indirect_args_info
+{
+    VkDeviceAddress src;
+    VkDeviceAddress table;
+    VkDeviceAddress dst;
+    uint64_t padding;
+    /* These are in a constant buffer. */
+    VkDeviceAddress null_address;
+    uint32_t src_stride;
+    uint32_t dword_count;
+    uint32_t address_mask[VKD3D_MAX_INDIRECT_ARG_DWORDS / 32];
+    uint32_t view_mask[VKD3D_MAX_INDIRECT_ARG_DWORDS / 32];
+};
+
+STATIC_ASSERT(sizeof(struct vkd3d_indirect_args_info) == 112);
+
 struct vkd3d_uav_clear_pipelines
 {
     VkPipeline buffer;
@@ -1675,15 +1808,24 @@ struct vkd3d_uav_clear_state
 {
     VkDescriptorSetLayout vk_set_layout_buffer;
     VkDescriptorSetLayout vk_set_layout_image;
+    VkDescriptorSetLayout vk_set_layout_sampled;
 
     VkPipelineLayout vk_pipeline_layout_buffer;
     VkPipelineLayout vk_pipeline_layout_image;
+    VkPipelineLayout vk_pipeline_layout_resolve;
+    VkPipelineLayout vk_pipeline_layout_address;
 
     struct vkd3d_uav_clear_pipelines pipelines_float;
     struct vkd3d_uav_clear_pipelines pipelines_uint;
 
     VkPipeline predicate_latch;
     VkPipeline predicate_copy;
+
+    VkPipeline resolve_float;
+    VkPipeline resolve_uint;
+    VkPipeline resolve_sint;
+
+    VkPipeline indirect_args;
 
     struct vkd3d_mutex pipeline_mutex;
 };
@@ -1718,6 +1860,8 @@ struct d3d12_device
     D3D12_DRED_ENABLEMENT dred_page_fault;
     unsigned int refcount;
     struct vkd3d_mutex dred_mutex;
+    struct vkd3d_mutex fences_mutex;
+    struct list fences;
     struct vkd3d_mutex root_signature_cache_mutex;
     struct d3d12_root_signature *root_signature_cache;
     struct vkd3d_dred_list *dred_lists;
@@ -1733,6 +1877,8 @@ struct d3d12_device
     enum vkd3d_shader_spirv_environment environment;
 
     struct vkd3d_gpu_va_allocator gpu_va_allocator;
+    struct vkd3d_address_table address_table;
+    struct vkd3d_mutex indirect_mutex;
 
     struct vkd3d_desc_object_cache view_desc_cache;
     struct vkd3d_desc_object_cache cbuffer_desc_cache;
@@ -1799,6 +1945,7 @@ HRESULT d3d12_device_create(struct vkd3d_instance *instance,
         const struct vkd3d_device_create_info *create_info, struct d3d12_device **device);
 struct vkd3d_queue *d3d12_device_get_vkd3d_queue(struct d3d12_device *device, D3D12_COMMAND_LIST_TYPE type);
 bool d3d12_device_is_uma(struct d3d12_device *device, bool *coherent);
+void d3d12_device_check_lost(struct d3d12_device *device, VkResult vr);
 void d3d12_device_mark_as_removed(struct d3d12_device *device, HRESULT reason,
         const char *message, ...) VKD3D_PRINTF_FUNC(3, 4);
 struct d3d12_device *unsafe_impl_from_ID3D12Device14(ID3D12Device14 *iface);
@@ -1863,6 +2010,17 @@ static inline bool vkd3d_format_is_compressed(const struct vkd3d_format *format)
     return format->block_byte_count != 1;
 }
 
+/* Counts the planes of the image, which D3D12 does not show for DXGI_FORMAT_420_OPAQUE. */
+static inline unsigned int vkd3d_format_get_vk_plane_count(const struct vkd3d_format *format)
+{
+    return format->vk_format == VK_FORMAT_G8_B8R8_2PLANE_420_UNORM ? 2 : 1;
+}
+
+static inline unsigned int vkd3d_format_get_vk_block_width(const struct vkd3d_format *format)
+{
+    return format->dxgi_format == DXGI_FORMAT_YUY2 ? 1 : format->block_width;
+}
+
 void vkd3d_format_copy_data(const struct vkd3d_format *format, const uint8_t *src,
         unsigned int src_row_pitch, unsigned int src_slice_pitch, uint8_t *dst, unsigned int dst_row_pitch,
         unsigned int dst_slice_pitch, unsigned int w, unsigned int h, unsigned int d);
@@ -1870,6 +2028,11 @@ void vkd3d_format_copy_data(const struct vkd3d_format *format, const uint8_t *sr
 const struct vkd3d_format *vkd3d_get_format(const struct d3d12_device *device,
         DXGI_FORMAT dxgi_format, bool depth_stencil);
 const struct vkd3d_format *vkd3d_find_uint_format(const struct d3d12_device *device, DXGI_FORMAT dxgi_format);
+DXGI_FORMAT vkd3d_get_format_family(DXGI_FORMAT dxgi_format);
+bool vkd3d_get_srgb_pair(VkFormat vk_format, VkFormat pair[2]);
+bool vkd3d_formats_are_copyable(const struct vkd3d_format *a, const struct vkd3d_format *b);
+VkImageAspectFlags vk_image_aspect_flags_from_d3d12_plane_slice(const struct vkd3d_format *format,
+        unsigned int plane_slice);
 
 HRESULT vkd3d_init_format_info(struct d3d12_device *device);
 void vkd3d_cleanup_format_info(struct d3d12_device *device);

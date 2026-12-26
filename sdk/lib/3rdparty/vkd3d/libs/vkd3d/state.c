@@ -22,7 +22,9 @@
 #include "vkd3d_shaders.h"
 #include "vkd3d_shader_utils.h"
 #include "vkd3d_blob.h"
+#include <math.h>
 #include <dxgi.h>
+#include "d3d12shader.h"
 
 /* ID3D12RootSignature */
 static inline struct d3d12_root_signature *impl_from_ID3D12RootSignature(ID3D12RootSignature *iface)
@@ -99,6 +101,7 @@ static void d3d12_root_signature_cleanup(struct d3d12_root_signature *root_signa
     vkd3d_free(root_signature->uav_counter_offsets);
     if (root_signature->root_constants)
         vkd3d_free(root_signature->root_constants);
+    vkd3d_free(root_signature->root_addresses);
 
     for (i = 0; i < root_signature->static_sampler_count; ++i)
     {
@@ -130,6 +133,8 @@ static ULONG STDMETHODCALLTYPE d3d12_root_signature_Release(ID3D12RootSignature 
             break;
         }
         vkd3d_mutex_unlock(&device->root_signature_cache_mutex);
+        if (root_signature->indirect)
+            d3d12_root_signature_Release(&root_signature->indirect->ID3D12RootSignature_iface);
         vkd3d_free(root_signature->cache_blob);
         vkd3d_private_store_destroy(&root_signature->private_store);
         d3d12_root_signature_cleanup(root_signature, device);
@@ -705,6 +710,53 @@ static HRESULT d3d12_root_signature_init_push_constants(struct d3d12_root_signat
     }
 
     *push_constant_range_count = push_constant_count;
+
+    return S_OK;
+}
+
+/* The addresses follow the root constants. */
+static HRESULT d3d12_root_signature_init_root_addresses(struct d3d12_root_signature *root_signature,
+        const D3D12_ROOT_SIGNATURE_DESC *desc)
+{
+    VkPushConstantRange *range = &root_signature->push_constant_ranges[D3D12_SHADER_VISIBILITY_ALL];
+    unsigned int i;
+
+    if (!root_signature->root_address_count)
+        return S_OK;
+
+    if (!(root_signature->root_addresses = vkd3d_calloc(root_signature->root_address_count,
+            sizeof(*root_signature->root_addresses))))
+        return E_OUTOFMEMORY;
+
+    if (!root_signature->push_constant_range_count)
+    {
+        root_signature->push_constant_range_count = 1;
+        range->stageFlags = VK_SHADER_STAGE_ALL;
+    }
+
+    root_signature->root_address_count = 0;
+    for (i = 0; i < desc->NumParameters; ++i)
+    {
+        const D3D12_ROOT_PARAMETER *p = &desc->pParameters[i];
+        struct vkd3d_shader_root_address *address;
+
+        if (p->ParameterType != D3D12_ROOT_PARAMETER_TYPE_CBV
+                && p->ParameterType != D3D12_ROOT_PARAMETER_TYPE_SRV
+                && p->ParameterType != D3D12_ROOT_PARAMETER_TYPE_UAV)
+            continue;
+
+        root_signature->parameters[i].parameter_type = p->ParameterType;
+        root_signature->parameters[i].u.address.offset = range->size;
+
+        address = &root_signature->root_addresses[root_signature->root_address_count++];
+        address->type = vkd3d_descriptor_type_from_d3d12_root_parameter_type(p->ParameterType);
+        address->register_space = p->u.Descriptor.RegisterSpace;
+        address->register_index = p->u.Descriptor.ShaderRegister;
+        address->shader_visibility = vkd3d_shader_visibility_from_d3d12(p->ShaderVisibility);
+        address->offset = range->size;
+
+        range->size += sizeof(VkDeviceAddress);
+    }
 
     return S_OK;
 }
@@ -1368,7 +1420,7 @@ static HRESULT d3d12_root_signature_init_root_descriptors(struct d3d12_root_sign
                 && p->ParameterType != D3D12_ROOT_PARAMETER_TYPE_UAV)
             continue;
 
-        root_signature->push_descriptor_mask |= 1u << i;
+        root_signature->push_descriptor_mask |= (uint64_t)1 << i;
 
         descriptor_type = vkd3d_descriptor_type_from_d3d12_root_parameter_type(p->ParameterType);
         if (!(array = d3d12_root_signature_vk_binding_array_for_type(root_signature, descriptor_type, context)))
@@ -1631,7 +1683,8 @@ static unsigned int d3d12_root_signature_copy_descriptor_set_layouts(const struc
 }
 
 static HRESULT d3d12_root_signature_init(struct d3d12_root_signature *root_signature,
-        struct d3d12_device *device, const D3D12_ROOT_SIGNATURE_DESC *desc, const D3D12_SAMPLER_FLAGS *sampler_flags)
+        struct d3d12_device *device, const D3D12_ROOT_SIGNATURE_DESC *desc, const D3D12_SAMPLER_FLAGS *sampler_flags,
+        bool root_addresses)
 {
     VkDescriptorSetLayout vk_layouts[VKD3D_MAX_DESCRIPTOR_SETS];
     const struct vkd3d_vulkan_info *vk_info = &device->vk_info;
@@ -1674,6 +1727,12 @@ static HRESULT d3d12_root_signature_init(struct d3d12_root_signature *root_signa
     root_signature->uav_mapping_count = info.uav_range_count;
     root_signature->static_sampler_count = desc->NumStaticSamplers;
     root_signature->root_descriptor_count = info.root_descriptor_count;
+    if (root_addresses)
+    {
+        root_signature->root_address_count = info.root_descriptor_count;
+        root_signature->root_descriptor_count = 0;
+        root_signature->binding_count -= info.root_descriptor_count;
+    }
     root_signature->use_descriptor_arrays = device->vk_info.EXT_descriptor_indexing;
     root_signature->descriptor_table_count = 0;
 
@@ -1705,13 +1764,15 @@ static HRESULT d3d12_root_signature_init(struct d3d12_root_signature *root_signa
 
     context.use_vk_heaps = use_vk_heaps;
     context.push_descriptor = vk_info->KHR_push_descriptor;
-    if (FAILED(hr = d3d12_root_signature_init_root_descriptors(root_signature, desc, &context)))
+    if (!root_addresses && FAILED(hr = d3d12_root_signature_init_root_descriptors(root_signature, desc, &context)))
         goto fail;
     root_signature->main_set = context.root_descriptor_set && context.push_descriptor;
     context.push_descriptor = false;
 
     if (FAILED(hr = d3d12_root_signature_init_push_constants(root_signature, desc,
             root_signature->push_constant_ranges, &root_signature->push_constant_range_count)))
+        goto fail;
+    if (root_addresses && FAILED(hr = d3d12_root_signature_init_root_addresses(root_signature, desc)))
         goto fail;
 
     context.static_samplers = true;
@@ -1724,6 +1785,12 @@ static HRESULT d3d12_root_signature_init(struct d3d12_root_signature *root_signa
         goto fail;
     if (use_vk_heaps)
         d3d12_root_signature_init_descriptor_table_push_constants(root_signature, &context);
+    if (root_addresses && root_signature->push_constant_ranges[0].size
+            > device->vk_info.device_limits.maxPushConstantsSize)
+    {
+        hr = E_NOTIMPL;
+        goto fail;
+    }
 
     if (FAILED(hr = d3d12_root_signature_create_descriptor_set_layouts(root_signature, &context)))
         goto fail;
@@ -2033,7 +2100,7 @@ static HRESULT d3d12_pipeline_library_check_cached(struct d3d12_device *device,
 }
 
 HRESULT d3d12_root_signature_create(struct d3d12_device *device,
-        const void *bytecode, size_t bytecode_length, struct d3d12_root_signature **root_signature)
+        const void *bytecode, size_t bytecode_length, bool root_addresses, struct d3d12_root_signature **root_signature)
 {
     const struct vkd3d_shader_code dxbc = {bytecode, bytecode_length};
     union
@@ -2109,7 +2176,8 @@ HRESULT d3d12_root_signature_create(struct d3d12_device *device,
         return E_OUTOFMEMORY;
     }
 
-    hr = d3d12_root_signature_init(object, device, &root_signature_desc.d3d12.u.Desc_1_0, sampler_flags);
+    hr = d3d12_root_signature_init(object, device, &root_signature_desc.d3d12.u.Desc_1_0, sampler_flags,
+            root_addresses);
     vkd3d_shader_free_root_signature(&root_signature_desc.vkd3d);
     vkd3d_free(sampler_flags);
     if (FAILED(hr))
@@ -2122,11 +2190,35 @@ HRESULT d3d12_root_signature_create(struct d3d12_device *device,
     vkd3d_hash128_update(&hash, bytecode, bytecode_length);
     vkd3d_hash128_final(&hash, object->hash);
 
+    if ((object->cache_blob = vkd3d_malloc(bytecode_length)))
+    {
+        memcpy(object->cache_blob, bytecode, bytecode_length);
+        object->cache_blob_size = bytecode_length;
+    }
+
     TRACE("Created root signature %p.\n", object);
 
     *root_signature = object;
 
     return S_OK;
+}
+
+struct d3d12_root_signature *d3d12_root_signature_get_indirect(struct d3d12_root_signature *root_signature)
+{
+    struct d3d12_device *device = root_signature->device;
+    HRESULT hr;
+
+    vkd3d_mutex_lock(&device->indirect_mutex);
+    if (!root_signature->indirect && root_signature->cache_blob
+            && FAILED(hr = d3d12_root_signature_create(device, root_signature->cache_blob,
+            root_signature->cache_blob_size, true, &root_signature->indirect)))
+    {
+        WARN("Failed to create a root signature with addresses, hr %s.\n", debugstr_hresult(hr));
+        root_signature->indirect = NULL;
+    }
+    vkd3d_mutex_unlock(&device->indirect_mutex);
+
+    return root_signature->indirect;
 }
 
 /* vkd3d_render_pass_cache */
@@ -2617,7 +2709,7 @@ struct vkd3d_pipeline_key
     D3D12_PRIMITIVE_TOPOLOGY topology;
     uint32_t strides[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
     VkFormat dsv_format;
-    bool restart_disabled;
+    bool restart_enabled;
 };
 
 struct vkd3d_compiled_pipeline
@@ -2727,6 +2819,10 @@ static void d3d12_pipeline_state_decref(struct d3d12_pipeline_state *state)
             VK_CALL(vkDestroyPipeline(device->vk_device, state->u.compute.vk_pipeline, NULL));
 
         d3d12_pipeline_uav_counter_state_cleanup(&state->uav_counters, device);
+
+        if (state->indirect)
+            d3d12_pipeline_state_decref(state->indirect);
+        vkd3d_free(state->indirect_desc);
 
         if (state->implicit_root_signature)
             d3d12_root_signature_Release(state->implicit_root_signature);
@@ -2883,7 +2979,8 @@ static unsigned int feature_flags_compile_option(const struct d3d12_device *devi
 
 static HRESULT create_shader_stage(struct d3d12_device *device,
         struct VkPipelineShaderStageCreateInfo *stage_desc, enum VkShaderStageFlagBits stage,
-        const D3D12_SHADER_BYTECODE *code, const struct vkd3d_shader_interface_info *shader_interface)
+        const D3D12_SHADER_BYTECODE *code, unsigned int rasterized_stream,
+        const struct vkd3d_shader_interface_info *shader_interface)
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     struct vkd3d_shader_compile_info compile_info;
@@ -2903,6 +3000,7 @@ static HRESULT create_shader_stage(struct d3d12_device *device,
         {VKD3D_SHADER_COMPILE_OPTION_DENORMAL_MODE_F16, VKD3D_SHADER_DENORMAL_MODE_ANY},
         {VKD3D_SHADER_COMPILE_OPTION_DENORMAL_MODE_F32, VKD3D_SHADER_DENORMAL_MODE_ANY},
         {VKD3D_SHADER_COMPILE_OPTION_DENORMAL_MODE_F64, VKD3D_SHADER_DENORMAL_MODE_ANY},
+        {VKD3D_SHADER_COMPILE_OPTION_RASTERISED_STREAM, rasterized_stream},
     };
 
     stage_desc->sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
@@ -2984,20 +3082,74 @@ static int vkd3d_scan_dxbc(const struct d3d12_device *device, const D3D12_SHADER
     return vkd3d_shader_scan(&compile_info, NULL);
 }
 
+static HRESULT vkd3d_scan_signatures(const D3D12_SHADER_BYTECODE *code,
+        struct vkd3d_shader_scan_signature_info *signature_info)
+{
+    struct vkd3d_shader_compile_info compile_info;
+    int ret;
+
+    static const struct vkd3d_shader_compile_option options[] =
+    {
+        {VKD3D_SHADER_COMPILE_OPTION_API_VERSION, VKD3D_SHADER_API_VERSION_CURRENT},
+    };
+
+    memset(signature_info, 0, sizeof(*signature_info));
+    signature_info->type = VKD3D_SHADER_STRUCTURE_TYPE_SCAN_SIGNATURE_INFO;
+
+    compile_info.type = VKD3D_SHADER_STRUCTURE_TYPE_COMPILE_INFO;
+    compile_info.next = signature_info;
+    compile_info.source.code = code->pShaderBytecode;
+    compile_info.source.size = code->BytecodeLength;
+    compile_info.target_type = VKD3D_SHADER_TARGET_SPIRV_BINARY;
+    compile_info.options = options;
+    compile_info.option_count = ARRAY_SIZE(options);
+    compile_info.log_level = VKD3D_SHADER_LOG_NONE;
+    compile_info.source_name = NULL;
+
+    if ((ret = vkd3d_shader_parse_dxbc_source_type(&compile_info.source, &compile_info.source_type, NULL)) < 0
+            || (ret = vkd3d_shader_scan(&compile_info, NULL)) < 0)
+    {
+        WARN("Failed to scan shader, vkd3d result %d.\n", ret);
+        return hresult_from_vkd3d_result(ret);
+    }
+
+    return S_OK;
+}
+
+static const void *vk_indirect_pipeline_flags(VkPipelineCreateFlags2CreateInfoKHR *info)
+{
+    info->sType = VK_STRUCTURE_TYPE_PIPELINE_CREATE_FLAGS_2_CREATE_INFO_KHR;
+    info->pNext = NULL;
+    info->flags = VK_PIPELINE_CREATE_2_INDIRECT_BINDABLE_BIT_EXT;
+    return info;
+}
+
+static void vkd3d_shader_root_address_info_init(struct vkd3d_shader_root_address_info *info,
+        const struct d3d12_root_signature *root_signature)
+{
+    info->type = VKD3D_SHADER_STRUCTURE_TYPE_ROOT_ADDRESS_INFO;
+    info->next = NULL;
+    info->addresses = root_signature->root_addresses;
+    info->address_count = root_signature->root_address_count;
+}
+
 static HRESULT vkd3d_create_compute_pipeline(struct d3d12_device *device,
         const D3D12_SHADER_BYTECODE *code, const struct vkd3d_shader_interface_info *shader_interface,
-        VkPipelineLayout vk_pipeline_layout, VkPipeline *vk_pipeline)
+        VkPipelineLayout vk_pipeline_layout, bool indirect, VkPipeline *vk_pipeline)
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     VkComputePipelineCreateInfo pipeline_info;
+    VkPipelineCreateFlags2CreateInfoKHR flags_info;
     VkResult vr;
     HRESULT hr;
 
     pipeline_info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
     pipeline_info.pNext = NULL;
     pipeline_info.flags = 0;
+    if (indirect)
+        pipeline_info.pNext = vk_indirect_pipeline_flags(&flags_info);
     if (FAILED(hr = create_shader_stage(device, &pipeline_info.stage,
-            VK_SHADER_STAGE_COMPUTE_BIT, code, shader_interface)))
+            VK_SHADER_STAGE_COMPUTE_BIT, code, 0, shader_interface)))
         return hr;
     pipeline_info.layout = vk_pipeline_layout;
     pipeline_info.basePipelineHandle = VK_NULL_HANDLE;
@@ -3149,6 +3301,7 @@ static HRESULT d3d12_pipeline_state_init_compute(struct d3d12_pipeline_state *st
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     struct vkd3d_shader_interface_info shader_interface;
     struct vkd3d_shader_descriptor_offset_info offset_info;
+    struct vkd3d_shader_root_address_info address_info;
     struct vkd3d_shader_spirv_target_info target_info;
     struct d3d12_root_signature *root_signature;
     VkPipelineLayout vk_pipeline_layout;
@@ -3160,11 +3313,19 @@ static HRESULT d3d12_pipeline_state_init_compute(struct d3d12_pipeline_state *st
 
     memset(&state->uav_counters, 0, sizeof(state->uav_counters));
 
-    if (!(root_signature = unsafe_impl_from_ID3D12RootSignature(desc->root_signature)))
+    if (desc->indirect_root_signature.pShaderBytecode)
+    {
+        if (FAILED(hr = d3d12_root_signature_create(device, desc->indirect_root_signature.pShaderBytecode,
+                desc->indirect_root_signature.BytecodeLength, true, &root_signature)))
+            return hr;
+        state->implicit_root_signature = &root_signature->ID3D12RootSignature_iface;
+        state->is_indirect = true;
+    }
+    else if (!(root_signature = unsafe_impl_from_ID3D12RootSignature(desc->root_signature)))
     {
         TRACE("Root signature is NULL, looking for an embedded signature.\n");
         if (FAILED(hr = d3d12_root_signature_create(device,
-                desc->cs.pShaderBytecode, desc->cs.BytecodeLength, &root_signature)))
+                desc->cs.pShaderBytecode, desc->cs.BytecodeLength, false, &root_signature)))
         {
             WARN("Failed to find an embedded root signature, hr %s.\n", debugstr_hresult(hr));
             return hr;
@@ -3200,6 +3361,11 @@ static HRESULT d3d12_pipeline_state_init_compute(struct d3d12_pipeline_state *st
         offset_info.uav_counter_offsets = root_signature->uav_counter_offsets;
         vkd3d_prepend_struct(&target_info, &offset_info);
     }
+    if (root_signature->root_address_count)
+    {
+        vkd3d_shader_root_address_info_init(&address_info, root_signature);
+        vkd3d_prepend_struct(&target_info, &address_info);
+    }
 
     shader_interface.type = VKD3D_SHADER_STRUCTURE_TYPE_INTERFACE_INFO;
     shader_interface.next = &target_info;
@@ -3223,7 +3389,7 @@ static HRESULT d3d12_pipeline_state_init_compute(struct d3d12_pipeline_state *st
     vk_pipeline_layout = state->uav_counters.vk_pipeline_layout
             ? state->uav_counters.vk_pipeline_layout : root_signature->vk_pipeline_layout;
     if (FAILED(hr = vkd3d_create_compute_pipeline(device, &desc->cs, &shader_interface,
-            vk_pipeline_layout, &state->u.compute.vk_pipeline)))
+            vk_pipeline_layout, state->is_indirect, &state->u.compute.vk_pipeline)))
     {
         WARN("Failed to create Vulkan compute pipeline, hr %s.\n", debugstr_hresult(hr));
         d3d12_pipeline_uav_counter_state_cleanup(&state->uav_counters, device);
@@ -3298,6 +3464,19 @@ static enum VkCullModeFlagBits vk_cull_mode_from_d3d12(D3D12_CULL_MODE mode)
     }
 }
 
+/* The Vulkan format of B8G8R8X8 has an alpha channel, but the shader has to read one. */
+static VkFormat vkd3d_get_vertex_format(struct d3d12_device *device, const struct vkd3d_format *format)
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    VkFormatProperties properties;
+
+    if (vkd3d_get_format_family(format->dxgi_format) != DXGI_FORMAT_B8G8R8X8_TYPELESS)
+        return format->vk_format;
+    VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, VK_FORMAT_B8G8R8_UNORM, &properties));
+    return properties.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
+            ? VK_FORMAT_B8G8R8_UNORM : format->vk_format;
+}
+
 static void rs_desc_from_d3d12(VkPipelineRasterizationStateCreateInfo *vk_desc,
         const D3D12_RASTERIZER_DESC *d3d12_desc)
 {
@@ -3315,12 +3494,6 @@ static void rs_desc_from_d3d12(VkPipelineRasterizationStateCreateInfo *vk_desc,
     vk_desc->depthBiasSlopeFactor = d3d12_desc->SlopeScaledDepthBias;
     vk_desc->lineWidth = 1.0f;
 
-    if (d3d12_desc->MultisampleEnable)
-        FIXME_ONCE("Ignoring MultisampleEnable %#x.\n", d3d12_desc->MultisampleEnable);
-    if (d3d12_desc->AntialiasedLineEnable)
-        FIXME_ONCE("Ignoring AntialiasedLineEnable %#x.\n", d3d12_desc->AntialiasedLineEnable);
-    if (d3d12_desc->ForcedSampleCount)
-        FIXME("Ignoring ForcedSampleCount %#x.\n", d3d12_desc->ForcedSampleCount);
     if (d3d12_desc->ConservativeRaster)
         FIXME("Ignoring ConservativeRaster %#x.\n", d3d12_desc->ConservativeRaster);
 }
@@ -3336,6 +3509,61 @@ static void rs_depth_clip_info_from_d3d12(VkPipelineRasterizationDepthClipStateC
     depth_clip_info->depthClipEnable = d3d12_desc->DepthClipEnable;
 
     vk_prepend_struct(vk_rs_desc, depth_clip_info);
+}
+
+static void rs_line_info_from_d3d12(VkPipelineRasterizationLineStateCreateInfoEXT *line_info,
+        VkPipelineRasterizationStateCreateInfo *vk_rs_desc, const struct d3d12_pipeline_state_desc *desc,
+        const struct vkd3d_vulkan_info *vk_info)
+{
+    const bool other_topology = desc->hs.BytecodeLength || desc->gs.BytecodeLength;
+    const D3D12_RASTERIZER_DESC *d3d12_desc = &desc->rasterizer_state;
+
+    if (!other_topology && d3d12_desc->FillMode != D3D12_FILL_MODE_WIREFRAME
+            && desc->primitive_topology_type != D3D12_PRIMITIVE_TOPOLOGY_TYPE_LINE)
+        return;
+
+    line_info->sType = VK_STRUCTURE_TYPE_PIPELINE_RASTERIZATION_LINE_STATE_CREATE_INFO_EXT;
+    line_info->pNext = NULL;
+    line_info->stippledLineEnable = VK_FALSE;
+    line_info->lineStippleFactor = 1;
+    line_info->lineStipplePattern = 0xffff;
+
+    if (d3d12_desc->MultisampleEnable)
+    {
+        const VkPhysicalDeviceLimits *limits = &vk_info->device_limits;
+
+        if (!vk_info->line_features.rectangularLines)
+        {
+            FIXME_ONCE("Rectangular lines are not supported by the Vulkan implementation.\n");
+            return;
+        }
+        line_info->lineRasterizationMode = VK_LINE_RASTERIZATION_MODE_RECTANGULAR_EXT;
+        if (vk_info->wide_lines)
+        {
+            vk_rs_desc->lineWidth = 1.4f;
+            if (limits->lineWidthGranularity > 0.0f)
+                vk_rs_desc->lineWidth = roundf(1.4f / limits->lineWidthGranularity) * limits->lineWidthGranularity;
+            vk_rs_desc->lineWidth = min(vk_rs_desc->lineWidth, limits->lineWidthRange[1]);
+        }
+    }
+    else if (desc->blend_state.AlphaToCoverageEnable)
+    {
+        return;
+    }
+    else if (d3d12_desc->AntialiasedLineEnable && vk_info->line_features.smoothLines)
+    {
+        line_info->lineRasterizationMode = VK_LINE_RASTERIZATION_MODE_RECTANGULAR_SMOOTH_EXT;
+    }
+    else
+    {
+        if (d3d12_desc->AntialiasedLineEnable)
+            FIXME_ONCE("Antialiased lines are not supported by the Vulkan implementation.\n");
+        if (!vk_info->line_features.bresenhamLines)
+            return;
+        line_info->lineRasterizationMode = VK_LINE_RASTERIZATION_MODE_BRESENHAM_EXT;
+    }
+
+    vk_prepend_struct(vk_rs_desc, line_info);
 }
 
 static void rs_stream_info_from_d3d12(VkPipelineRasterizationStateStreamCreateInfoEXT *stream_info,
@@ -3527,14 +3755,34 @@ static enum VkBlendOp vk_blend_op_from_d3d12(D3D12_BLEND_OP op)
     }
 }
 
+/* The unused component of an X8 format reads as 1. */
+static enum VkBlendFactor vk_blend_factor_for_opaque_target(enum VkBlendFactor factor)
+{
+    switch (factor)
+    {
+        case VK_BLEND_FACTOR_DST_ALPHA:
+            return VK_BLEND_FACTOR_ONE;
+        case VK_BLEND_FACTOR_ONE_MINUS_DST_ALPHA:
+        case VK_BLEND_FACTOR_SRC_ALPHA_SATURATE:
+            return VK_BLEND_FACTOR_ZERO;
+        default:
+            return factor;
+    }
+}
+
 static void blend_attachment_from_d3d12(struct VkPipelineColorBlendAttachmentState *vk_desc,
-        const D3D12_RENDER_TARGET_BLEND_DESC *d3d12_desc)
+        const D3D12_RENDER_TARGET_BLEND_DESC *d3d12_desc, DXGI_FORMAT format)
 {
     if (d3d12_desc->BlendEnable)
     {
         vk_desc->blendEnable = VK_TRUE;
         vk_desc->srcColorBlendFactor = vk_blend_factor_from_d3d12(d3d12_desc->SrcBlend, false);
         vk_desc->dstColorBlendFactor = vk_blend_factor_from_d3d12(d3d12_desc->DestBlend, false);
+        if (format == DXGI_FORMAT_B8G8R8X8_UNORM || format == DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
+        {
+            vk_desc->srcColorBlendFactor = vk_blend_factor_for_opaque_target(vk_desc->srcColorBlendFactor);
+            vk_desc->dstColorBlendFactor = vk_blend_factor_for_opaque_target(vk_desc->dstColorBlendFactor);
+        }
         vk_desc->colorBlendOp = vk_blend_op_from_d3d12(d3d12_desc->BlendOp);
         vk_desc->srcAlphaBlendFactor = vk_blend_factor_from_d3d12(d3d12_desc->SrcBlendAlpha, true);
         vk_desc->dstAlphaBlendFactor = vk_blend_factor_from_d3d12(d3d12_desc->DestBlendAlpha, true);
@@ -3613,15 +3861,157 @@ static HRESULT compute_input_layout_offsets(const struct d3d12_device *device,
     return S_OK;
 }
 
+static bool pixel_shader_writes_coverage(const D3D12_SHADER_BYTECODE *code)
+{
+    struct vkd3d_shader_scan_signature_info signature_info;
+    bool ret;
+
+    if (!code->pShaderBytecode || !code->BytecodeLength || FAILED(vkd3d_scan_signatures(code, &signature_info)))
+        return false;
+
+    ret = !!vkd3d_shader_find_signature_element(&signature_info.output, "SV_Coverage", 0, 0);
+    vkd3d_shader_free_scan_signature_info(&signature_info);
+    return ret;
+}
+
 static unsigned int vkd3d_get_rt_format_swizzle(const struct vkd3d_format *format)
 {
-    if (format->dxgi_format == DXGI_FORMAT_A8_UNORM)
+    if (format->dxgi_format == DXGI_FORMAT_A8_UNORM && format->vk_format == VK_FORMAT_R8_UNORM)
         return VKD3D_SHADER_SWIZZLE(W, X, Y, Z);
 
     return VKD3D_SHADER_NO_SWIZZLE;
 }
 
 STATIC_ASSERT(sizeof(struct vkd3d_shader_transform_feedback_element) == sizeof(D3D12_SO_DECLARATION_ENTRY));
+
+static bool validate_stream_output_desc(const D3D12_STREAM_OUTPUT_DESC *desc,
+        const struct vkd3d_shader_signature *signature, bool geometry_shader)
+{
+    const struct vkd3d_shader_signature_element *element;
+    const D3D12_SO_DECLARATION_ENTRY *e, *f;
+    unsigned int i, j;
+
+    struct
+    {
+        unsigned int stream_index;
+        unsigned int component_count;
+        bool captured;
+    } slots[D3D12_SO_BUFFER_SLOT_COUNT] = {0};
+
+    if (!desc->pSODeclaration || !desc->pBufferStrides != !desc->NumStrides || desc->NumStrides > ARRAY_SIZE(slots))
+    {
+        WARN("Invalid declaration %p, strides %p, stride count %u.\n",
+                desc->pSODeclaration, desc->pBufferStrides, desc->NumStrides);
+        return false;
+    }
+    if (desc->RasterizedStream != D3D12_SO_NO_RASTERIZED_STREAM
+            && desc->RasterizedStream >= (geometry_shader ? D3D12_SO_STREAM_COUNT : 1))
+    {
+        WARN("Invalid rasterized stream %u.\n", desc->RasterizedStream);
+        return false;
+    }
+
+    for (i = 0; i < desc->NumEntries; ++i)
+    {
+        e = &desc->pSODeclaration[i];
+
+        if (e->OutputSlot >= ARRAY_SIZE(slots) || e->Stream >= D3D12_SO_STREAM_COUNT || !e->ComponentCount)
+        {
+            WARN("Invalid slot %u, stream %u, component count %u in entry %u.\n",
+                    e->OutputSlot, e->Stream, e->ComponentCount, i);
+            return false;
+        }
+
+        if (slots[e->OutputSlot].component_count && slots[e->OutputSlot].stream_index != e->Stream)
+        {
+            WARN("Slot %u is used by streams %u and %u.\n",
+                    e->OutputSlot, slots[e->OutputSlot].stream_index, e->Stream);
+            return false;
+        }
+        slots[e->OutputSlot].stream_index = e->Stream;
+        slots[e->OutputSlot].component_count += e->ComponentCount;
+        if (slots[e->OutputSlot].component_count > D3D12_SO_OUTPUT_COMPONENT_COUNT)
+        {
+            WARN("Too many components in slot %u.\n", e->OutputSlot);
+            return false;
+        }
+
+        if (!e->SemanticName)
+        {
+            if (e->SemanticIndex || e->StartComponent)
+            {
+                WARN("Invalid semantic index %u, start component %u for gap %u.\n",
+                        e->SemanticIndex, e->StartComponent, i);
+                return false;
+            }
+            continue;
+        }
+        slots[e->OutputSlot].captured = true;
+
+        if (!(element = vkd3d_shader_find_signature_element(signature, e->SemanticName, e->SemanticIndex, e->Stream))
+                || e->StartComponent + e->ComponentCount > vkd3d_popcount(element->mask))
+        {
+            WARN("Entry %u doesn't match the output signature.\n", i);
+            return false;
+        }
+
+        for (j = 0; j < i; ++j)
+        {
+            f = &desc->pSODeclaration[j];
+            if (f->SemanticName && f->Stream == e->Stream && f->SemanticIndex == e->SemanticIndex
+                    && f->StartComponent < e->StartComponent + e->ComponentCount
+                    && e->StartComponent < f->StartComponent + f->ComponentCount
+                    && !ascii_strcasecmp(f->SemanticName, e->SemanticName))
+            {
+                WARN("Entries %u and %u overlap.\n", j, i);
+                return false;
+            }
+        }
+    }
+
+    for (i = 0; i < ARRAY_SIZE(slots); ++i)
+    {
+        if (!slots[i].component_count)
+            continue;
+
+        if (!slots[i].captured)
+        {
+            WARN("Slot %u only has gaps.\n", i);
+            return false;
+        }
+        if (desc->NumStrides && (i >= desc->NumStrides || desc->pBufferStrides[i] % 4
+                || desc->pBufferStrides[i] > D3D12_SO_BUFFER_MAX_STRIDE_IN_BYTES
+                || desc->pBufferStrides[i] < 4 * slots[i].component_count))
+        {
+            WARN("Invalid stride for slot %u.\n", i);
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static void ms_forced_samples_from_d3d12(struct d3d12_graphics_pipeline_state *graphics,
+        const struct vkd3d_vulkan_info *vk_info, unsigned int forced_samples)
+{
+    if (!vk_info->mixed_samples && (graphics->rt_count || graphics->dsv_format))
+    {
+        FIXME("Ignoring ForcedSampleCount %#x.\n", forced_samples);
+        return;
+    }
+
+    while (!(vk_info->device_limits.framebufferNoAttachmentsSampleCounts & forced_samples))
+        forced_samples >>= 1;
+    graphics->ms_desc.rasterizationSamples = forced_samples;
+    if (!vk_info->mixed_samples)
+        return;
+
+    graphics->coverage_reduction.sType = VK_STRUCTURE_TYPE_PIPELINE_COVERAGE_REDUCTION_STATE_CREATE_INFO_NV;
+    graphics->coverage_reduction.pNext = NULL;
+    graphics->coverage_reduction.flags = 0;
+    graphics->coverage_reduction.coverageReductionMode = VK_COVERAGE_REDUCTION_MODE_MERGE_NV;
+    graphics->ms_desc.pNext = &graphics->coverage_reduction;
+}
 
 static HRESULT d3d12_graphics_pipeline_state_create_render_pass(
         struct d3d12_graphics_pipeline_state *graphics, struct d3d12_device *device,
@@ -3659,7 +4049,7 @@ static HRESULT d3d12_graphics_pipeline_state_create_render_pass(
         VKD3D_ASSERT(key.vk_formats[i] == VK_FORMAT_UNDEFINED);
 
     key.padding = 0;
-    key.sample_count = graphics->ms_desc.rasterizationSamples;
+    key.sample_count = graphics->target_samples;
 
     return vkd3d_render_pass_cache_find(&device->render_pass_cache, device, &key, vk_render_pass);
 }
@@ -3719,6 +4109,7 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
     struct vkd3d_shader_spirv_target_info *stage_target_info;
     uint32_t aligned_offsets[D3D12_VS_INPUT_REGISTER_COUNT];
     struct vkd3d_shader_descriptor_offset_info offset_info;
+    struct vkd3d_shader_root_address_info address_info;
     struct vkd3d_shader_scan_signature_info signature_info;
     struct vkd3d_shader_parameter ps_shader_parameters[1];
     struct vkd3d_shader_transform_feedback_info xfb_info;
@@ -3782,19 +4173,27 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
     }
 
     state->implicit_root_signature = NULL;
-    if (!(root_signature = unsafe_impl_from_ID3D12RootSignature(desc->root_signature)))
+    if (desc->indirect_root_signature.pShaderBytecode)
+    {
+        if (FAILED(hr = d3d12_root_signature_create(device, desc->indirect_root_signature.pShaderBytecode,
+                desc->indirect_root_signature.BytecodeLength, true, &root_signature)))
+            goto fail;
+        state->implicit_root_signature = &root_signature->ID3D12RootSignature_iface;
+        state->is_indirect = true;
+    }
+    else if (!(root_signature = unsafe_impl_from_ID3D12RootSignature(desc->root_signature)))
     {
         TRACE("Root signature is NULL, looking for an embedded signature in the vertex shader.\n");
         if (FAILED(hr = d3d12_root_signature_create(device,
-                desc->vs.pShaderBytecode, desc->vs.BytecodeLength, &root_signature))
+                desc->vs.pShaderBytecode, desc->vs.BytecodeLength, false, &root_signature))
                 && FAILED(hr = d3d12_root_signature_create(device,
-                desc->ps.pShaderBytecode, desc->ps.BytecodeLength, &root_signature))
+                desc->ps.pShaderBytecode, desc->ps.BytecodeLength, false, &root_signature))
                 && FAILED(hr = d3d12_root_signature_create(device,
-                desc->ds.pShaderBytecode, desc->ds.BytecodeLength, &root_signature))
+                desc->ds.pShaderBytecode, desc->ds.BytecodeLength, false, &root_signature))
                 && FAILED(hr = d3d12_root_signature_create(device,
-                desc->hs.pShaderBytecode, desc->hs.BytecodeLength, &root_signature))
+                desc->hs.pShaderBytecode, desc->hs.BytecodeLength, false, &root_signature))
                 && FAILED(hr = d3d12_root_signature_create(device,
-                desc->gs.pShaderBytecode, desc->gs.BytecodeLength, &root_signature)))
+                desc->gs.pShaderBytecode, desc->gs.BytecodeLength, false, &root_signature)))
         {
             WARN("Failed to find an embedded root signature, hr %s.\n", debugstr_hresult(hr));
             goto fail;
@@ -3868,7 +4267,7 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
             goto fail;
         }
 
-        blend_attachment_from_d3d12(&graphics->blend_attachments[i], rt_desc);
+        blend_attachment_from_d3d12(&graphics->blend_attachments[i], rt_desc, desc->rtv_formats.RTFormats[i]);
     }
     for (i = rt_count; i < ARRAY_SIZE(graphics->rtv_formats); ++i)
         graphics->rtv_formats[i] = VK_FORMAT_UNDEFINED;
@@ -3972,6 +4371,9 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
     graphics->xfb_enabled = false;
     if (so_desc->NumEntries)
     {
+        const D3D12_SHADER_BYTECODE *xfb_code;
+        bool valid;
+
         if (!(root_signature->flags & D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT))
         {
             WARN("Stream output is used without D3D12_ROOT_SIGNATURE_FLAG_ALLOW_STREAM_OUTPUT.\n");
@@ -3986,6 +4388,35 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
             goto fail;
         }
 
+        if (desc->gs.pShaderBytecode)
+        {
+            xfb_stage = VK_SHADER_STAGE_GEOMETRY_BIT;
+            xfb_code = &desc->gs;
+        }
+        else if (desc->ds.pShaderBytecode)
+        {
+            xfb_stage = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
+            xfb_code = &desc->ds;
+        }
+        else
+        {
+            xfb_stage = VK_SHADER_STAGE_VERTEX_BIT;
+            xfb_code = &desc->vs;
+        }
+
+        if (FAILED(hr = vkd3d_scan_signatures(xfb_code, &signature_info)))
+            goto fail;
+        valid = validate_stream_output_desc(so_desc, &signature_info.output,
+                xfb_stage == VK_SHADER_STAGE_GEOMETRY_BIT);
+        vkd3d_shader_free_scan_signature_info(&signature_info);
+        memset(&signature_info, 0, sizeof(signature_info));
+        signature_info.type = VKD3D_SHADER_STRUCTURE_TYPE_SCAN_SIGNATURE_INFO;
+        if (!valid)
+        {
+            hr = E_INVALIDARG;
+            goto fail;
+        }
+
         graphics->xfb_enabled = true;
 
         xfb_info.type = VKD3D_SHADER_STRUCTURE_TYPE_TRANSFORM_FEEDBACK_INFO;
@@ -3995,13 +4426,6 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
         xfb_info.element_count = so_desc->NumEntries;
         xfb_info.buffer_strides = so_desc->pBufferStrides;
         xfb_info.buffer_stride_count = so_desc->NumStrides;
-
-        if (desc->gs.pShaderBytecode)
-            xfb_stage = VK_SHADER_STAGE_GEOMETRY_BIT;
-        else if (desc->ds.pShaderBytecode)
-            xfb_stage = VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT;
-        else
-            xfb_stage = VK_SHADER_STAGE_VERTEX_BIT;
     }
 
     shader_interface.type = VKD3D_SHADER_STRUCTURE_TYPE_INTERFACE_INFO;
@@ -4022,6 +4446,8 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
         offset_info.binding_offsets = root_signature->descriptor_offsets;
         offset_info.uav_counter_offsets = root_signature->uav_counter_offsets;
     }
+
+    vkd3d_shader_root_address_info_init(&address_info, root_signature);
 
     for (i = 0; i < ARRAY_SIZE(shader_stages); ++i)
     {
@@ -4071,17 +4497,20 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
         ps_target_info.next = NULL;
         target_info.next = NULL;
         offset_info.next = NULL;
+        address_info.next = NULL;
         signature_info.next = NULL;
         if (shader_stages[i].stage == xfb_stage)
             vkd3d_prepend_struct(&shader_interface, &xfb_info);
         vkd3d_prepend_struct(&shader_interface, stage_target_info);
         if (root_signature->descriptor_offsets)
             vkd3d_prepend_struct(&shader_interface, &offset_info);
+        if (root_signature->root_address_count)
+            vkd3d_prepend_struct(&shader_interface, &address_info);
         if (shader_stages[i].stage == VK_SHADER_STAGE_VERTEX_BIT)
             vkd3d_prepend_struct(&shader_interface, &signature_info);
 
         if (FAILED(hr = create_shader_stage(device, &graphics->stages[graphics->stage_count],
-                shader_stages[i].stage, b, &shader_interface)))
+                shader_stages[i].stage, b, so_desc->NumEntries ? so_desc->RasterizedStream : 0, &shader_interface)))
             goto fail;
 
         ++graphics->stage_count;
@@ -4138,7 +4567,7 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
 
         graphics->attributes[j].location = signature_element->register_index;
         graphics->attributes[j].binding = e->InputSlot;
-        graphics->attributes[j].format = format->vk_format;
+        graphics->attributes[j].format = vkd3d_get_vertex_format(device, format);
         if (e->AlignedByteOffset != D3D12_APPEND_ALIGNED_ELEMENT)
             graphics->attributes[j].offset = e->AlignedByteOffset;
         else
@@ -4210,6 +4639,13 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
     rs_desc_from_d3d12(&graphics->rs_desc, &desc->rasterizer_state);
     if (desc->float_depth_bias)
         graphics->rs_desc.depthBiasConstantFactor = desc->depth_bias;
+    graphics->dynamic_strip_cut_value = !!(desc->flags & D3D12_PIPELINE_STATE_FLAG_DYNAMIC_INDEX_BUFFER_STRIP_CUT);
+    graphics->dynamic_depth_bias = !!(desc->flags & D3D12_PIPELINE_STATE_FLAG_DYNAMIC_DEPTH_BIAS);
+    graphics->depth_bias[0] = graphics->rs_desc.depthBiasConstantFactor;
+    graphics->depth_bias[1] = graphics->rs_desc.depthBiasClamp;
+    graphics->depth_bias[2] = graphics->rs_desc.depthBiasSlopeFactor;
+    if (graphics->dynamic_depth_bias)
+        graphics->rs_desc.depthBiasEnable = VK_TRUE;
     have_attachment = graphics->rt_count || graphics->dsv_format || is_dsv_format_unknown;
     if ((!have_attachment && !(desc->ps.pShaderBytecode && desc->ps.BytecodeLength))
             || (graphics->xfb_enabled && so_desc->RasterizedStream == D3D12_SO_NO_RASTERIZED_STREAM))
@@ -4218,11 +4654,12 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
     rs_stream_info_from_d3d12(&graphics->rs_stream_info, &graphics->rs_desc, so_desc, vk_info);
     if (vk_info->EXT_depth_clip_enable)
         rs_depth_clip_info_from_d3d12(&graphics->rs_depth_clip_info, &graphics->rs_desc, &desc->rasterizer_state);
+    rs_line_info_from_d3d12(&graphics->rs_line_info, &graphics->rs_desc, desc, vk_info);
 
     graphics->ms_desc.sType = VK_STRUCTURE_TYPE_PIPELINE_MULTISAMPLE_STATE_CREATE_INFO;
     graphics->ms_desc.pNext = NULL;
     graphics->ms_desc.flags = 0;
-    graphics->ms_desc.rasterizationSamples = sample_count;
+    graphics->ms_desc.rasterizationSamples = graphics->target_samples = sample_count;
     graphics->ms_desc.sampleShadingEnable = VK_FALSE;
     graphics->ms_desc.minSampleShading = 0.0f;
     graphics->ms_desc.pSampleMask = NULL;
@@ -4233,8 +4670,12 @@ static HRESULT d3d12_pipeline_state_init_graphics(struct d3d12_pipeline_state *s
         graphics->sample_mask[1] = 0xffffffffu;
         graphics->ms_desc.pSampleMask = graphics->sample_mask;
     }
-    graphics->ms_desc.alphaToCoverageEnable = desc->blend_state.AlphaToCoverageEnable;
+    /* In Direct3D the coverage written by the shader replaces the one from alpha. */
+    graphics->ms_desc.alphaToCoverageEnable = desc->blend_state.AlphaToCoverageEnable
+            && !pixel_shader_writes_coverage(&desc->ps);
     graphics->ms_desc.alphaToOneEnable = VK_FALSE;
+    if (desc->rasterizer_state.ForcedSampleCount)
+        ms_forced_samples_from_d3d12(graphics, vk_info, desc->rasterizer_state.ForcedSampleCount);
 
     /* We defer creating the render pass for pipelines with DSVFormat equal to
      * DXGI_FORMAT_UNKNOWN. We take the actual DSV format from the bound DSV. */
@@ -4366,6 +4807,7 @@ static void d3d12_pipeline_state_desc_hash(const struct d3d12_pipeline_state_des
         VKD3D_HASH_VALUE(&hash, element->InputSlotClass);
         VKD3D_HASH_VALUE(&hash, element->InstanceDataStepRate);
     }
+    VKD3D_HASH_VALUE(&hash, desc->flags);
     VKD3D_HASH_VALUE(&hash, desc->strip_cut_value);
     VKD3D_HASH_VALUE(&hash, desc->primitive_topology_type);
     VKD3D_HASH_VALUE(&hash, desc->rtv_formats);
@@ -4393,6 +4835,359 @@ static void d3d12_pipeline_state_desc_hash(const struct d3d12_pipeline_state_des
     vkd3d_hash128_final(&hash, out);
 }
 
+struct vkd3d_linked_stage
+{
+    struct vkd3d_shader_scan_signature_info info;
+    struct d3d12_runtime_signature_element *elements;
+    bool sample_interpolation;
+};
+
+static void vkd3d_runtime_signature_init(struct d3d12_runtime_signature *runtime_signature,
+        const struct vkd3d_shader_signature *signature, struct d3d12_runtime_signature_element **elements)
+{
+    unsigned int i;
+
+    runtime_signature->count = signature->element_count;
+    runtime_signature->elements = *elements;
+    for (i = 0; i < signature->element_count; ++i)
+    {
+        const struct vkd3d_shader_signature_element *element = &signature->elements[i];
+        struct d3d12_runtime_signature_element *e = (*elements)++;
+
+        e->name = element->semantic_name;
+        e->index = element->semantic_index;
+        e->system_value = element->sysval_semantic;
+        e->component_type = element->component_type;
+        e->register_index = element->register_index;
+        e->mask = element->mask;
+        e->stream = element->stream_index;
+        e->min_precision = element->min_precision;
+    }
+}
+
+static bool vkd3d_stage_read_declarations(struct d3d12_runtime_stage *stage, const struct vkd3d_shader_code *dxbc,
+        bool geometry_shader, bool *sample_interpolation)
+{
+    struct vkd3d_shader_dxbc_desc desc;
+    size_t i, at, length, token_count;
+    const uint32_t *tokens = NULL;
+
+    enum
+    {
+        SM4_OP_CUSTOM_DATA = 0x35,
+        SM4_OP_DCL_INPUT_PRIMITIVE = 0x5d,
+        SM4_OP_DCL_INPUT_PS = 0x62,
+        SM4_OP_DCL_INPUT_PS_SIV = 0x64,
+        SM5_OP_DCL_STREAM = 0x8f,
+        SM5_OP_DCL_INPUT_CONTROL_POINT_COUNT = 0x93,
+        SM5_OP_DCL_OUTPUT_CONTROL_POINT_COUNT = 0x94,
+        SM5_OP_DCL_TESSELLATOR_DOMAIN = 0x95,
+        SM5_OP_DCL_TESSELLATOR_OUTPUT_PRIMITIVE = 0x97,
+    };
+
+    if (vkd3d_shader_parse_dxbc(dxbc, VKD3D_SHADER_PARSE_DXBC_IGNORE_CHECKSUM, &desc, NULL) < 0)
+        return false;
+    for (i = 0; i < desc.section_count; ++i)
+    {
+        if (desc.sections[i].tag == TAG_SHDR || desc.sections[i].tag == TAG_SHEX)
+        {
+            tokens = desc.sections[i].data.code;
+            token_count = desc.sections[i].data.size / sizeof(*tokens);
+        }
+    }
+    vkd3d_shader_free_dxbc(&desc);
+    if (!tokens)
+        return false;
+
+    stage->streams = geometry_shader ? 0 : 1;
+    for (at = 2; at < token_count; at += length)
+    {
+        const uint32_t token = tokens[at], value = (token >> 11) & 0x3f;
+
+        if ((token & 0x7ff) == SM4_OP_CUSTOM_DATA)
+            length = at + 1 < token_count ? tokens[at + 1] : 0;
+        else
+            length = (token >> 24) & 0x7f;
+        if (!length)
+            break;
+
+        switch (token & 0x7ff)
+        {
+            case SM4_OP_DCL_INPUT_PRIMITIVE:
+                stage->primitive = value;
+                break;
+            case SM4_OP_DCL_INPUT_PS:
+            case SM4_OP_DCL_INPUT_PS_SIV:
+                /* D3D10_SB_INTERPOLATION_LINEAR_SAMPLE and _LINEAR_NOPERSPECTIVE_SAMPLE */
+                if ((value & 0xf) == 6 || (value & 0xf) == 7)
+                    *sample_interpolation = true;
+                break;
+            case SM5_OP_DCL_STREAM:
+                if (length >= 3 && at + 2 < token_count && tokens[at + 2] < D3D12_SO_STREAM_COUNT)
+                    stage->streams |= 1u << tokens[at + 2];
+                break;
+            case SM5_OP_DCL_INPUT_CONTROL_POINT_COUNT:
+                stage->input_points = value;
+                break;
+            case SM5_OP_DCL_OUTPUT_CONTROL_POINT_COUNT:
+                stage->output_points = value;
+                break;
+            case SM5_OP_DCL_TESSELLATOR_DOMAIN:
+                stage->domain = value & 0x3;
+                break;
+            case SM5_OP_DCL_TESSELLATOR_OUTPUT_PRIMITIVE:
+                stage->primitive = value & 0x7;
+                break;
+        }
+    }
+    if (!stage->streams)
+        stage->streams = 1;
+    return true;
+}
+
+static bool vkd3d_stage_init(struct d3d12_runtime_stage *stage, struct vkd3d_linked_stage *linked,
+        const D3D12_SHADER_BYTECODE *code, bool geometry_shader)
+{
+    const struct vkd3d_shader_code dxbc = {code->pShaderBytecode, code->BytecodeLength};
+    struct d3d12_runtime_signature_element *elements;
+
+    if (FAILED(vkd3d_scan_signatures(code, &linked->info)))
+        return false;
+    if (!(linked->elements = vkd3d_calloc(linked->info.input.element_count + linked->info.output.element_count
+            + linked->info.patch_constant.element_count + 1, sizeof(*linked->elements))))
+        return false;
+
+    elements = linked->elements;
+    vkd3d_runtime_signature_init(&stage->input, &linked->info.input, &elements);
+    vkd3d_runtime_signature_init(&stage->output, &linked->info.output, &elements);
+    vkd3d_runtime_signature_init(&stage->patch, &linked->info.patch_constant, &elements);
+    stage->present = TRUE;
+    return vkd3d_stage_read_declarations(stage, &dxbc, geometry_shader, &linked->sample_interpolation);
+}
+
+static bool vkd3d_shader_requires(const D3D12_SHADER_BYTECODE *code, uint64_t feature)
+{
+    const struct vkd3d_shader_code dxbc = {code->pShaderBytecode, code->BytecodeLength};
+    struct vkd3d_shader_dxbc_desc desc;
+    uint64_t features = 0;
+    size_t i;
+
+    if (vkd3d_shader_parse_dxbc(&dxbc, VKD3D_SHADER_PARSE_DXBC_IGNORE_CHECKSUM, &desc, NULL) < 0)
+        return false;
+    for (i = 0; i < desc.section_count; ++i)
+    {
+        if (desc.sections[i].tag == TAG_SFI0 && desc.sections[i].data.size >= sizeof(features))
+            memcpy(&features, desc.sections[i].data.code, sizeof(features));
+    }
+    vkd3d_shader_free_dxbc(&desc);
+    return features & feature;
+}
+
+static bool vkd3d_shader_allows_forced_samples(const struct vkd3d_linked_stage *pixel)
+{
+    unsigned int i;
+
+    if (pixel->sample_interpolation)
+        return false;
+    for (i = 0; i < pixel->info.input.element_count; ++i)
+    {
+        if (!ascii_strcasecmp(pixel->info.input.elements[i].semantic_name, "SV_SampleIndex"))
+            return false;
+    }
+    for (i = 0; i < pixel->info.output.element_count; ++i)
+    {
+        if (!ascii_strncasecmp(pixel->info.output.elements[i].semantic_name, "SV_Depth", 8))
+            return false;
+    }
+    return true;
+}
+
+static HRESULT d3d12_pipeline_state_check_stages(const struct d3d12_pipeline_state_desc *desc)
+{
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC graphics_desc = {0};
+    struct vkd3d_linked_stage linked[5] = {0};
+    struct d3d12_runtime_stages stages = {0};
+    bool complete = true;
+    HRESULT hr = S_OK;
+    unsigned int i;
+
+    const struct
+    {
+        const D3D12_SHADER_BYTECODE *code;
+        struct d3d12_runtime_stage *stage;
+    }
+    shaders[] =
+    {
+        {&desc->vs, &stages.vertex},
+        {&desc->hs, &stages.hull},
+        {&desc->ds, &stages.domain},
+        {&desc->gs, &stages.geometry},
+        {&desc->ps, &stages.pixel},
+    };
+
+    for (i = 0; i < ARRAY_SIZE(shaders); ++i)
+    {
+        if (!shaders[i].code->pShaderBytecode || !shaders[i].code->BytecodeLength)
+            continue;
+        if (vkd3d_shader_requires(shaders[i].code, D3D_SHADER_REQUIRES_SHADING_RATE))
+        {
+            WARN("Shading rates are not supported.\n");
+            hr = E_INVALIDARG;
+        }
+        /* TODO: read the declarations of DXIL shaders from their validation chunk */
+        if (!vkd3d_stage_init(shaders[i].stage, &linked[i], shaders[i].code, shaders[i].stage == &stages.geometry))
+            complete = false;
+    }
+
+    graphics_desc.StreamOutput = desc->stream_output;
+    graphics_desc.PrimitiveTopologyType = desc->primitive_topology_type;
+    graphics_desc.DSVFormat = desc->dsv_format;
+    graphics_desc.DepthStencilState.DepthEnable = desc->depth_stencil_state.DepthEnable;
+    graphics_desc.DepthStencilState.StencilEnable = desc->depth_stencil_state.StencilEnable;
+    if (complete && !d3d12_runtime_stages_link(&graphics_desc, &stages))
+    {
+        WARN("The shader stages do not link.\n");
+        hr = E_INVALIDARG;
+    }
+    if (desc->rasterizer_state.ForcedSampleCount && !vkd3d_shader_allows_forced_samples(&linked[4]))
+    {
+        WARN("The pixel shader cannot run at a forced sample count.\n");
+        hr = E_INVALIDARG;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(linked); ++i)
+    {
+        vkd3d_free(linked[i].elements);
+        vkd3d_shader_free_scan_signature_info(&linked[i].info);
+    }
+    return hr;
+}
+
+struct vkd3d_desc_copy
+{
+    uint8_t *data;
+    size_t size;
+};
+
+/* Without a destination this only counts. */
+static void *vkd3d_desc_copy_data(struct vkd3d_desc_copy *copy, const void *data, size_t size)
+{
+    size_t offset = align(copy->size, 8);
+
+    if (!data || !size)
+        return NULL;
+    copy->size = offset + size;
+    return copy->data ? memcpy(copy->data + offset, data, size) : NULL;
+}
+
+static void vkd3d_desc_copy_string(struct vkd3d_desc_copy *copy, const char **string, const char *source)
+{
+    char *data = source ? vkd3d_desc_copy_data(copy, source, strlen(source) + 1) : NULL;
+
+    if (string)
+        *string = data;
+}
+
+static void d3d12_pipeline_state_desc_copy(struct d3d12_pipeline_state_desc *dst,
+        const struct d3d12_pipeline_state_desc *src, struct vkd3d_desc_copy *copy)
+{
+    D3D12_INPUT_ELEMENT_DESC *elements;
+    D3D12_SO_DECLARATION_ENTRY *entries;
+    unsigned int i;
+
+    static const size_t shaders[] =
+    {
+        offsetof(struct d3d12_pipeline_state_desc, vs), offsetof(struct d3d12_pipeline_state_desc, ps),
+        offsetof(struct d3d12_pipeline_state_desc, ds), offsetof(struct d3d12_pipeline_state_desc, hs),
+        offsetof(struct d3d12_pipeline_state_desc, gs), offsetof(struct d3d12_pipeline_state_desc, cs),
+        offsetof(struct d3d12_pipeline_state_desc, indirect_root_signature),
+    };
+
+    *dst = *src;
+    for (i = 0; i < ARRAY_SIZE(shaders); ++i)
+    {
+        const D3D12_SHADER_BYTECODE *code = (const void *)((uintptr_t)src + shaders[i]);
+
+        ((D3D12_SHADER_BYTECODE *)((uintptr_t)dst + shaders[i]))->pShaderBytecode
+                = vkd3d_desc_copy_data(copy, code->pShaderBytecode, code->BytecodeLength);
+    }
+
+    elements = vkd3d_desc_copy_data(copy, src->input_layout.pInputElementDescs,
+            src->input_layout.NumElements * sizeof(*elements));
+    for (i = 0; i < src->input_layout.NumElements; ++i)
+        vkd3d_desc_copy_string(copy, elements ? &elements[i].SemanticName : NULL,
+                src->input_layout.pInputElementDescs[i].SemanticName);
+    dst->input_layout.pInputElementDescs = elements;
+
+    entries = vkd3d_desc_copy_data(copy, src->stream_output.pSODeclaration,
+            src->stream_output.NumEntries * sizeof(*entries));
+    for (i = 0; i < src->stream_output.NumEntries; ++i)
+        vkd3d_desc_copy_string(copy, entries ? &entries[i].SemanticName : NULL,
+                src->stream_output.pSODeclaration[i].SemanticName);
+    dst->stream_output.pSODeclaration = entries;
+    dst->stream_output.pBufferStrides = vkd3d_desc_copy_data(copy, src->stream_output.pBufferStrides,
+            src->stream_output.NumStrides * sizeof(*src->stream_output.pBufferStrides));
+
+    dst->view_instancing_desc.pViewInstanceLocations = vkd3d_desc_copy_data(copy,
+            src->view_instancing_desc.pViewInstanceLocations,
+            src->view_instancing_desc.ViewInstanceCount * sizeof(*src->view_instancing_desc.pViewInstanceLocations));
+
+    dst->root_signature = NULL;
+    memset(&dst->cached_pso, 0, sizeof(dst->cached_pso));
+}
+
+/* Keeps what d3d12_pipeline_state_get_indirect() needs. */
+static void d3d12_pipeline_state_keep_desc(struct d3d12_pipeline_state *state,
+        const struct d3d12_pipeline_state_desc *desc)
+{
+    struct d3d12_pipeline_state_desc indirect_desc = *desc, counted;
+    const struct d3d12_root_signature *root_signature;
+    struct vkd3d_desc_copy copy = {0};
+
+    root_signature = unsafe_impl_from_ID3D12RootSignature(desc->root_signature ? desc->root_signature
+            : state->implicit_root_signature);
+    if (!root_signature->cache_blob)
+        return;
+    indirect_desc.indirect_root_signature.pShaderBytecode = root_signature->cache_blob;
+    indirect_desc.indirect_root_signature.BytecodeLength = root_signature->cache_blob_size;
+
+    copy.size = sizeof(*state->indirect_desc);
+    d3d12_pipeline_state_desc_copy(&counted, &indirect_desc, &copy);
+    if (!(copy.data = vkd3d_malloc(copy.size)))
+        return;
+    copy.size = sizeof(*state->indirect_desc);
+    state->indirect_desc = (struct d3d12_pipeline_state_desc *)copy.data;
+    d3d12_pipeline_state_desc_copy(state->indirect_desc, &indirect_desc, &copy);
+}
+
+struct d3d12_pipeline_state *d3d12_pipeline_state_get_indirect(struct d3d12_pipeline_state *state)
+{
+    struct d3d12_device *device = state->device;
+    struct d3d12_pipeline_state *object;
+    HRESULT hr;
+
+    vkd3d_mutex_lock(&device->indirect_mutex);
+    if (!state->indirect && state->indirect_desc && (object = vkd3d_calloc(1, sizeof(*object))))
+    {
+        if (d3d12_pipeline_state_is_compute(state))
+            hr = d3d12_pipeline_state_init_compute(object, device, state->indirect_desc);
+        else
+            hr = d3d12_pipeline_state_init_graphics(object, device, state->indirect_desc);
+        if (SUCCEEDED(hr))
+        {
+            state->indirect = object;
+        }
+        else
+        {
+            WARN("Failed to create a pipeline for generated commands, hr %s.\n", debugstr_hresult(hr));
+            vkd3d_free(object);
+        }
+    }
+    vkd3d_mutex_unlock(&device->indirect_mutex);
+
+    return state->indirect;
+}
+
 static HRESULT d3d12_pipeline_state_create_checked(struct d3d12_device *device,
         const struct d3d12_pipeline_state_desc *desc, VkPipelineBindPoint bind_point,
         const uint8_t *expected_hash, struct d3d12_pipeline_state **state)
@@ -4400,6 +5195,9 @@ static HRESULT d3d12_pipeline_state_create_checked(struct d3d12_device *device,
     struct d3d12_pipeline_state *object;
     uint8_t hash[16];
     HRESULT hr;
+
+    if (bind_point == VK_PIPELINE_BIND_POINT_GRAPHICS && FAILED(hr = d3d12_pipeline_state_check_stages(desc)))
+        return hr;
 
     d3d12_pipeline_state_desc_hash(desc, bind_point == VK_PIPELINE_BIND_POINT_COMPUTE, hash);
     if (expected_hash)
@@ -4427,6 +5225,8 @@ static HRESULT d3d12_pipeline_state_create_checked(struct d3d12_device *device,
         return hr;
     }
     memcpy(object->hash, hash, sizeof(hash));
+    if (device->vk_info.EXT_device_generated_commands)
+        d3d12_pipeline_state_keep_desc(object, desc);
     *state = object;
     return S_OK;
 }
@@ -4602,7 +5402,8 @@ static bool d3d12_pipeline_state_put_pipeline_to_cache(struct d3d12_pipeline_sta
 
 VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_state *state,
         D3D12_PRIMITIVE_TOPOLOGY topology, const uint32_t *strides, VkFormat dsv_format,
-        DXGI_FORMAT index_buffer_format, VkRenderPass *vk_render_pass)
+        DXGI_FORMAT index_buffer_format, D3D12_INDEX_BUFFER_STRIP_CUT_VALUE strip_cut_value,
+        VkRenderPass *vk_render_pass)
 {
     VkVertexInputBindingDescription bindings[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
     const struct vkd3d_vk_device_procs *vk_procs = &state->device->vk_procs;
@@ -4612,6 +5413,7 @@ VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_sta
     VkPipelineVertexInputStateCreateInfo input_desc;
     VkPipelineInputAssemblyStateCreateInfo ia_desc;
     VkPipelineColorBlendStateCreateInfo blend_desc;
+    VkPipelineCreateFlags2CreateInfoKHR flags_info;
     struct d3d12_device *device = state->device;
     VkGraphicsPipelineCreateInfo pipeline_desc;
     struct vkd3d_pipeline_key pipeline_key;
@@ -4632,7 +5434,7 @@ VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_sta
         .scissorCount = D3D12_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE,
         .pScissors = NULL,
     };
-    static const VkDynamicState dynamic_states[] =
+    VkDynamicState dynamic_states[7] =
     {
         VK_DYNAMIC_STATE_VIEWPORT,
         VK_DYNAMIC_STATE_SCISSOR,
@@ -4640,21 +5442,27 @@ VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_sta
         VK_DYNAMIC_STATE_STENCIL_REFERENCE,
         VK_DYNAMIC_STATE_DEPTH_BOUNDS,
     };
-    static const VkPipelineDynamicStateCreateInfo dynamic_desc =
+    VkPipelineDynamicStateCreateInfo dynamic_desc =
     {
         .sType = VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO,
         .pNext = NULL,
         .flags = 0,
-        .dynamicStateCount = ARRAY_SIZE(dynamic_states),
+        .dynamicStateCount = 5,
         .pDynamicStates = dynamic_states,
     };
 
     VKD3D_ASSERT(d3d12_pipeline_state_is_graphics(state));
 
+    if (graphics->dynamic_depth_bias)
+        dynamic_states[dynamic_desc.dynamicStateCount++] = VK_DYNAMIC_STATE_DEPTH_BIAS;
+    if (state->is_indirect)
+        dynamic_states[dynamic_desc.dynamicStateCount++] = VK_DYNAMIC_STATE_VERTEX_INPUT_BINDING_STRIDE_EXT;
+
     memset(&pipeline_key, 0, sizeof(pipeline_key));
     pipeline_key.topology = topology;
-    pipeline_key.restart_disabled = graphics->index_buffer_strip_cut_value
-            == D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF && index_buffer_format == DXGI_FORMAT_R16_UINT;
+    pipeline_key.restart_enabled = strip_cut_value
+            && !(strip_cut_value == D3D12_INDEX_BUFFER_STRIP_CUT_VALUE_0xFFFFFFFF
+            && index_buffer_format == DXGI_FORMAT_R16_UINT);
 
     for (i = 0, mask = 0; i < graphics->attribute_count; ++i)
     {
@@ -4674,10 +5482,10 @@ VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_sta
         mask |= 1u << binding;
         b = &bindings[binding_count];
         b->binding = binding;
-        b->stride = strides[binding];
+        b->stride = state->is_indirect ? 0 : strides[binding];
         b->inputRate = graphics->input_rates[binding];
 
-        pipeline_key.strides[binding_count] = strides[binding];
+        pipeline_key.strides[binding_count] = b->stride;
 
         ++binding_count;
     }
@@ -4708,8 +5516,7 @@ VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_sta
     ia_desc.pNext = NULL;
     ia_desc.flags = 0;
     ia_desc.topology = vk_topology_from_d3d12_topology(topology);
-    ia_desc.primitiveRestartEnable = graphics->index_buffer_strip_cut_value && !pipeline_key.restart_disabled
-            && vk_topology_can_restart(ia_desc.topology);
+    ia_desc.primitiveRestartEnable = pipeline_key.restart_enabled && vk_topology_can_restart(ia_desc.topology);
 
     if (ia_desc.topology == VK_PRIMITIVE_TOPOLOGY_MAX_ENUM)
     {
@@ -4736,7 +5543,7 @@ VkPipeline d3d12_pipeline_state_get_or_create_pipeline(struct d3d12_pipeline_sta
     blend_desc.blendConstants[3] = D3D12_DEFAULT_BLEND_FACTOR_ALPHA;
 
     pipeline_desc.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO;
-    pipeline_desc.pNext = NULL;
+    pipeline_desc.pNext = state->is_indirect ? vk_indirect_pipeline_flags(&flags_info) : NULL;
     pipeline_desc.flags = 0;
     pipeline_desc.stageCount = graphics->stage_count;
     pipeline_desc.pStages = graphics->stages;
@@ -4833,21 +5640,28 @@ void vkd3d_uav_clear_state_cleanup(struct vkd3d_uav_clear_state *state, struct d
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
 
+    VK_CALL(vkDestroyPipeline(device->vk_device, state->indirect_args, NULL));
+    VK_CALL(vkDestroyPipeline(device->vk_device, state->resolve_sint, NULL));
+    VK_CALL(vkDestroyPipeline(device->vk_device, state->resolve_uint, NULL));
+    VK_CALL(vkDestroyPipeline(device->vk_device, state->resolve_float, NULL));
     VK_CALL(vkDestroyPipeline(device->vk_device, state->predicate_copy, NULL));
     VK_CALL(vkDestroyPipeline(device->vk_device, state->predicate_latch, NULL));
     vkd3d_uav_clear_pipelines_cleanup(&state->pipelines_uint, device);
     vkd3d_uav_clear_pipelines_cleanup(&state->pipelines_float, device);
 
+    VK_CALL(vkDestroyPipelineLayout(device->vk_device, state->vk_pipeline_layout_address, NULL));
+    VK_CALL(vkDestroyPipelineLayout(device->vk_device, state->vk_pipeline_layout_resolve, NULL));
     VK_CALL(vkDestroyPipelineLayout(device->vk_device, state->vk_pipeline_layout_image, NULL));
     VK_CALL(vkDestroyPipelineLayout(device->vk_device, state->vk_pipeline_layout_buffer, NULL));
 
+    VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, state->vk_set_layout_sampled, NULL));
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, state->vk_set_layout_image, NULL));
     VK_CALL(vkDestroyDescriptorSetLayout(device->vk_device, state->vk_set_layout_buffer, NULL));
 
     vkd3d_mutex_destroy(&state->pipeline_mutex);
 }
 
-#define VKD3D_META_PIPELINE_COUNT 14
+#define VKD3D_META_PIPELINE_COUNT 18
 
 struct vkd3d_meta_pipeline_desc
 {
@@ -4892,6 +5706,16 @@ static unsigned int vkd3d_uav_clear_state_describe(struct vkd3d_uav_clear_state 
                 SHADER_CODE(cs_predicate_latch_code)},
         {&state->predicate_copy, &state->vk_pipeline_layout_buffer,
                 SHADER_CODE(cs_predicate_copy_code)},
+
+        {&state->resolve_float, &state->vk_pipeline_layout_resolve,
+                SHADER_CODE(cs_resolve_float_code)},
+        {&state->resolve_uint, &state->vk_pipeline_layout_resolve,
+                SHADER_CODE(cs_resolve_uint_code)},
+        {&state->resolve_sint, &state->vk_pipeline_layout_resolve,
+                SHADER_CODE(cs_resolve_sint_code)},
+
+        {&state->indirect_args, &state->vk_pipeline_layout_address,
+                SHADER_CODE(cs_indirect_args_code)},
 #undef SHADER_CODE
     };
 
@@ -4905,20 +5729,37 @@ static HRESULT vkd3d_uav_clear_state_create_pipeline(struct vkd3d_uav_clear_stat
 {
     struct vkd3d_shader_push_constant_buffer push_constant;
     struct vkd3d_shader_interface_info shader_interface;
-    struct vkd3d_shader_resource_binding binding;
+    struct vkd3d_shader_resource_binding bindings[2];
+    struct vkd3d_shader_root_address_info address_info;
+    struct vkd3d_shader_spirv_target_info target_info;
     struct vkd3d_shader_code dxbc;
     HRESULT hr;
     int ret;
 
-    binding.type = VKD3D_SHADER_DESCRIPTOR_TYPE_UAV;
-    binding.register_space = 0;
-    binding.register_index = 0;
-    binding.shader_visibility = VKD3D_SHADER_VISIBILITY_COMPUTE;
-    binding.binding.set = 0;
-    binding.binding.binding = 0;
-    binding.binding.count = 1;
-    binding.flags = desc->pipeline_layout == &state->vk_pipeline_layout_buffer
-            ? VKD3D_SHADER_BINDING_FLAG_BUFFER : VKD3D_SHADER_BINDING_FLAG_IMAGE;
+    static const struct vkd3d_shader_root_address addresses[] =
+    {
+        {VKD3D_SHADER_DESCRIPTOR_TYPE_SRV, 0, 0, VKD3D_SHADER_VISIBILITY_COMPUTE,
+                offsetof(struct vkd3d_indirect_args_info, src)},
+        {VKD3D_SHADER_DESCRIPTOR_TYPE_SRV, 0, 1, VKD3D_SHADER_VISIBILITY_COMPUTE,
+                offsetof(struct vkd3d_indirect_args_info, table)},
+        {VKD3D_SHADER_DESCRIPTOR_TYPE_UAV, 0, 0, VKD3D_SHADER_VISIBILITY_COMPUTE,
+                offsetof(struct vkd3d_indirect_args_info, dst)},
+    };
+
+    bindings[0].type = VKD3D_SHADER_DESCRIPTOR_TYPE_UAV;
+    bindings[0].register_space = 0;
+    bindings[0].register_index = 0;
+    bindings[0].shader_visibility = VKD3D_SHADER_VISIBILITY_COMPUTE;
+    bindings[0].binding.set = 0;
+    bindings[0].binding.binding = 0;
+    bindings[0].binding.count = 1;
+    bindings[0].flags = desc->pipeline_layout == &state->vk_pipeline_layout_image
+            ? VKD3D_SHADER_BINDING_FLAG_IMAGE : VKD3D_SHADER_BINDING_FLAG_BUFFER;
+
+    bindings[1] = bindings[0];
+    bindings[1].type = VKD3D_SHADER_DESCRIPTOR_TYPE_SRV;
+    bindings[1].binding.set = 1;
+    bindings[1].flags = VKD3D_SHADER_BINDING_FLAG_IMAGE;
 
     push_constant.register_space = 0;
     push_constant.register_index = 0;
@@ -4928,8 +5769,8 @@ static HRESULT vkd3d_uav_clear_state_create_pipeline(struct vkd3d_uav_clear_stat
 
     shader_interface.type = VKD3D_SHADER_STRUCTURE_TYPE_INTERFACE_INFO;
     shader_interface.next = NULL;
-    shader_interface.bindings = &binding;
-    shader_interface.binding_count = 1;
+    shader_interface.bindings = bindings;
+    shader_interface.binding_count = desc->pipeline_layout == &state->vk_pipeline_layout_resolve ? 2 : 1;
     shader_interface.push_constant_buffers = &push_constant;
     shader_interface.push_constant_buffer_count = 1;
     shader_interface.combined_samplers = NULL;
@@ -4937,13 +5778,28 @@ static HRESULT vkd3d_uav_clear_state_create_pipeline(struct vkd3d_uav_clear_stat
     shader_interface.uav_counters = NULL;
     shader_interface.uav_counter_count = 0;
 
+    if (desc->pipeline_layout == &state->vk_pipeline_layout_address)
+    {
+        memset(&target_info, 0, sizeof(target_info));
+        target_info.type = VKD3D_SHADER_STRUCTURE_TYPE_SPIRV_TARGET_INFO;
+        target_info.environment = device->environment;
+        address_info.type = VKD3D_SHADER_STRUCTURE_TYPE_ROOT_ADDRESS_INFO;
+        address_info.next = &target_info;
+        address_info.addresses = addresses;
+        address_info.address_count = ARRAY_SIZE(addresses);
+        shader_interface.next = &address_info;
+        shader_interface.binding_count = 0;
+        push_constant.offset = offsetof(struct vkd3d_indirect_args_info, null_address);
+        push_constant.size = sizeof(struct vkd3d_indirect_args_info) - push_constant.offset;
+    }
+
     if ((ret = compile_hlsl_cs(&desc->code, &dxbc)))
     {
         ERR("Failed to compile HLSL compute shader, ret %d.\n", ret);
         return hresult_from_vk_result(ret);
     }
     hr = vkd3d_create_compute_pipeline(device, &(D3D12_SHADER_BYTECODE){dxbc.code, dxbc.size},
-            &shader_interface, *desc->pipeline_layout, desc->pipeline);
+            &shader_interface, *desc->pipeline_layout, false, desc->pipeline);
     vkd3d_shader_free_shader_code(&dxbc);
     if (FAILED(hr))
         ERR("Failed to create compute pipeline, hr %s.\n", debugstr_hresult(hr));
@@ -4974,6 +5830,7 @@ VkPipeline vkd3d_uav_clear_state_get_pipeline(struct vkd3d_uav_clear_state *stat
 
 HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d3d12_device *device)
 {
+    VkDescriptorSetLayout resolve_layouts[2];
     VkDescriptorSetLayoutBinding set_binding;
     VkPushConstantRange push_constant_range;
     unsigned int i;
@@ -5022,6 +5879,34 @@ HRESULT vkd3d_uav_clear_state_init(struct vkd3d_uav_clear_state *state, struct d
             vkd3d_uav_clear_state_cleanup(state, device);
             return hr;
         }
+    }
+
+    set_binding.descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE;
+    if (FAILED(hr = vkd3d_create_descriptor_set_layout(device, 0,
+            1, false, &set_binding, &state->vk_set_layout_sampled)))
+    {
+        ERR("Failed to create the resolve descriptor set layout, hr %s.\n", debugstr_hresult(hr));
+        vkd3d_uav_clear_state_cleanup(state, device);
+        return hr;
+    }
+
+    resolve_layouts[0] = state->vk_set_layout_buffer;
+    resolve_layouts[1] = state->vk_set_layout_sampled;
+    if (FAILED(hr = vkd3d_create_pipeline_layout(device, ARRAY_SIZE(resolve_layouts), resolve_layouts,
+            1, &push_constant_range, &state->vk_pipeline_layout_resolve)))
+    {
+        ERR("Failed to create the resolve pipeline layout, hr %s.\n", debugstr_hresult(hr));
+        vkd3d_uav_clear_state_cleanup(state, device);
+        return hr;
+    }
+
+    push_constant_range.size = sizeof(struct vkd3d_indirect_args_info);
+    if (FAILED(hr = vkd3d_create_pipeline_layout(device, 0, NULL,
+            1, &push_constant_range, &state->vk_pipeline_layout_address)))
+    {
+        ERR("Failed to create the address pipeline layout, hr %s.\n", debugstr_hresult(hr));
+        vkd3d_uav_clear_state_cleanup(state, device);
+        return hr;
     }
 
     return S_OK;

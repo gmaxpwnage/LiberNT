@@ -135,14 +135,16 @@ static HRESULT vkd3d_allocate_device_memory(struct d3d12_device *device,
     allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocate_info.pNext = dedicated_allocate_info;
     allocate_info.allocationSize = memory_requirements->size;
+    flags_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+    flags_info.pNext = allocate_info.pNext;
+    flags_info.flags = 0;
+    flags_info.deviceMask = 0;
     if (device->vk_info.EXT_zero_initialize_device_memory && !(heap_flags & D3D12_HEAP_FLAG_CREATE_NOT_ZEROED))
-    {
-        flags_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
-        flags_info.pNext = allocate_info.pNext;
-        flags_info.flags = VK_MEMORY_ALLOCATE_ZERO_INITIALIZE_BIT_EXT;
-        flags_info.deviceMask = 0;
+        flags_info.flags |= VK_MEMORY_ALLOCATE_ZERO_INITIALIZE_BIT_EXT;
+    if (device->vk_info.EXT_device_generated_commands)
+        flags_info.flags |= VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+    if (flags_info.flags)
         allocate_info.pNext = &flags_info;
-    }
     if (FAILED(hr = vkd3d_select_memory_type(device, memory_requirements->memoryTypeBits,
             heap_properties, heap_flags, &allocate_info.memoryTypeIndex)))
     {
@@ -749,6 +751,8 @@ HRESULT vkd3d_create_buffer(struct d3d12_device *device,
     else if (heap_type == D3D12_HEAP_TYPE_READBACK)
         buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
+    if (device->vk_info.EXT_device_generated_commands)
+        buffer_info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
         buffer_info.usage |= VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT;
     if (!(desc->Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE))
@@ -828,6 +832,15 @@ static bool vkd3d_is_linear_tiling_supported(const struct d3d12_device *device, 
             && (image_info->samples & properties.sampleCounts);
 }
 
+static bool vkd3d_format_has_optimal_tiling(const struct d3d12_device *device, const struct vkd3d_format *format)
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    VkFormatProperties properties;
+
+    VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, format->vk_format, &properties));
+    return properties.optimalTilingFeatures;
+}
+
 static HRESULT vkd3d_create_image(struct d3d12_device *device,
         const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_HEAP_FLAGS heap_flags,
         const D3D12_RESOURCE_DESC1 *desc, struct d3d12_resource *resource, VkImage *vk_image)
@@ -836,8 +849,10 @@ static HRESULT vkd3d_create_image(struct d3d12_device *device,
     const struct vkd3d_format_compatibility_list *compat_list;
     const bool sparse_resource = !heap_properties;
     VkImageFormatListCreateInfoKHR format_list;
+    VkExternalMemoryImageCreateInfo external_info;
     const struct vkd3d_format *format;
     VkImageCreateInfo image_info;
+    VkFormat srgb_pair[2];
     uint32_t count;
     VkResult vr;
 
@@ -874,9 +889,22 @@ static HRESULT vkd3d_create_image(struct d3d12_device *device,
             image_info.pNext = &format_list;
         }
     }
+    else if (vkd3d_get_srgb_pair(format->vk_format, srgb_pair))
+    {
+        /* TODO: allow views of other formats of the family without losing the compression of every image */
+        image_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
+        format_list.sType = VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO_KHR;
+        format_list.pNext = NULL;
+        format_list.viewFormatCount = ARRAY_SIZE(srgb_pair);
+        format_list.pViewFormats = srgb_pair;
+
+        image_info.pNext = &format_list;
+    }
+    if (vkd3d_format_get_vk_plane_count(format) > 1)
+        image_info.flags |= VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D
             && desc->Width == desc->Height && desc->DepthOrArraySize >= 6
-            && desc->SampleDesc.Count == 1)
+            && desc->SampleDesc.Count == 1 && vkd3d_format_get_vk_plane_count(format) == 1)
         image_info.flags |= VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT;
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
         image_info.flags |= VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT_KHR;
@@ -890,7 +918,7 @@ static HRESULT vkd3d_create_image(struct d3d12_device *device,
 
     image_info.imageType = vk_image_type_from_d3d12_resource_dimension(desc->Dimension);
     image_info.format = format->vk_format;
-    image_info.extent.width = desc->Width;
+    image_info.extent.width = DIV_ROUND_UP(desc->Width, format->block_width) * vkd3d_format_get_vk_block_width(format);
     image_info.extent.height = desc->Height;
 
     if (desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D)
@@ -972,6 +1000,9 @@ static HRESULT vkd3d_create_image(struct d3d12_device *device,
         image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     }
 
+    if (image_info.tiling == VK_IMAGE_TILING_OPTIMAL && !sparse_resource
+            && !vkd3d_format_has_optimal_tiling(device, format) && vkd3d_is_linear_tiling_supported(device, &image_info))
+        image_info.tiling = VK_IMAGE_TILING_LINEAR;
     if (resource && image_info.tiling == VK_IMAGE_TILING_LINEAR)
         resource->flags |= VKD3D_RESOURCE_LINEAR_TILING;
 
@@ -1033,6 +1064,26 @@ static void d3d12_resource_tile_info_cleanup(struct d3d12_resource *resource)
     vkd3d_free(resource->tiles.subresources);
 }
 
+static void d3d12_resource_init_vk_address(struct d3d12_resource *resource, struct d3d12_device *device)
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    VkBufferDeviceAddressInfo info;
+    size_t index;
+
+    if (!device->vk_info.EXT_device_generated_commands || !d3d12_resource_is_buffer(resource))
+        return;
+
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    info.pNext = NULL;
+    info.buffer = resource->u.vk_buffer;
+    resource->vk_address = VK_CALL(vkGetBufferDeviceAddressKHR(device->vk_device, &info));
+
+    if (vkd3d_gpu_va_get_slab(resource->gpu_address, &index))
+        device->address_table.map[index] = resource->vk_address;
+    else
+        WARN("No indirect access to address %#"PRIx64".\n", resource->gpu_address);
+}
+
 static void d3d12_resource_destroy(struct d3d12_resource *resource, struct d3d12_device *device)
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
@@ -1041,7 +1092,13 @@ static void d3d12_resource_destroy(struct d3d12_resource *resource, struct d3d12
         return;
 
     if (resource->gpu_address)
+    {
+        size_t index;
+
+        if (resource->vk_address && vkd3d_gpu_va_get_slab(resource->gpu_address, &index))
+            device->address_table.map[index] = 0;
         vkd3d_gpu_va_allocator_free(&device->gpu_va_allocator, resource->gpu_address);
+    }
 
     if (d3d12_resource_is_buffer(resource))
         VK_CALL(vkDestroyBuffer(device->vk_device, resource->u.vk_buffer, NULL));
@@ -1597,7 +1654,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_WriteToSubresource(ID3D12Resourc
     vk_procs = &device->vk_procs;
 
     format = resource->format;
-    if (format->vk_aspect_mask != VK_IMAGE_ASPECT_COLOR_BIT)
+    if (format->vk_aspect_mask != VK_IMAGE_ASPECT_COLOR_BIT || vkd3d_format_get_vk_plane_count(format) > 1
+            || vkd3d_format_get_vk_block_width(format) != format->block_width)
     {
         FIXME("Not supported for format %#x.\n", format->dxgi_format);
         return E_NOTIMPL;
@@ -1682,7 +1740,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_ReadFromSubresource(ID3D12Resour
     vk_procs = &device->vk_procs;
 
     format = resource->format;
-    if (format->vk_aspect_mask != VK_IMAGE_ASPECT_COLOR_BIT)
+    if (format->vk_aspect_mask != VK_IMAGE_ASPECT_COLOR_BIT || vkd3d_format_get_vk_plane_count(format) > 1
+            || vkd3d_format_get_vk_block_width(format) != format->block_width)
     {
         FIXME("Not supported for format %#x.\n", format->dxgi_format);
         return E_NOTIMPL;
@@ -2075,6 +2134,7 @@ static HRESULT d3d12_resource_init(struct d3d12_resource *resource, struct d3d12
         WARN("Ignoring optimized clear value.\n");
 
     resource->gpu_address = 0;
+    resource->vk_address = 0;
     resource->flags = 0;
 
     if (FAILED(hr = d3d12_resource_validate_desc(&resource->desc, device, 0)))
@@ -2214,6 +2274,8 @@ HRESULT d3d12_committed_resource_create(struct d3d12_device *device,
         return hr;
     }
 
+    d3d12_resource_init_vk_address(object, device);
+
     TRACE("Created committed resource %p.\n", object);
 
     *resource = object;
@@ -2297,7 +2359,7 @@ HRESULT d3d12_placed_resource_create(struct d3d12_device *device, struct d3d12_h
     struct d3d12_resource *object;
     HRESULT hr;
 
-    if (FAILED(hr = d3d12_resource_create(device, &heap->desc.Properties, heap->desc.Flags,
+    if (FAILED(hr = d3d12_resource_create(device, &heap->desc.Properties, heap->desc.Flags & ~D3D12_HEAP_FLAG_SHARED,
             desc, initial_state, optimized_clear_value, &object)))
         return hr;
 
@@ -2306,6 +2368,8 @@ HRESULT d3d12_placed_resource_create(struct d3d12_device *device, struct d3d12_h
         d3d12_resource_Release(&object->ID3D12Resource2_iface);
         return hr;
     }
+
+    d3d12_resource_init_vk_address(object, device);
 
     TRACE("Created placed resource %p.\n", object);
 
@@ -2330,6 +2394,8 @@ HRESULT d3d12_reserved_resource_create(struct d3d12_device *device,
         d3d12_resource_Release(&object->ID3D12Resource2_iface);
         return E_OUTOFMEMORY;
     }
+
+    d3d12_resource_init_vk_address(object, device);
 
     TRACE("Created reserved resource %p.\n", object);
 
@@ -2969,7 +3035,7 @@ static void vkd3d_set_view_swizzle_for_format(VkComponentMapping *components,
             components->r = VK_COMPONENT_SWIZZLE_ZERO;
             components->g = VK_COMPONENT_SWIZZLE_R;
             components->b = VK_COMPONENT_SWIZZLE_ZERO;
-            components->a = VK_COMPONENT_SWIZZLE_ZERO;
+            components->a = VK_COMPONENT_SWIZZLE_ONE;
         }
         else
         {
@@ -2978,7 +3044,7 @@ static void vkd3d_set_view_swizzle_for_format(VkComponentMapping *components,
         }
     }
 
-    if (format->dxgi_format == DXGI_FORMAT_A8_UNORM)
+    if (format->dxgi_format == DXGI_FORMAT_A8_UNORM && format->vk_format == VK_FORMAT_R8_UNORM)
     {
         if (allowed_swizzle)
         {
@@ -2991,6 +3057,15 @@ static void vkd3d_set_view_swizzle_for_format(VkComponentMapping *components,
         {
             FIXME("Alpha swizzle is not supported.\n");
         }
+    }
+
+    /* The Vulkan formats store blue where the others store red. */
+    if (allowed_swizzle && (format->dxgi_format == DXGI_FORMAT_R8G8_B8G8_UNORM
+            || format->dxgi_format == DXGI_FORMAT_G8R8_G8B8_UNORM))
+    {
+        components->r = VK_COMPONENT_SWIZZLE_B;
+        components->b = VK_COMPONENT_SWIZZLE_R;
+        components->a = VK_COMPONENT_SWIZZLE_ONE;
     }
 
     if (format->dxgi_format == DXGI_FORMAT_B8G8R8X8_UNORM
@@ -3111,6 +3186,7 @@ static bool init_default_texture_view_desc(struct vkd3d_texture_view_desc *desc,
 
     desc->miplevel_idx = 0;
     desc->miplevel_count = 1;
+    desc->min_lod = 0.0f;
     desc->layer_idx = 0;
     desc->layer_count = d3d12_resource_desc_get_layer_count(&resource->desc);
     desc->vk_image_aspect = desc->format->vk_aspect_mask;
@@ -3184,6 +3260,7 @@ bool vkd3d_create_texture_view(struct d3d12_device *device, uint32_t magic, VkIm
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     const struct vkd3d_format *format = desc->format;
+    VkImageViewMinLodCreateInfoEXT min_lod_desc;
     VkImageViewUsageCreateInfoKHR usage_desc;
     struct VkImageViewCreateInfo view_desc;
     VkImageView vk_view = VK_NULL_HANDLE;
@@ -3210,6 +3287,13 @@ bool vkd3d_create_texture_view(struct d3d12_device *device, uint32_t magic, VkIm
         usage_desc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO;
         usage_desc.pNext = NULL;
         usage_desc.usage = desc->usage;
+
+        if (desc->min_lod > desc->miplevel_idx && device->vk_info.EXT_image_view_min_lod)
+        {
+            min_lod_desc.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_MIN_LOD_CREATE_INFO_EXT;
+            min_lod_desc.minLod = desc->min_lod;
+            vk_prepend_struct(&view_desc, &min_lod_desc);
+        }
 
         if ((vr = VK_CALL(vkCreateImageView(device->vk_device, &view_desc, NULL, &vk_view))) < 0)
         {
@@ -3339,6 +3423,7 @@ static void vkd3d_create_null_srv(struct d3d12_desc *descriptor,
     vkd3d_desc.format = vkd3d_get_format(device, VKD3D_NULL_VIEW_FORMAT, false);
     vkd3d_desc.miplevel_idx = 0;
     vkd3d_desc.miplevel_count = 1;
+    vkd3d_desc.min_lod = 0.0f;
     vkd3d_desc.layer_idx = 0;
     vkd3d_desc.layer_count = 1;
     vkd3d_desc.vk_image_aspect = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -3376,11 +3461,14 @@ static void vkd3d_create_buffer_srv(struct d3d12_desc *descriptor,
             desc->u.Buffer.StructureByteStride, flags, &descriptor->s.u.view);
 }
 
-static VkImageAspectFlags vk_image_aspect_flags_from_d3d12_plane_slice(const struct vkd3d_format *format,
+VkImageAspectFlags vk_image_aspect_flags_from_d3d12_plane_slice(const struct vkd3d_format *format,
         unsigned int plane_slice)
 {
     VkImageAspectFlags aspect_flags = format->vk_aspect_mask;
     unsigned int i;
+
+    if (vkd3d_format_get_vk_plane_count(format) > 1)
+        aspect_flags = VK_IMAGE_ASPECT_PLANE_0_BIT | VK_IMAGE_ASPECT_PLANE_1_BIT;
 
     /* For all formats we currently handle, the n-th aspect bit in Vulkan, if the lowest bit set is
      * n = 0, corresponds to the n-th plane in D3D12, so clear the lowest bit for each slice skipped. */
@@ -3390,11 +3478,50 @@ static VkImageAspectFlags vk_image_aspect_flags_from_d3d12_plane_slice(const str
     if (!aspect_flags)
     {
         WARN("Invalid plane slice %u for format %#x.\n", plane_slice, format->vk_format);
-        aspect_flags = format->vk_aspect_mask;
+        aspect_flags = vkd3d_format_get_vk_plane_count(format) > 1
+                ? VK_IMAGE_ASPECT_PLANE_0_BIT : format->vk_aspect_mask;
     }
 
     /* The selected slice is now the lowest bit in the aspect flags, so clear the others. */
     return aspect_flags & -aspect_flags;
+}
+
+static bool vkd3d_format_has_alpha(const struct vkd3d_format *format)
+{
+    switch (vkd3d_get_format_family(format->dxgi_format))
+    {
+        case DXGI_FORMAT_R32G32B32A32_TYPELESS:
+        case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        case DXGI_FORMAT_R10G10B10A2_TYPELESS:
+        case DXGI_FORMAT_R8G8B8A8_TYPELESS:
+        case DXGI_FORMAT_B8G8R8A8_TYPELESS:
+        case DXGI_FORMAT_BC1_TYPELESS:
+        case DXGI_FORMAT_BC2_TYPELESS:
+        case DXGI_FORMAT_BC3_TYPELESS:
+        case DXGI_FORMAT_BC7_TYPELESS:
+        case DXGI_FORMAT_A8_UNORM:
+        case DXGI_FORMAT_B5G5R5A1_UNORM:
+        case DXGI_FORMAT_B4G4R4A4_UNORM:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/* The LOD clamp excludes every level: the channels of the format read as zero. */
+static void vkd3d_texture_view_desc_make_empty(struct vkd3d_texture_view_desc *desc)
+{
+    VkComponentSwizzle *components[] =
+            {&desc->components.r, &desc->components.g, &desc->components.b, &desc->components.a};
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(components); ++i)
+    {
+        if (*components[i] == VK_COMPONENT_SWIZZLE_A && !vkd3d_format_has_alpha(desc->format))
+            *components[i] = VK_COMPONENT_SWIZZLE_ONE;
+        else if (*components[i] != VK_COMPONENT_SWIZZLE_ONE)
+            *components[i] = VK_COMPONENT_SWIZZLE_ZERO;
+    }
 }
 
 void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
@@ -3402,6 +3529,7 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
         const D3D12_SHADER_RESOURCE_VIEW_DESC *desc)
 {
     struct vkd3d_texture_view_desc vkd3d_desc;
+    unsigned int last_level;
 
     if (!resource)
     {
@@ -3438,16 +3566,27 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D;
                 vkd3d_desc.miplevel_idx = desc->u.Texture1D.MostDetailedMip;
                 vkd3d_desc.miplevel_count = desc->u.Texture1D.MipLevels;
+                vkd3d_desc.layer_count = 1;
+                vkd3d_desc.min_lod = desc->u.Texture1D.ResourceMinLODClamp;
+                break;
+            case D3D12_SRV_DIMENSION_TEXTURE1DARRAY:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+                vkd3d_desc.miplevel_idx = desc->u.Texture1DArray.MostDetailedMip;
+                vkd3d_desc.miplevel_count = desc->u.Texture1DArray.MipLevels;
+                vkd3d_desc.layer_idx = desc->u.Texture1DArray.FirstArraySlice;
+                vkd3d_desc.layer_count = desc->u.Texture1DArray.ArraySize;
+                vkd3d_desc.min_lod = desc->u.Texture1DArray.ResourceMinLODClamp;
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_SRV_DIMENSION_TEXTURE2D:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
                 vkd3d_desc.miplevel_idx = desc->u.Texture2D.MostDetailedMip;
                 vkd3d_desc.miplevel_count = desc->u.Texture2D.MipLevels;
-                if (desc->u.Texture2D.PlaneSlice)
+                vkd3d_desc.layer_count = 1;
+                vkd3d_desc.min_lod = desc->u.Texture2D.ResourceMinLODClamp;
+                if (desc->u.Texture2D.PlaneSlice || vkd3d_format_get_vk_plane_count(resource->format) > 1)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2D.PlaneSlice);
-                if (desc->u.Texture2D.ResourceMinLODClamp)
-                    FIXME("Unhandled min LOD clamp %.8e.\n", desc->u.Texture2D.ResourceMinLODClamp);
                 break;
             case D3D12_SRV_DIMENSION_TEXTURE2DARRAY:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
@@ -3455,15 +3594,15 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
                 vkd3d_desc.miplevel_count = desc->u.Texture2DArray.MipLevels;
                 vkd3d_desc.layer_idx = desc->u.Texture2DArray.FirstArraySlice;
                 vkd3d_desc.layer_count = desc->u.Texture2DArray.ArraySize;
-                if (desc->u.Texture2DArray.PlaneSlice)
+                if (desc->u.Texture2DArray.PlaneSlice || vkd3d_format_get_vk_plane_count(resource->format) > 1)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2DArray.PlaneSlice);
-                if (desc->u.Texture2DArray.ResourceMinLODClamp)
-                    FIXME("Unhandled min LOD clamp %.8e.\n", desc->u.Texture2DArray.ResourceMinLODClamp);
+                vkd3d_desc.min_lod = desc->u.Texture2DArray.ResourceMinLODClamp;
                 vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_SRV_DIMENSION_TEXTURE2DMS:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
+                vkd3d_desc.layer_count = 1;
                 break;
             case D3D12_SRV_DIMENSION_TEXTURE2DMSARRAY:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
@@ -3475,16 +3614,14 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_3D;
                 vkd3d_desc.miplevel_idx = desc->u.Texture3D.MostDetailedMip;
                 vkd3d_desc.miplevel_count = desc->u.Texture3D.MipLevels;
-                if (desc->u.Texture3D.ResourceMinLODClamp)
-                    FIXME("Unhandled min LOD clamp %.8e.\n", desc->u.Texture2D.ResourceMinLODClamp);
+                vkd3d_desc.min_lod = desc->u.Texture3D.ResourceMinLODClamp;
                 break;
             case D3D12_SRV_DIMENSION_TEXTURECUBE:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_CUBE;
                 vkd3d_desc.miplevel_idx = desc->u.TextureCube.MostDetailedMip;
                 vkd3d_desc.miplevel_count = desc->u.TextureCube.MipLevels;
                 vkd3d_desc.layer_count = 6;
-                if (desc->u.TextureCube.ResourceMinLODClamp)
-                    FIXME("Unhandled min LOD clamp %.8e.\n", desc->u.TextureCube.ResourceMinLODClamp);
+                vkd3d_desc.min_lod = desc->u.TextureCube.ResourceMinLODClamp;
                 break;
             case D3D12_SRV_DIMENSION_TEXTURECUBEARRAY:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
@@ -3494,12 +3631,26 @@ void d3d12_desc_create_srv(struct d3d12_desc *descriptor,
                 vkd3d_desc.layer_count = desc->u.TextureCubeArray.NumCubes;
                 if (vkd3d_desc.layer_count != UINT_MAX)
                     vkd3d_desc.layer_count *= 6;
-                if (desc->u.TextureCubeArray.ResourceMinLODClamp)
-                    FIXME("Unhandled min LOD clamp %.8e.\n", desc->u.TextureCubeArray.ResourceMinLODClamp);
+                vkd3d_desc.min_lod = desc->u.TextureCubeArray.ResourceMinLODClamp;
                 vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             default:
                 FIXME("Unhandled view dimension %#x.\n", desc->ViewDimension);
+        }
+
+        if (vkd3d_desc.min_lod > vkd3d_desc.miplevel_idx)
+        {
+            if (!device->vk_info.EXT_image_view_min_lod)
+                FIXME("Unhandled min LOD clamp %.8e.\n", vkd3d_desc.min_lod);
+
+            last_level = resource->desc.MipLevels - 1;
+            if (vkd3d_desc.miplevel_count && vkd3d_desc.miplevel_count <= last_level - vkd3d_desc.miplevel_idx)
+                last_level = vkd3d_desc.miplevel_idx + vkd3d_desc.miplevel_count - 1;
+            if (vkd3d_desc.min_lod > last_level)
+            {
+                vkd3d_desc.min_lod = last_level;
+                vkd3d_texture_view_desc_make_empty(&vkd3d_desc);
+            }
         }
     }
 
@@ -3567,6 +3718,7 @@ static void vkd3d_create_null_uav(struct d3d12_desc *descriptor,
     vkd3d_desc.format = vkd3d_get_format(device, VKD3D_NULL_VIEW_FORMAT, false);
     vkd3d_desc.miplevel_idx = 0;
     vkd3d_desc.miplevel_count = 1;
+    vkd3d_desc.min_lod = 0.0f;
     vkd3d_desc.layer_idx = 0;
     vkd3d_desc.layer_count = 1;
     vkd3d_desc.vk_image_aspect = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -3648,11 +3800,22 @@ static void vkd3d_create_texture_uav(struct d3d12_desc *descriptor,
         switch (desc->ViewDimension)
         {
             case D3D12_UAV_DIMENSION_TEXTURE1D:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D;
                 vkd3d_desc.miplevel_idx = desc->u.Texture1D.MipSlice;
+                vkd3d_desc.layer_count = 1;
+                break;
+            case D3D12_UAV_DIMENSION_TEXTURE1DARRAY:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+                vkd3d_desc.miplevel_idx = desc->u.Texture1DArray.MipSlice;
+                vkd3d_desc.layer_idx = desc->u.Texture1DArray.FirstArraySlice;
+                vkd3d_desc.layer_count = desc->u.Texture1DArray.ArraySize;
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_UAV_DIMENSION_TEXTURE2D:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
                 vkd3d_desc.miplevel_idx = desc->u.Texture2D.MipSlice;
-                if (desc->u.Texture2D.PlaneSlice)
+                vkd3d_desc.layer_count = 1;
+                if (desc->u.Texture2D.PlaneSlice || vkd3d_format_get_vk_plane_count(resource->format) > 1)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2D.PlaneSlice);
                 break;
@@ -3661,7 +3824,7 @@ static void vkd3d_create_texture_uav(struct d3d12_desc *descriptor,
                 vkd3d_desc.miplevel_idx = desc->u.Texture2DArray.MipSlice;
                 vkd3d_desc.layer_idx = desc->u.Texture2DArray.FirstArraySlice;
                 vkd3d_desc.layer_count = desc->u.Texture2DArray.ArraySize;
-                if (desc->u.Texture2DArray.PlaneSlice)
+                if (desc->u.Texture2DArray.PlaneSlice || vkd3d_format_get_vk_plane_count(resource->format) > 1)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2DArray.PlaneSlice);
                 vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
@@ -4068,9 +4231,23 @@ void d3d12_rtv_desc_create_rtv(struct d3d12_rtv_desc *rtv_desc, struct d3d12_dev
     {
         switch (desc->ViewDimension)
         {
+            case D3D12_RTV_DIMENSION_TEXTURE1D:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D;
+                vkd3d_desc.miplevel_idx = desc->u.Texture1D.MipSlice;
+                vkd3d_desc.layer_count = 1;
+                break;
+            case D3D12_RTV_DIMENSION_TEXTURE1DARRAY:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+                vkd3d_desc.miplevel_idx = desc->u.Texture1DArray.MipSlice;
+                vkd3d_desc.layer_idx = desc->u.Texture1DArray.FirstArraySlice;
+                vkd3d_desc.layer_count = desc->u.Texture1DArray.ArraySize;
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
+                break;
             case D3D12_RTV_DIMENSION_TEXTURE2D:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
                 vkd3d_desc.miplevel_idx = desc->u.Texture2D.MipSlice;
-                if (desc->u.Texture2D.PlaneSlice)
+                vkd3d_desc.layer_count = 1;
+                if (desc->u.Texture2D.PlaneSlice || vkd3d_format_get_vk_plane_count(resource->format) > 1)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2D.PlaneSlice);
                 break;
@@ -4079,13 +4256,14 @@ void d3d12_rtv_desc_create_rtv(struct d3d12_rtv_desc *rtv_desc, struct d3d12_dev
                 vkd3d_desc.miplevel_idx = desc->u.Texture2DArray.MipSlice;
                 vkd3d_desc.layer_idx = desc->u.Texture2DArray.FirstArraySlice;
                 vkd3d_desc.layer_count = desc->u.Texture2DArray.ArraySize;
-                if (desc->u.Texture2DArray.PlaneSlice)
+                if (desc->u.Texture2DArray.PlaneSlice || vkd3d_format_get_vk_plane_count(resource->format) > 1)
                     vkd3d_desc.vk_image_aspect = vk_image_aspect_flags_from_d3d12_plane_slice(resource->format,
                             desc->u.Texture2DArray.PlaneSlice);
                 vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
                 break;
             case D3D12_RTV_DIMENSION_TEXTURE2DMS:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
+                vkd3d_desc.layer_count = 1;
                 break;
             case D3D12_RTV_DIMENSION_TEXTURE2DMSARRAY:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
@@ -4120,6 +4298,13 @@ void d3d12_rtv_desc_create_rtv(struct d3d12_rtv_desc *rtv_desc, struct d3d12_dev
     rtv_desc->format = vkd3d_desc.format;
     rtv_desc->width = d3d12_resource_desc_get_width(&resource->desc, vkd3d_desc.miplevel_idx);
     rtv_desc->height = d3d12_resource_desc_get_height(&resource->desc, vkd3d_desc.miplevel_idx);
+    if (vkd3d_desc.vk_image_aspect == VK_IMAGE_ASPECT_PLANE_1_BIT)
+    {
+        rtv_desc->width = DIV_ROUND_UP(rtv_desc->width, 2);
+        rtv_desc->height = DIV_ROUND_UP(rtv_desc->height, 2);
+    }
+    rtv_desc->width = DIV_ROUND_UP(rtv_desc->width, resource->format->block_width)
+            * vkd3d_format_get_vk_block_width(resource->format);
     rtv_desc->layer_count = vkd3d_desc.layer_count;
     rtv_desc->view = view;
     rtv_desc->resource = resource;
@@ -4173,8 +4358,22 @@ void d3d12_dsv_desc_create_dsv(struct d3d12_dsv_desc *dsv_desc, struct d3d12_dev
 
         switch (desc->ViewDimension)
         {
+            case D3D12_DSV_DIMENSION_TEXTURE1D:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D;
+                vkd3d_desc.miplevel_idx = desc->u.Texture1D.MipSlice;
+                vkd3d_desc.layer_count = 1;
+                break;
+            case D3D12_DSV_DIMENSION_TEXTURE1DARRAY:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_1D_ARRAY;
+                vkd3d_desc.miplevel_idx = desc->u.Texture1DArray.MipSlice;
+                vkd3d_desc.layer_idx = desc->u.Texture1DArray.FirstArraySlice;
+                vkd3d_desc.layer_count = desc->u.Texture1DArray.ArraySize;
+                vkd3d_texture_view_desc_normalise(&vkd3d_desc, &resource->desc);
+                break;
             case D3D12_DSV_DIMENSION_TEXTURE2D:
+                vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
                 vkd3d_desc.miplevel_idx = desc->u.Texture2D.MipSlice;
+                vkd3d_desc.layer_count = 1;
                 break;
             case D3D12_DSV_DIMENSION_TEXTURE2DARRAY:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
@@ -4185,6 +4384,7 @@ void d3d12_dsv_desc_create_dsv(struct d3d12_dsv_desc *dsv_desc, struct d3d12_dev
                 break;
             case D3D12_DSV_DIMENSION_TEXTURE2DMS:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D;
+                vkd3d_desc.layer_count = 1;
                 break;
             case D3D12_DSV_DIMENSION_TEXTURE2DMSARRAY:
                 vkd3d_desc.view_type = VK_IMAGE_VIEW_TYPE_2D_ARRAY;
@@ -4870,6 +5070,8 @@ HRESULT d3d12_query_heap_create(struct d3d12_device *device, const D3D12_QUERY_H
 
     object->ID3D12QueryHeap_iface.lpVtbl = &d3d12_query_heap_vtbl;
     object->refcount = 1;
+    object->type = desc->Type;
+    object->count = desc->Count;
     object->device = device;
     memset(object->availability_mask, 0, element_count * sizeof(*object->availability_mask));
 
@@ -5145,6 +5347,67 @@ done:
     return hresult_from_vk_result(vr);
 }
 
+void vkd3d_address_table_cleanup(struct vkd3d_address_table *table, struct d3d12_device *device)
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+
+    VK_CALL(vkDestroyBuffer(device->vk_device, table->vk_buffer, NULL));
+    VK_CALL(vkFreeMemory(device->vk_device, table->vk_memory, NULL));
+    memset(table, 0, sizeof(*table));
+}
+
+HRESULT vkd3d_address_table_init(struct vkd3d_address_table *table, struct d3d12_device *device)
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    D3D12_HEAP_PROPERTIES heap_properties;
+    D3D12_RESOURCE_DESC1 desc;
+    VkBufferDeviceAddressInfo info;
+    VkResult vr;
+    HRESULT hr;
+
+    memset(table, 0, sizeof(*table));
+    table->zero_offset = VKD3D_VA_SLAB_COUNT * sizeof(*table->map);
+    /* The largest constant buffer. */
+    table->zero_size = D3D12_REQ_CONSTANT_BUFFER_ELEMENT_COUNT * 16;
+
+    memset(&heap_properties, 0, sizeof(heap_properties));
+    heap_properties.Type = D3D12_HEAP_TYPE_UPLOAD;
+
+    memset(&desc, 0, sizeof(desc));
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = table->zero_offset + table->zero_size;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_UNKNOWN;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+
+    if (FAILED(hr = vkd3d_create_buffer(device, &heap_properties, 0, &desc, &table->vk_buffer))
+            || FAILED(hr = vkd3d_allocate_buffer_memory(device, table->vk_buffer, &heap_properties, 0,
+            &table->vk_memory, NULL, NULL)))
+        goto fail;
+    if ((vr = VK_CALL(vkMapMemory(device->vk_device, table->vk_memory, 0, VK_WHOLE_SIZE, 0, (void **)&table->map))) < 0)
+    {
+        hr = hresult_from_vk_result(vr);
+        goto fail;
+    }
+    memset(table->map, 0, desc.Width);
+
+    info.sType = VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO;
+    info.pNext = NULL;
+    info.buffer = table->vk_buffer;
+    table->vk_address = VK_CALL(vkGetBufferDeviceAddressKHR(device->vk_device, &info));
+    table->vk_zero_address = table->vk_address + table->zero_offset;
+
+    return S_OK;
+
+fail:
+    WARN("Failed to create the address table, hr %s.\n", debugstr_hresult(hr));
+    vkd3d_address_table_cleanup(table, device);
+    return hr;
+}
+
 HRESULT vkd3d_init_null_resources(struct vkd3d_null_resources *null_resources,
         struct d3d12_device *device)
 {
@@ -5156,9 +5419,6 @@ HRESULT vkd3d_init_null_resources(struct vkd3d_null_resources *null_resources,
     TRACE("Creating resources for NULL views.\n");
 
     memset(null_resources, 0, sizeof(*null_resources));
-
-    if (device->vk_info.EXT_robustness2)
-        return S_OK;
 
     memset(&heap_properties, 0, sizeof(heap_properties));
     heap_properties.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -5176,6 +5436,19 @@ HRESULT vkd3d_init_null_resources(struct vkd3d_null_resources *null_resources,
     resource_desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     resource_desc.Flags = D3D12_RESOURCE_FLAG_NONE;
     memset(&resource_desc.SamplerFeedbackMipRegion, 0, sizeof(resource_desc.SamplerFeedbackMipRegion));
+
+    if (device->vk_info.EXT_transform_feedback)
+    {
+        if (FAILED(hr = vkd3d_create_buffer(device, &heap_properties, D3D12_HEAP_FLAG_NONE,
+                &resource_desc, &null_resources->vk_so_buffer)))
+            goto fail;
+        if (FAILED(hr = vkd3d_allocate_buffer_memory(device, null_resources->vk_so_buffer,
+                &heap_properties, D3D12_HEAP_FLAG_NONE, &null_resources->vk_so_buffer_memory, NULL, NULL)))
+            goto fail;
+    }
+
+    if (device->vk_info.EXT_robustness2)
+        return S_OK;
 
     if (FAILED(hr = vkd3d_create_buffer(device, &heap_properties, D3D12_HEAP_FLAG_NONE,
             &resource_desc, &null_resources->vk_buffer)))
@@ -5274,6 +5547,9 @@ void vkd3d_destroy_null_resources(struct vkd3d_null_resources *null_resources,
 
     VK_CALL(vkDestroyBuffer(device->vk_device, null_resources->vk_storage_buffer, NULL));
     VK_CALL(vkFreeMemory(device->vk_device, null_resources->vk_storage_buffer_memory, NULL));
+
+    VK_CALL(vkDestroyBuffer(device->vk_device, null_resources->vk_so_buffer, NULL));
+    VK_CALL(vkFreeMemory(device->vk_device, null_resources->vk_so_buffer_memory, NULL));
 
     VK_CALL(vkDestroyImage(device->vk_device, null_resources->vk_2d_image, NULL));
     VK_CALL(vkFreeMemory(device->vk_device, null_resources->vk_2d_image_memory, NULL));

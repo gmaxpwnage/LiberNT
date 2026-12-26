@@ -50,6 +50,7 @@ static const struct vkd3d_format vkd3d_formats[] =
     {DXGI_FORMAT_R32G32_SINT,           VK_FORMAT_R32G32_SINT,              8,  1, 1,  1, COLOR, 1, SINT},
     {DXGI_FORMAT_R10G10B10A2_TYPELESS,  VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4,  1, 1,  1, COLOR, 1, TYPELESS},
     {DXGI_FORMAT_R10G10B10A2_UNORM,     VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4,  1, 1,  1, COLOR, 1},
+    {DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM, VK_FORMAT_A2B10G10R10_UNORM_PACK32, 4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R10G10B10A2_UINT,      VK_FORMAT_A2B10G10R10_UINT_PACK32,  4,  1, 1,  1, COLOR, 1, UINT},
     {DXGI_FORMAT_R11G11B10_FLOAT,       VK_FORMAT_B10G11R11_UFLOAT_PACK32,  4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_R9G9B9E5_SHAREDEXP,    VK_FORMAT_E5B9G9R9_UFLOAT_PACK32,   4,  1, 1,  1, COLOR, 1},
@@ -96,6 +97,12 @@ static const struct vkd3d_format vkd3d_formats[] =
     {DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,   VK_FORMAT_B8G8R8A8_SRGB,            4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_B8G8R8X8_TYPELESS,     VK_FORMAT_B8G8R8A8_UNORM,           4,  1, 1,  1, COLOR, 1},
     {DXGI_FORMAT_B8G8R8X8_UNORM_SRGB,   VK_FORMAT_B8G8R8A8_SRGB,            4,  1, 1,  1, COLOR, 1},
+    {DXGI_FORMAT_R8G8_B8G8_UNORM,       VK_FORMAT_B8G8R8G8_422_UNORM,       1,  2, 1,  4, COLOR, 1},
+    {DXGI_FORMAT_G8R8_G8B8_UNORM,       VK_FORMAT_G8B8G8R8_422_UNORM,       1,  2, 1,  4, COLOR, 1},
+    /* Views see two texels as one of four channels. */
+    {DXGI_FORMAT_YUY2,                  VK_FORMAT_R8G8B8A8_UNORM,           1,  2, 1,  4, COLOR, 1, TYPELESS},
+    {DXGI_FORMAT_NV12,                  VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, 1,  1, 1,  1, COLOR, 2, TYPELESS},
+    {DXGI_FORMAT_420_OPAQUE,            VK_FORMAT_G8_B8R8_2PLANE_420_UNORM, 1,  1, 1,  1, COLOR, 1, TYPELESS},
     {DXGI_FORMAT_BC1_TYPELESS,          VK_FORMAT_BC1_RGBA_UNORM_BLOCK,     1,  4, 4,  8, COLOR, 1, TYPELESS},
     {DXGI_FORMAT_BC1_UNORM,             VK_FORMAT_BC1_RGBA_UNORM_BLOCK,     1,  4, 4,  8, COLOR, 1},
     {DXGI_FORMAT_BC1_UNORM_SRGB,        VK_FORMAT_BC1_RGBA_SRGB_BLOCK,      1,  4, 4,  8, COLOR, 1},
@@ -118,6 +125,9 @@ static const struct vkd3d_format vkd3d_formats[] =
     {DXGI_FORMAT_BC7_UNORM,             VK_FORMAT_BC7_UNORM_BLOCK,          1,  4, 4, 16, COLOR, 1},
     {DXGI_FORMAT_BC7_UNORM_SRGB,        VK_FORMAT_BC7_SRGB_BLOCK,           1,  4, 4, 16, COLOR, 1},
 };
+
+static const struct vkd3d_format format_a8 =
+        {DXGI_FORMAT_A8_UNORM, VK_FORMAT_A8_UNORM_KHR, 1, 1, 1, 1, COLOR, 1};
 
 static const struct vkd3d_format format_b4g4r4a4 =
     {DXGI_FORMAT_B4G4R4A4_UNORM,        VK_FORMAT_A4R4G4B4_UNORM_PACK16_EXT, 2,  1, 1,  1, COLOR, 1};
@@ -449,6 +459,9 @@ const struct vkd3d_format *vkd3d_get_format(const struct d3d12_device *device,
     if (depth_stencil && (format = vkd3d_get_depth_stencil_format(device, dxgi_format)))
         return format;
 
+    if (dxgi_format == format_a8.dxgi_format && device->vk_info.KHR_maintenance5)
+        return &format_a8;
+
     for (i = 0; i < ARRAY_SIZE(vkd3d_formats); ++i)
     {
         if (vkd3d_formats[i].dxgi_format == dxgi_format)
@@ -500,6 +513,53 @@ const struct vkd3d_format *vkd3d_find_uint_format(const struct d3d12_device *dev
     }
 
     return NULL;
+}
+
+DXGI_FORMAT vkd3d_get_format_family(DXGI_FORMAT dxgi_format)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(vkd3d_format_compatibility_info); ++i)
+    {
+        if (vkd3d_format_compatibility_info[i].format == dxgi_format)
+            return vkd3d_format_compatibility_info[i].typeless_format;
+    }
+
+    return dxgi_format;
+}
+
+bool vkd3d_get_srgb_pair(VkFormat vk_format, VkFormat pair[2])
+{
+    static const VkFormat pairs[][2] =
+    {
+        {VK_FORMAT_R8G8B8A8_UNORM, VK_FORMAT_R8G8B8A8_SRGB},
+        {VK_FORMAT_B8G8R8A8_UNORM, VK_FORMAT_B8G8R8A8_SRGB},
+        {VK_FORMAT_BC1_RGBA_UNORM_BLOCK, VK_FORMAT_BC1_RGBA_SRGB_BLOCK},
+        {VK_FORMAT_BC2_UNORM_BLOCK, VK_FORMAT_BC2_SRGB_BLOCK},
+        {VK_FORMAT_BC3_UNORM_BLOCK, VK_FORMAT_BC3_SRGB_BLOCK},
+        {VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_BC7_SRGB_BLOCK},
+    };
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(pairs); ++i)
+    {
+        if (vk_format == pairs[i][0] || vk_format == pairs[i][1])
+        {
+            memcpy(pair, pairs[i], sizeof(pairs[i]));
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool vkd3d_formats_are_copyable(const struct vkd3d_format *a, const struct vkd3d_format *b)
+{
+    bool a_is_packed = vkd3d_format_is_compressed(a) || a->dxgi_format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
+    bool b_is_packed = vkd3d_format_is_compressed(b) || b->dxgi_format == DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
+
+    return a_is_packed != b_is_packed || a->plane_count > 1 || b->plane_count > 1
+            || vkd3d_get_format_family(a->dxgi_format) == vkd3d_get_format_family(b->dxgi_format);
 }
 
 void vkd3d_format_copy_data(const struct vkd3d_format *format, const uint8_t *src,

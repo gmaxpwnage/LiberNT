@@ -180,6 +180,9 @@ VK_DEVICE_PFN(vkUnmapMemory)
 VK_DEVICE_PFN(vkUpdateDescriptorSets)
 VK_DEVICE_PFN(vkWaitForFences)
 
+/* VK_KHR_buffer_device_address */
+VK_DEVICE_EXT_PFN(vkGetBufferDeviceAddressKHR)
+
 /* VK_KHR_draw_indirect_count */
 VK_DEVICE_EXT_PFN(vkCmdDrawIndirectCountKHR)
 VK_DEVICE_EXT_PFN(vkCmdDrawIndexedIndirectCountKHR)
@@ -191,6 +194,9 @@ VK_DEVICE_EXT_PFN(vkGetImageSparseMemoryRequirements2KHR)
 
 /* VK_KHR_maintenance3 */
 VK_DEVICE_EXT_PFN(vkGetDescriptorSetLayoutSupportKHR)
+
+/* VK_KHR_maintenance5 */
+VK_DEVICE_EXT_PFN(vkCmdBindIndexBuffer2KHR)
 
 /* VK_KHR_push_descriptor */
 VK_DEVICE_EXT_PFN(vkCmdPushDescriptorSetKHR)
@@ -209,6 +215,18 @@ VK_DEVICE_EXT_PFN(vkCmdEndConditionalRenderingEXT)
 
 /* VK_EXT_debug_marker */
 VK_DEVICE_EXT_PFN(vkDebugMarkerSetObjectNameEXT)
+
+/* VK_EXT_device_generated_commands */
+VK_DEVICE_EXT_PFN(vkCmdExecuteGeneratedCommandsEXT)
+VK_DEVICE_EXT_PFN(vkCreateIndirectCommandsLayoutEXT)
+VK_DEVICE_EXT_PFN(vkDestroyIndirectCommandsLayoutEXT)
+VK_DEVICE_EXT_PFN(vkGetGeneratedCommandsMemoryRequirementsEXT)
+
+/* VK_EXT_extended_dynamic_state */
+VK_DEVICE_EXT_PFN(vkCmdBindVertexBuffers2EXT)
+
+/* VK_EXT_external_memory_host */
+VK_DEVICE_EXT_PFN(vkGetMemoryHostPointerPropertiesEXT)
 
 /* VK_EXT_primitive_restart_index */
 VK_DEVICE_EXT_PFN(vkCmdSetPrimitiveRestartIndexEXT)

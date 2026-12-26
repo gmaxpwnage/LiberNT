@@ -73,22 +73,35 @@ static ID3D12DescriptorHeap *CreateViewHeap(ID3D12Device *device, BOOL shader_vi
     return heap;
 }
 
-static ID3D12RootSignature *CreateRootSignature(ID3D12Device *device)
+/* The most tables that leave room for the parameters of the shader: 64 values in all */
+#define MAX_TABLES 59
+
+static ID3D12RootSignature *CreateRootSignature(ID3D12Device *device, UINT tables)
 {
-    D3D12_ROOT_PARAMETER parameters[3] = {};
+    D3D12_ROOT_PARAMETER parameters[MAX_TABLES + 3] = {}, *own = &parameters[tables];
+    D3D12_DESCRIPTOR_RANGE ranges[MAX_TABLES] = {};
     D3D12_ROOT_SIGNATURE_DESC desc = {};
     ID3D12RootSignature *root_signature = NULL;
     ID3DBlob *blob = NULL;
     HRESULT hr;
 
-    parameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
-    parameters[0].Descriptor.ShaderRegister = 0;
-    parameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
-    parameters[1].Constants.ShaderRegister = 1;
-    parameters[1].Constants.Num32BitValues = 1;
-    parameters[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
-    parameters[2].Descriptor.ShaderRegister = 0;
-    desc.NumParameters = 3;
+    own[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
+    own[0].Descriptor.ShaderRegister = 0;
+    own[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    own[1].Constants.ShaderRegister = 1;
+    own[1].Constants.Num32BitValues = 1;
+    own[2].ParameterType = D3D12_ROOT_PARAMETER_TYPE_UAV;
+    own[2].Descriptor.ShaderRegister = 0;
+    for (UINT i = 0; i < tables; ++i)
+    {
+        ranges[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+        ranges[i].NumDescriptors = 1;
+        ranges[i].BaseShaderRegister = i;
+        parameters[i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+        parameters[i].DescriptorTable.NumDescriptorRanges = 1;
+        parameters[i].DescriptorTable.pDescriptorRanges = &ranges[i];
+    }
+    desc.NumParameters = tables + 3;
     desc.pParameters = parameters;
     hr = D3D12SerializeRootSignature(&desc, D3D_ROOT_SIGNATURE_VERSION_1_0, &blob, NULL);
     ok(hr == S_OK, "D3D12SerializeRootSignature: %#lx\n", hr);
@@ -100,8 +113,9 @@ static ID3D12RootSignature *CreateRootSignature(ID3D12Device *device)
     return root_signature;
 }
 
-static void RunRootState(void *)
+static void RunRootState(void *argument)
 {
+    const UINT tables = *static_cast<const UINT *>(argument);
     static const UINT clear_values[4] = { 7, 7, 7, 7 };
     ID3D12Resource *constants = NULL, *output = NULL, *cleared = NULL, *readback = NULL;
     ID3D12DescriptorHeap *cpu_heap = NULL, *gpu_heap = NULL;
@@ -116,7 +130,7 @@ static void RunRootState(void *)
     HRESULT hr;
 
     if (!d3d12_test_init(&context)) return;
-    root_signature = CreateRootSignature(context.device);
+    root_signature = CreateRootSignature(context.device, tables);
     if (root_signature)
     {
         pso_desc.pRootSignature = root_signature;
@@ -152,9 +166,9 @@ static void RunRootState(void *)
 
         context.list->SetComputeRootSignature(root_signature);
         context.list->SetPipelineState(pipeline);
-        context.list->SetComputeRootConstantBufferView(0, constants->GetGPUVirtualAddress());
-        context.list->SetComputeRoot32BitConstant(1, 0x5678, 0);
-        context.list->SetComputeRootUnorderedAccessView(2, output->GetGPUVirtualAddress());
+        context.list->SetComputeRootConstantBufferView(tables, constants->GetGPUVirtualAddress());
+        context.list->SetComputeRoot32BitConstant(tables + 1, 0x5678, 0);
+        context.list->SetComputeRootUnorderedAccessView(tables + 2, output->GetGPUVirtualAddress());
         context.list->SetDescriptorHeaps(1, &gpu_heap);
         context.list->ClearUnorderedAccessViewUint(gpu_heap->GetGPUDescriptorHandleForHeapStart(),
                 cpu_heap->GetCPUDescriptorHandleForHeapStart(), cleared, clear_values, 0, NULL);
@@ -175,9 +189,9 @@ static void RunRootState(void *)
         ok(hr == S_OK, "Map readback: %#lx\n", hr);
         if (SUCCEEDED(hr))
         {
-            ok(data[0] == 0x1234, "root constant buffer view after the clear: got %#lx\n", data[0]);
-            ok(data[1] == 0x5678, "root constant after the clear: got %#lx\n", data[1]);
-            ok(data[64] == 7, "cleared view: got %#lx\n", data[64]);
+            ok(data[0] == 0x1234, "%u tables, root constant buffer view after the clear: got %#lx\n", tables, data[0]);
+            ok(data[1] == 0x5678, "%u tables, root constant after the clear: got %#lx\n", tables, data[1]);
+            ok(data[64] == 7, "%u tables, cleared view: got %#lx\n", tables, data[64]);
             readback->Unmap(0, NULL);
         }
     }
@@ -197,5 +211,8 @@ static void RunRootState(void *)
 
 START_TEST(rootstate)
 {
-    d3d12_test_bounded("rootstate", RunRootState, NULL, D3D12_TEST_BUDGET);
+    static UINT Tables[] = { 0, 30, 31, 32, 40, MAX_TABLES };
+
+    for (UINT i = 0; i < ARRAYSIZE(Tables); ++i)
+        d3d12_test_bounded("rootstate", RunRootState, &Tables[i], D3D12_TEST_BUDGET);
 }

@@ -90,12 +90,16 @@ static const struct vkd3d_optional_extension_info optional_device_extensions[] =
     /* KHR extensions */
     VK_EXTENSION(KHR_DEDICATED_ALLOCATION, KHR_dedicated_allocation),
     VK_EXTENSION(KHR_DRAW_INDIRECT_COUNT, KHR_draw_indirect_count),
+    VK_EXTENSION(KHR_DYNAMIC_RENDERING, KHR_dynamic_rendering),
     VK_EXTENSION(KHR_GET_MEMORY_REQUIREMENTS_2, KHR_get_memory_requirements2),
     VK_EXTENSION(KHR_IMAGE_FORMAT_LIST, KHR_image_format_list),
+    VK_EXTENSION(KHR_BUFFER_DEVICE_ADDRESS, KHR_buffer_device_address),
     VK_EXTENSION(KHR_MAINTENANCE3, KHR_maintenance3),
+    VK_EXTENSION(KHR_MAINTENANCE_5, KHR_maintenance5),
     VK_EXTENSION(KHR_PORTABILITY_SUBSET, KHR_portability_subset),
     VK_EXTENSION(KHR_PUSH_DESCRIPTOR, KHR_push_descriptor),
     VK_EXTENSION(KHR_SAMPLER_MIRROR_CLAMP_TO_EDGE, KHR_sampler_mirror_clamp_to_edge),
+    VK_EXTENSION(KHR_SAMPLER_YCBCR_CONVERSION, KHR_sampler_ycbcr_conversion),
     VK_EXTENSION(KHR_TIMELINE_SEMAPHORE, KHR_timeline_semaphore),
     VK_EXTENSION(KHR_ZERO_INITIALIZE_WORKGROUP_MEMORY, KHR_zero_initialize_workgroup_memory),
     /* EXT extensions */
@@ -107,7 +111,12 @@ static const struct vkd3d_optional_extension_info optional_device_extensions[] =
     VK_EXTENSION(EXT_DEPTH_RANGE_UNRESTRICTED, EXT_depth_range_unrestricted),
     VK_EXTENSION(EXT_DEPTH_CLIP_ENABLE, EXT_depth_clip_enable),
     VK_EXTENSION(EXT_DESCRIPTOR_INDEXING, EXT_descriptor_indexing),
+    VK_EXTENSION(EXT_DEVICE_GENERATED_COMMANDS, EXT_device_generated_commands),
+    VK_EXTENSION(EXT_EXTENDED_DYNAMIC_STATE, EXT_extended_dynamic_state),
+    VK_EXTENSION(EXT_EXTERNAL_MEMORY_HOST, EXT_external_memory_host),
     VK_EXTENSION(EXT_FRAGMENT_SHADER_INTERLOCK, EXT_fragment_shader_interlock),
+    VK_EXTENSION(EXT_IMAGE_VIEW_MIN_LOD, EXT_image_view_min_lod),
+    VK_EXTENSION(EXT_LINE_RASTERIZATION, EXT_line_rasterization),
     VK_EXTENSION(EXT_MUTABLE_DESCRIPTOR_TYPE, EXT_mutable_descriptor_type),
     VK_EXTENSION(EXT_PRIMITIVE_RESTART_INDEX, EXT_primitive_restart_index),
     VK_EXTENSION(EXT_ROBUSTNESS_2, EXT_robustness2),
@@ -843,22 +852,31 @@ struct vkd3d_physical_device_info
     VkPhysicalDeviceTexelBufferAlignmentPropertiesEXT texel_buffer_alignment_properties;
     VkPhysicalDeviceTransformFeedbackPropertiesEXT xfb_properties;
     VkPhysicalDeviceVertexAttributeDivisorPropertiesEXT vertex_divisor_properties;
+    VkPhysicalDeviceDeviceGeneratedCommandsPropertiesEXT generated_commands_properties;
     VkPhysicalDeviceSubgroupProperties subgroup_properties;
+    VkPhysicalDeviceDriverProperties driver_properties;
 
     VkPhysicalDeviceProperties2KHR properties2;
 
     /* features */
+    VkPhysicalDeviceBufferDeviceAddressFeaturesKHR buffer_device_address_features;
     VkPhysicalDeviceConditionalRenderingFeaturesEXT conditional_rendering_features;
     VkPhysicalDeviceCustomBorderColorFeaturesEXT custom_border_color_features;
     VkPhysicalDeviceDepthClipEnableFeaturesEXT depth_clip_features;
     VkPhysicalDeviceDescriptorIndexingFeaturesEXT descriptor_indexing_features;
+    VkPhysicalDeviceDeviceGeneratedCommandsFeaturesEXT generated_commands_features;
+    VkPhysicalDeviceExtendedDynamicStateFeaturesEXT extended_dynamic_state_features;
     VkPhysicalDeviceFragmentShaderInterlockFeaturesEXT fragment_shader_interlock_features;
+    VkPhysicalDeviceImageViewMinLodFeaturesEXT image_view_min_lod_features;
+    VkPhysicalDeviceLineRasterizationFeaturesEXT line_rasterization_features;
+    VkPhysicalDeviceMaintenance5FeaturesKHR maintenance5_features;
     VkPhysicalDeviceRobustness2FeaturesEXT robustness2_features;
     VkPhysicalDeviceShaderDemoteToHelperInvocationFeaturesEXT demote_features;
     VkPhysicalDeviceTexelBufferAlignmentFeaturesEXT texel_buffer_alignment_features;
     VkPhysicalDeviceTransformFeedbackFeaturesEXT xfb_features;
     VkPhysicalDeviceVertexAttributeDivisorFeaturesEXT vertex_divisor_features;
     VkPhysicalDeviceTimelineSemaphoreFeaturesKHR timeline_semaphore_features;
+    VkPhysicalDeviceSamplerYcbcrConversionFeatures ycbcr_conversion_features;
     VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mutable_features;
     VkPhysicalDevice4444FormatsFeaturesEXT formats4444_features;
     VkPhysicalDeviceZeroInitializeWorkgroupMemoryFeaturesKHR zero_initialize_workgroup_memory_features;
@@ -875,6 +893,12 @@ static void vkd3d_chain_physical_device_info_structures(struct vkd3d_physical_de
 
     info->features2.pNext = NULL;
 
+    if (vulkan_info->KHR_buffer_device_address)
+        vk_prepend_struct(&info->features2, &info->buffer_device_address_features);
+    if (vulkan_info->EXT_device_generated_commands)
+        vk_prepend_struct(&info->features2, &info->generated_commands_features);
+    if (vulkan_info->EXT_extended_dynamic_state)
+        vk_prepend_struct(&info->features2, &info->extended_dynamic_state_features);
     if (vulkan_info->EXT_conditional_rendering)
         vk_prepend_struct(&info->features2, &info->conditional_rendering_features);
     if (vulkan_info->EXT_custom_border_color)
@@ -885,6 +909,12 @@ static void vkd3d_chain_physical_device_info_structures(struct vkd3d_physical_de
         vk_prepend_struct(&info->features2, &info->descriptor_indexing_features);
     if (vulkan_info->EXT_fragment_shader_interlock)
         vk_prepend_struct(&info->features2, &info->fragment_shader_interlock_features);
+    if (vulkan_info->EXT_image_view_min_lod)
+        vk_prepend_struct(&info->features2, &info->image_view_min_lod_features);
+    if (vulkan_info->EXT_line_rasterization)
+        vk_prepend_struct(&info->features2, &info->line_rasterization_features);
+    if (vulkan_info->KHR_maintenance5)
+        vk_prepend_struct(&info->features2, &info->maintenance5_features);
     if (vulkan_info->EXT_robustness2)
         vk_prepend_struct(&info->features2, &info->robustness2_features);
     if (vulkan_info->EXT_shader_demote_to_helper_invocation)
@@ -897,6 +927,8 @@ static void vkd3d_chain_physical_device_info_structures(struct vkd3d_physical_de
         vk_prepend_struct(&info->features2, &info->vertex_divisor_features);
     if (vulkan_info->KHR_timeline_semaphore)
         vk_prepend_struct(&info->features2, &info->timeline_semaphore_features);
+    if (vulkan_info->KHR_sampler_ycbcr_conversion)
+        vk_prepend_struct(&info->features2, &info->ycbcr_conversion_features);
     if (vulkan_info->EXT_mutable_descriptor_type)
         vk_prepend_struct(&info->features2, &info->mutable_features);
     if (vulkan_info->EXT_4444_formats)
@@ -922,8 +954,11 @@ static void vkd3d_chain_physical_device_info_structures(struct vkd3d_physical_de
         vk_prepend_struct(&info->properties2, &info->xfb_properties);
     if (vulkan_info->EXT_vertex_attribute_divisor)
         vk_prepend_struct(&info->properties2, &info->vertex_divisor_properties);
+    if (vulkan_info->EXT_device_generated_commands)
+        vk_prepend_struct(&info->properties2, &info->generated_commands_properties);
     if (d3d12_device_environment_is_vulkan_min_1_1(device))
         vk_prepend_struct(&info->properties2, &info->subgroup_properties);
+    vk_prepend_struct(&info->properties2, &info->driver_properties);
 }
 
 static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *info, struct d3d12_device *device)
@@ -935,17 +970,24 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
     memset(info, 0, sizeof(*info));
 
     info->features2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    info->buffer_device_address_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES_KHR;
+    info->generated_commands_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_GENERATED_COMMANDS_FEATURES_EXT;
+    info->extended_dynamic_state_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTENDED_DYNAMIC_STATE_FEATURES_EXT;
     info->conditional_rendering_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CONDITIONAL_RENDERING_FEATURES_EXT;
     info->custom_border_color_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_CUSTOM_BORDER_COLOR_FEATURES_EXT;
     info->depth_clip_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEPTH_CLIP_ENABLE_FEATURES_EXT;
     info->descriptor_indexing_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_FEATURES_EXT;
     info->fragment_shader_interlock_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADER_INTERLOCK_FEATURES_EXT;
+    info->image_view_min_lod_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_VIEW_MIN_LOD_FEATURES_EXT;
+    info->line_rasterization_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_LINE_RASTERIZATION_FEATURES_EXT;
+    info->maintenance5_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MAINTENANCE_5_FEATURES_KHR;
     info->robustness2_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT;
     info->demote_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_DEMOTE_TO_HELPER_INVOCATION_FEATURES_EXT;
     info->texel_buffer_alignment_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_FEATURES_EXT;
     info->xfb_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT;
     info->vertex_divisor_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_FEATURES_EXT;
     info->timeline_semaphore_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES_KHR;
+    info->ycbcr_conversion_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SAMPLER_YCBCR_CONVERSION_FEATURES;
     info->mutable_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT;
     info->formats4444_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_4444_FORMATS_FEATURES_EXT;
     info->zero_initialize_workgroup_memory_features.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ZERO_INITIALIZE_WORKGROUP_MEMORY_FEATURES_KHR;
@@ -959,7 +1001,9 @@ static void vkd3d_physical_device_info_init(struct vkd3d_physical_device_info *i
     info->texel_buffer_alignment_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TEXEL_BUFFER_ALIGNMENT_PROPERTIES_EXT;
     info->xfb_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_PROPERTIES_EXT;
     info->vertex_divisor_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VERTEX_ATTRIBUTE_DIVISOR_PROPERTIES_EXT;
+    info->generated_commands_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_GENERATED_COMMANDS_PROPERTIES_EXT;
     info->subgroup_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SUBGROUP_PROPERTIES;
+    info->driver_properties.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES;
 
     vkd3d_chain_physical_device_info_structures(info, device);
 
@@ -1849,8 +1893,10 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     device->feature_options2.ProgrammableSamplePositionsTier = D3D12_PROGRAMMABLE_SAMPLE_POSITIONS_TIER_NOT_SUPPORTED;
 
     device->feature_options3.CopyQueueTimestampQueriesSupported = FALSE;
-    device->feature_options3.CastingFullyTypedFormatSupported = FALSE;
-    device->feature_options3.WriteBufferImmediateSupportFlags = D3D12_COMMAND_LIST_SUPPORT_FLAG_NONE;
+    device->feature_options3.CastingFullyTypedFormatSupported = TRUE;
+    device->feature_options3.WriteBufferImmediateSupportFlags = D3D12_COMMAND_LIST_SUPPORT_FLAG_DIRECT
+            | D3D12_COMMAND_LIST_SUPPORT_FLAG_BUNDLE | D3D12_COMMAND_LIST_SUPPORT_FLAG_COMPUTE
+            | D3D12_COMMAND_LIST_SUPPORT_FLAG_COPY;
     device->feature_options3.ViewInstancingTier = D3D12_VIEW_INSTANCING_TIER_NOT_SUPPORTED;
     device->feature_options3.BarycentricsSupported = FALSE;
 
@@ -1870,6 +1916,20 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
         vulkan_info->EXT_fragment_shader_interlock = false;
     device->feature_options.ROVsSupported = vulkan_info->EXT_fragment_shader_interlock;
 
+    /* Only for generated commands. */
+    if (!vulkan_info->KHR_maintenance5 || !physical_device_info->maintenance5_features.maintenance5
+            || !physical_device_info->buffer_device_address_features.bufferDeviceAddress
+            || !physical_device_info->extended_dynamic_state_features.extendedDynamicState
+            || !physical_device_info->generated_commands_features.deviceGeneratedCommands)
+        vulkan_info->EXT_device_generated_commands = false;
+    physical_device_info->generated_commands_features.dynamicGeneratedPipelineLayout = VK_FALSE;
+    physical_device_info->buffer_device_address_features.bufferDeviceAddressCaptureReplay = VK_FALSE;
+    physical_device_info->buffer_device_address_features.bufferDeviceAddressMultiDevice = VK_FALSE;
+    if (!vulkan_info->EXT_device_generated_commands)
+        vulkan_info->KHR_buffer_device_address = vulkan_info->EXT_extended_dynamic_state = false;
+    vulkan_info->generated_commands_properties = physical_device_info->generated_commands_properties;
+    vulkan_info->mixed_samples = physical_device_info->driver_properties.driverID == VK_DRIVER_ID_MESA_TURNIP;
+
     if (!physical_device_info->conditional_rendering_features.conditionalRendering)
         vulkan_info->EXT_conditional_rendering = false;
     if (!physical_device_info->depth_clip_features.depthClipEnable)
@@ -1881,6 +1941,12 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
         vulkan_info->EXT_robustness2 = false;
     if (!physical_device_info->demote_features.shaderDemoteToHelperInvocation)
         vulkan_info->EXT_shader_demote_to_helper_invocation = false;
+    if (!physical_device_info->image_view_min_lod_features.minLod)
+        vulkan_info->EXT_image_view_min_lod = false;
+    vulkan_info->line_features = physical_device_info->line_rasterization_features;
+    vulkan_info->wide_lines = features->wideLines;
+    if (!physical_device_info->maintenance5_features.maintenance5)
+        vulkan_info->KHR_maintenance5 = false;
     if (!physical_device_info->texel_buffer_alignment_features.texelBufferAlignment)
         vulkan_info->EXT_texel_buffer_alignment = false;
     if (!physical_device_info->mutable_features.mutableDescriptorType)
@@ -2511,7 +2577,6 @@ static void d3d12_device_destroy_pipeline_cache(struct d3d12_device *device)
 #define VKD3D_VA_SLAB_BASE          0x0000001000000000ull
 #define VKD3D_VA_SLAB_SIZE_SHIFT    32
 #define VKD3D_VA_SLAB_SIZE          (1ull << VKD3D_VA_SLAB_SIZE_SHIFT)
-#define VKD3D_VA_SLAB_COUNT         (64 * 1024)
 
 static D3D12_GPU_VIRTUAL_ADDRESS vkd3d_gpu_va_allocator_allocate_slab(struct vkd3d_gpu_va_allocator *allocator,
         uint64_t aligned_size, void *ptr)
@@ -2660,6 +2725,14 @@ void *vkd3d_gpu_va_allocator_dereference(struct vkd3d_gpu_va_allocator *allocato
     vkd3d_mutex_unlock(&allocator->mutex);
 
     return ret;
+}
+
+bool vkd3d_gpu_va_get_slab(D3D12_GPU_VIRTUAL_ADDRESS address, size_t *index)
+{
+    if (address < VKD3D_VA_SLAB_BASE || address >= VKD3D_VA_FALLBACK_BASE)
+        return false;
+    *index = (address - VKD3D_VA_SLAB_BASE) >> VKD3D_VA_SLAB_SIZE_SHIFT;
+    return *index < VKD3D_VA_SLAB_COUNT;
 }
 
 static void vkd3d_gpu_va_allocator_free_slab(struct vkd3d_gpu_va_allocator *allocator,
@@ -3034,6 +3107,7 @@ static ULONG STDMETHODCALLTYPE d3d12_device_Release(ID3D12Device14 *iface)
         vkd3d_mutex_destroy(&device->blocked_queues_mutex);
         d3d12_device_dred_free_arena(device);
         vkd3d_mutex_destroy(&device->dred_mutex);
+        vkd3d_mutex_destroy(&device->fences_mutex);
         vkd3d_mutex_destroy(&device->root_signature_cache_mutex);
 
         vkd3d_private_store_destroy(&device->private_store);
@@ -3042,6 +3116,8 @@ static ULONG STDMETHODCALLTYPE d3d12_device_Release(ID3D12Device14 *iface)
         vkd3d_vk_descriptor_heap_layouts_cleanup(device);
         vkd3d_uav_clear_state_cleanup(&device->uav_clear_state, device);
         vkd3d_destroy_null_resources(&device->null_resources, device);
+        vkd3d_address_table_cleanup(&device->address_table, device);
+        vkd3d_mutex_destroy(&device->indirect_mutex);
         vkd3d_gpu_va_allocator_cleanup(&device->gpu_va_allocator);
         vkd3d_render_pass_cache_cleanup(&device->render_pass_cache, device);
         d3d12_device_destroy_pipeline_cache(device);
@@ -3195,6 +3271,15 @@ static HRESULT d3d12_device_check_input_layout(struct d3d12_device *device, cons
     return valid ? S_OK : E_INVALIDARG;
 }
 
+static HRESULT d3d12_device_check_pipeline_creation(struct d3d12_device *device, void **pipeline_state)
+{
+    if (!d3d12_runtime_device_removed(&device->validation))
+        return S_OK;
+    if (pipeline_state)
+        *pipeline_state = NULL;
+    return DXGI_ERROR_DEVICE_REMOVED;
+}
+
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12Device14 *iface,
         const D3D12_GRAPHICS_PIPELINE_STATE_DESC *desc, REFIID riid, void **pipeline_state)
 {
@@ -3210,6 +3295,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateGraphicsPipelineState(ID3D12
     if (FAILED(hr = d3d12_runtime_check_graphics_pipeline(&device->validation, desc, FALSE, FALSE)))
         return hr;
     if (FAILED(hr = d3d12_device_check_input_layout(device, desc)))
+        return hr;
+    if (FAILED(hr = d3d12_device_check_pipeline_creation(device, pipeline_state)))
         return hr;
 
     if (FAILED(hr = d3d12_pipeline_state_create_graphics(device, desc, &object)))
@@ -3230,6 +3317,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateComputePipelineState(ID3D12D
             iface, desc, debugstr_guid(riid), pipeline_state);
 
     if (FAILED(hr = d3d12_runtime_check_compute_pipeline(&device->validation, desc)))
+        return hr;
+    if (FAILED(hr = d3d12_device_check_pipeline_creation(device, pipeline_state)))
         return hr;
 
     if (FAILED(hr = d3d12_pipeline_state_create_compute(device, desc, &object)))
@@ -3270,27 +3359,11 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandList(ID3D12Device14 *
             command_list);
 }
 
-/* Direct3D feature levels restrict which formats can be optionally supported. */
-static void vkd3d_restrict_format_support_for_feature_level(D3D12_FEATURE_DATA_FORMAT_SUPPORT *format_support)
-{
-    static const D3D12_FEATURE_DATA_FORMAT_SUPPORT blacklisted_format_features[] =
-    {
-        {DXGI_FORMAT_B8G8R8A8_TYPELESS, D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW,
-                D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE},
-        {DXGI_FORMAT_B8G8R8A8_UNORM,    D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW,
-                D3D12_FORMAT_SUPPORT2_UAV_TYPED_LOAD | D3D12_FORMAT_SUPPORT2_UAV_TYPED_STORE},
-    };
-    unsigned int i;
 
-    for (i = 0; i < ARRAY_SIZE(blacklisted_format_features); ++i)
-    {
-        if (blacklisted_format_features[i].Format == format_support->Format)
-        {
-            format_support->Support1 &= ~blacklisted_format_features[i].Support1;
-            format_support->Support2 &= ~blacklisted_format_features[i].Support2;
-            break;
-        }
-    }
+static BOOL d3d12_is_sampler_feedback_format(DXGI_FORMAT format)
+{
+    return format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
+            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
 }
 
 static HRESULT d3d12_device_check_multisample_quality_levels(struct d3d12_device *device,
@@ -3318,8 +3391,17 @@ static HRESULT d3d12_device_check_multisample_quality_levels(struct d3d12_device
         goto done;
     }
 
-    if (data->Format == DXGI_FORMAT_UNKNOWN)
-        goto done;
+    switch (data->Format)
+    {
+        case DXGI_FORMAT_UNKNOWN:
+        case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+        case DXGI_FORMAT_X32_TYPELESS_G8X24_UINT:
+        case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+        case DXGI_FORMAT_X24_TYPELESS_G8_UINT:
+            goto done;
+        default:
+            break;
+    }
 
     if (!(format = vkd3d_get_format(device, data->Format, false)))
         format = vkd3d_get_format(device, data->Format, true);
@@ -3492,6 +3574,17 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
 
             VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, format->vk_format, &properties));
             image_features = properties.linearTilingFeatures | properties.optimalTilingFeatures;
+            if (image_features && vkd3d_format_get_vk_plane_count(format) > 1)
+            {
+                VkFormatFeatureFlags plane_features;
+
+                /* Views have the formats of the planes. */
+                VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, VK_FORMAT_R8_UNORM, &properties));
+                plane_features = properties.optimalTilingFeatures;
+                VK_CALL(vkGetPhysicalDeviceFormatProperties(device->vk_physical_device, VK_FORMAT_R8G8_UNORM, &properties));
+                image_features |= plane_features & properties.optimalTilingFeatures;
+                properties.bufferFeatures = 0;
+            }
 
             if (properties.bufferFeatures)
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_BUFFER;
@@ -3518,9 +3611,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             if (image_features & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT)
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_BLENDABLE;
             if (image_features & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)
-                data->Support1 |= D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL;
+                data->Support1 |= D3D12_FORMAT_SUPPORT1_DEPTH_STENCIL | D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RENDERTARGET;
             if (image_features & VK_FORMAT_FEATURE_BLIT_SRC_BIT)
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_MULTISAMPLE_RESOLVE;
+            /* The Vulkan format has an alpha channel, so a typed load would not return one. */
+            if (vkd3d_get_format_family(format->dxgi_format) == DXGI_FORMAT_B8G8R8X8_TYPELESS)
+                image_features &= ~VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT;
             if (image_features & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)
             {
                 data->Support1 |= D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
@@ -3538,8 +3634,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                         | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_EXCHANGE
                         | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_SIGNED_MIN_OR_MAX
                         | D3D12_FORMAT_SUPPORT2_UAV_ATOMIC_UNSIGNED_MIN_OR_MAX;
-
-            vkd3d_restrict_format_support_for_feature_level(data);
 
             hr = d3d12_runtime_format_support(data, FALSE, data->Support1, data->Support2,
                     device->feature_options.OutputMergerLogicOp,
@@ -3585,6 +3679,11 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             {
                 data->PlaneCount = (data->Format == DXGI_FORMAT_NV12 || data->Format == DXGI_FORMAT_P010
                         || data->Format == DXGI_FORMAT_P016 || data->Format == DXGI_FORMAT_NV11) ? 2 : 1;
+                return S_OK;
+            }
+            if (!format && d3d12_is_sampler_feedback_format(data->Format))
+            {
+                data->PlaneCount = 1;
                 return S_OK;
             }
             if (!format)
@@ -3746,7 +3845,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 return E_INVALIDARG;
             }
 
-            data->SupportFlags = D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO | D3D12_SHADER_CACHE_SUPPORT_LIBRARY;
+            data->SupportFlags = D3D12_SHADER_CACHE_SUPPORT_SINGLE_PSO | D3D12_SHADER_CACHE_SUPPORT_LIBRARY
+                    | D3D12_SHADER_CACHE_SUPPORT_SHADER_CONTROL_CLEAR | D3D12_SHADER_CACHE_SUPPORT_SHADER_SESSION_DELETE;
 
             TRACE("Shader cache support %#x.\n", data->SupportFlags);
             return S_OK;
@@ -4075,7 +4175,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             }
 
             data->TriangleFanSupported = TRUE;
-            data->DynamicIndexBufferStripCutSupported = FALSE;
+            data->DynamicIndexBufferStripCutSupported = TRUE;
 
             TRACE("Triangle fan %#x.\n", data->TriangleFanSupported);
             TRACE("Dynamic index buffer strip cut %#x.\n", data->DynamicIndexBufferStripCutSupported);
@@ -4092,7 +4192,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
                 return E_INVALIDARG;
             }
 
-            data->DynamicDepthBiasSupported = FALSE;
+            data->DynamicDepthBiasSupported = TRUE;
             data->GPUUploadHeapSupported = d3d12_device_is_uma(device, NULL);
 
             TRACE("Dynamic depth bias %#x.\n", data->DynamicDepthBiasSupported);
@@ -4271,7 +4371,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             }
 
             data->DisplayableTexture = FALSE;
-            data->SharedResourceCompatibilityTier = D3D12_SHARED_RESOURCE_COMPATIBILITY_TIER_0;
+            data->SharedResourceCompatibilityTier = device->feature_options4.SharedResourceCompatibilityTier;
             return S_OK;
         }
 
@@ -4362,13 +4462,11 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateRootSignature(ID3D12Device14
     }
     vkd3d_mutex_unlock(&device->root_signature_cache_mutex);
 
-    if (FAILED(hr = d3d12_root_signature_create(device, bytecode, bytecode_length, &object)))
+    if (FAILED(hr = d3d12_root_signature_create(device, bytecode, bytecode_length, false, &object)))
         return hr;
 
-    if (bytecode && (object->cache_blob = vkd3d_malloc(bytecode_length)))
+    if (object->cache_blob)
     {
-        memcpy(object->cache_blob, bytecode, bytecode_length);
-        object->cache_blob_size = bytecode_length;
         vkd3d_mutex_lock(&device->root_signature_cache_mutex);
         object->cache_next = device->root_signature_cache;
         device->root_signature_cache = object;
@@ -4378,6 +4476,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateRootSignature(ID3D12Device14
     return d3d12_device_return_object(&object->ID3D12RootSignature_iface,
             &IID_ID3D12RootSignature, riid, root_signature, S_FALSE);
 }
+
+static void d3d12_device_complete_removed_fences(struct d3d12_device *device);
 
 static const struct d3d12_runtime_resource *d3d12_device_view_resource(ID3D12Resource *iface,
         struct d3d12_runtime_resource *storage)
@@ -4400,7 +4500,10 @@ static void STDMETHODCALLTYPE d3d12_device_CreateConstantBufferView(ID3D12Device
     TRACE("iface %p, desc %p, descriptor %s.\n", iface, desc, debug_cpu_handle(descriptor));
 
     if (!d3d12_runtime_check_cbv(&device->validation, desc))
+    {
+        d3d12_device_complete_removed_fences(device);
         return;
+    }
     d3d12_desc_create_cbv(&tmp, device, desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -4417,7 +4520,10 @@ static void STDMETHODCALLTYPE d3d12_device_CreateShaderResourceView(ID3D12Device
             iface, resource, desc, debug_cpu_handle(descriptor));
 
     if (!d3d12_runtime_check_srv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+    {
+        d3d12_device_complete_removed_fences(device);
         return;
+    }
     d3d12_desc_create_srv(&tmp, device, unsafe_impl_from_ID3D12Resource(resource), desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -4435,7 +4541,10 @@ static void STDMETHODCALLTYPE d3d12_device_CreateUnorderedAccessView(ID3D12Devic
 
     if (!d3d12_runtime_check_uav(&device->validation, d3d12_device_view_resource(resource, &view_resource),
             d3d12_device_view_resource(counter_resource, &view_counter), desc))
+    {
+        d3d12_device_complete_removed_fences(device);
         return;
+    }
     d3d12_desc_create_uav(&tmp, device, unsafe_impl_from_ID3D12Resource(resource),
             unsafe_impl_from_ID3D12Resource(counter_resource), desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
@@ -4452,7 +4561,10 @@ static void STDMETHODCALLTYPE d3d12_device_CreateRenderTargetView(ID3D12Device14
             iface, resource, desc, debug_cpu_handle(descriptor));
 
     if (!d3d12_runtime_check_rtv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+    {
+        d3d12_device_complete_removed_fences(device);
         return;
+    }
     d3d12_rtv_desc_create_rtv(d3d12_rtv_desc_from_cpu_handle(descriptor),
             impl_from_ID3D12Device14(iface), unsafe_impl_from_ID3D12Resource(resource), desc);
 }
@@ -4468,7 +4580,10 @@ static void STDMETHODCALLTYPE d3d12_device_CreateDepthStencilView(ID3D12Device14
             iface, resource, desc, debug_cpu_handle(descriptor));
 
     if (!d3d12_runtime_check_dsv(&device->validation, d3d12_device_view_resource(resource, &view_resource), desc))
+    {
+        d3d12_device_complete_removed_fences(device);
         return;
+    }
     d3d12_dsv_desc_create_dsv(d3d12_dsv_desc_from_cpu_handle(descriptor),
             impl_from_ID3D12Device14(iface), unsafe_impl_from_ID3D12Resource(resource), desc);
 }
@@ -4482,7 +4597,10 @@ static void STDMETHODCALLTYPE d3d12_device_CreateSampler(ID3D12Device14 *iface,
     TRACE("iface %p, desc %p, descriptor %s.\n", iface, desc, debug_cpu_handle(descriptor));
 
     if (!d3d12_runtime_check_sampler(&device->validation, desc))
+    {
+        d3d12_device_complete_removed_fences(device);
         return;
+    }
     d3d12_desc_create_sampler(&tmp, device, desc);
     d3d12_desc_write_atomic(d3d12_desc_from_cpu_handle(descriptor), &tmp, device);
 }
@@ -4584,7 +4702,7 @@ static void d3d12_resource_allocation_info1_from_vkd3d(D3D12_RESOURCE_ALLOCATION
     result->SizeInBytes = info->size_in_bytes;
 }
 
-static BOOL d3d12_device_valid_allocation_desc(const D3D12_RESOURCE_DESC1 *desc1)
+static BOOL d3d12_device_valid_allocation_desc(struct d3d12_device *device, const D3D12_RESOURCE_DESC1 *desc1)
 {
     D3D12_RESOURCE_DESC desc;
 
@@ -4592,7 +4710,7 @@ static BOOL d3d12_device_valid_allocation_desc(const D3D12_RESOURCE_DESC1 *desc1
     desc.MipLevels = d3d12_resource_mip_levels(&desc);
     if (!desc.Alignment)
         desc.Alignment = d3d12_resource_default_alignment(&desc);
-    return SUCCEEDED(d3d12_runtime_validate_resource_desc(&desc));
+    return SUCCEEDED(d3d12_runtime_check_resource_desc(&device->validation, &desc));
 }
 
 static void d3d12_device_get_resource1_allocation_info(struct d3d12_device *device,
@@ -4613,7 +4731,7 @@ static void d3d12_device_get_resource1_allocation_info(struct d3d12_device *devi
     {
         desc = &resource_descs[i];
 
-        if (!d3d12_device_valid_allocation_desc(desc) || FAILED(d3d12_resource_validate_desc(desc, device, 0)))
+        if (!d3d12_device_valid_allocation_desc(device, desc) || FAILED(d3d12_resource_validate_desc(desc, device, 0)))
         {
             WARN("Invalid resource desc.\n");
             goto invalid;
@@ -4899,8 +5017,15 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateSharedHandle(ID3D12Device14 
         const WCHAR *name, HANDLE *handle)
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    const struct d3d12_heap *heap = NULL;
+    ID3D12Resource *resource_iface;
+    struct d3d12_resource *resource;
+    HRESULT hr = E_INVALIDARG;
+    struct d3d12_fence *fence;
+    ID3D12Fence *fence_iface;
+    ID3D12Heap *heap_iface;
 
-    FIXME("iface %p, object %p, attributes %p, access %#x, name %s, handle %p stub!\n",
+    TRACE("iface %p, object %p, attributes %p, access %#x, name %s, handle %p.\n",
             iface, object, attributes, (uint32_t)access, debugstr_w(name, device->wchar_size), handle);
 
     return E_NOTIMPL;
@@ -4920,7 +5045,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_OpenSharedHandleByName(ID3D12Devic
 {
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
 
-    FIXME("iface %p, name %s, access %#x, handle %p stub!\n",
+    TRACE("iface %p, name %s, access %#x, handle %p.\n",
             iface, debugstr_w(name, device->wchar_size), (uint32_t)access, handle);
 
     return E_NOTIMPL;
@@ -4980,12 +5105,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_GetDeviceRemovedReason(ID3D12Devic
     return device->removed_reason;
 }
 
-static BOOL d3d12_is_sampler_feedback_format(DXGI_FORMAT format)
-{
-    return format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIN_MIP_OPAQUE
-            || format == DXGI_FORMAT_SAMPLER_FEEDBACK_MIP_REGION_USED_OPAQUE;
-}
-
 static void STDMETHODCALLTYPE d3d12_device_GetCopyableFootprints(ID3D12Device14 *iface,
         const D3D12_RESOURCE_DESC *desc, UINT first_sub_resource, UINT sub_resource_count,
         UINT64 base_offset, D3D12_PLACED_SUBRESOURCE_FOOTPRINT *layouts,
@@ -5021,7 +5140,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateQueryHeap(ID3D12Device14 *if
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_SetStablePowerState(ID3D12Device14 *iface, BOOL enable)
 {
-    FIXME("iface %p, enable %#x stub!\n", iface, enable);
+    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    HRESULT hr;
 
     return E_NOTIMPL;
 }
@@ -5476,9 +5596,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateMetaCommand(ID3D12Device14 *
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateStateObject(ID3D12Device14 *iface,
         const D3D12_STATE_OBJECT_DESC *desc, REFIID iid, void **state_object)
 {
-    FIXME("iface %p, desc %p, iid %s, state_object %p stub!\n", iface, desc, debugstr_guid(iid), state_object);
+    WARN("iface %p, desc %p, iid %s, state_object %p, raytracing is not supported.\n",
+            iface, desc, debugstr_guid(iid), state_object);
 
-    return E_NOTIMPL;
+    if (state_object)
+        *state_object = NULL;
+    return E_INVALIDARG;
 }
 
 static void STDMETHODCALLTYPE d3d12_device_GetRaytracingAccelerationStructurePrebuildInfo(ID3D12Device14 *iface,
@@ -5677,6 +5800,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_ShaderCacheControl(ID3D12Device14 
     if (!kinds || (kinds & ~all_kinds) || !control || (control & ~all_controls)
             || ((control & D3D12_SHADER_CACHE_CONTROL_FLAG_DISABLE) && (control & D3D12_SHADER_CACHE_CONTROL_FLAG_ENABLE)))
         return E_INVALIDARG;
+    /* Caches cannot be disabled, so there is never one to enable. */
+    if (control & D3D12_SHADER_CACHE_CONTROL_FLAG_ENABLE)
+        return E_INVALIDARG;
     return DXGI_ERROR_SDK_COMPONENT_MISSING;
 }
 
@@ -5690,18 +5816,96 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommandQueue1(ID3D12Device14
     return d3d12_device_CreateCommandQueue(iface, desc, iid, command_queue);
 }
 
+static bool d3d12_resource_state_from_layout(const D3D12_RESOURCE_DESC1 *desc, D3D12_BARRIER_LAYOUT layout,
+        UINT32 castable_format_count, D3D12_RESOURCE_STATES *state)
+{
+    if (castable_format_count)
+    {
+        WARN("Castable formats are not supported.\n");
+        return false;
+    }
+    if (desc && desc->Dimension == D3D12_RESOURCE_DIMENSION_BUFFER && layout != D3D12_BARRIER_LAYOUT_UNDEFINED)
+        return false;
+
+    switch (layout)
+    {
+        case D3D12_BARRIER_LAYOUT_UNDEFINED:
+        case D3D12_BARRIER_LAYOUT_COMMON:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COMMON:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COMMON:
+        case D3D12_BARRIER_LAYOUT_VIDEO_QUEUE_COMMON:
+            *state = D3D12_RESOURCE_STATE_COMMON;
+            return true;
+        case D3D12_BARRIER_LAYOUT_GENERIC_READ:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_GENERIC_READ_COMPUTE_QUEUE_ACCESSIBLE:
+            *state = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_GENERIC_READ:
+            *state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_RENDER_TARGET:
+            *state = D3D12_RESOURCE_STATE_RENDER_TARGET;
+            return true;
+        case D3D12_BARRIER_LAYOUT_UNORDERED_ACCESS:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_UNORDERED_ACCESS:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_UNORDERED_ACCESS:
+            *state = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+            return true;
+        case D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_WRITE:
+            *state = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_DEPTH_STENCIL_READ:
+            *state = D3D12_RESOURCE_STATE_DEPTH_READ;
+            return true;
+        case D3D12_BARRIER_LAYOUT_SHADER_RESOURCE:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_SHADER_RESOURCE:
+            *state = D3D12_RESOURCE_STATE_ALL_SHADER_RESOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_SHADER_RESOURCE:
+            *state = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_COPY_SOURCE:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_SOURCE:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_SOURCE:
+            *state = D3D12_RESOURCE_STATE_COPY_SOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_COPY_DEST:
+        case D3D12_BARRIER_LAYOUT_DIRECT_QUEUE_COPY_DEST:
+        case D3D12_BARRIER_LAYOUT_COMPUTE_QUEUE_COPY_DEST:
+            *state = D3D12_RESOURCE_STATE_COPY_DEST;
+            return true;
+        case D3D12_BARRIER_LAYOUT_RESOLVE_SOURCE:
+            *state = D3D12_RESOURCE_STATE_RESOLVE_SOURCE;
+            return true;
+        case D3D12_BARRIER_LAYOUT_RESOLVE_DEST:
+            *state = D3D12_RESOURCE_STATE_RESOLVE_DEST;
+            return true;
+        default:
+            WARN("Unsupported initial layout %#x.\n", layout);
+            return false;
+    }
+}
+
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateCommittedResource3(ID3D12Device14 *iface,
         const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_HEAP_FLAGS heap_flags, const D3D12_RESOURCE_DESC1 *desc,
         D3D12_BARRIER_LAYOUT initial_layout, const D3D12_CLEAR_VALUE *optimized_clear_value,
         ID3D12ProtectedResourceSession *protected_session, UINT32 castable_format_count,
         DXGI_FORMAT *castable_formats, REFIID iid, void **resource)
 {
-    WARN("iface %p, desc %p, initial_layout %#x, iid %s, enhanced barriers are not supported.\n",
-            iface, desc, initial_layout, debugstr_guid(iid));
+    D3D12_RESOURCE_STATES state;
 
-    if (resource)
-        *resource = NULL;
-    return E_INVALIDARG;
+    TRACE("iface %p, desc %p, initial_layout %#x, castable_format_count %u, castable_formats %p, iid %s.\n",
+            iface, desc, initial_layout, castable_format_count, castable_formats, debugstr_guid(iid));
+
+    if (!d3d12_resource_state_from_layout(desc, initial_layout, castable_format_count, &state))
+    {
+        if (resource)
+            *resource = NULL;
+        return E_INVALIDARG;
+    }
+    return d3d12_device_CreateCommittedResource2(iface, heap_properties, heap_flags, desc, state,
+            optimized_clear_value, protected_session, iid, resource);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource2(ID3D12Device14 *iface, ID3D12Heap *heap,
@@ -5709,12 +5913,19 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreatePlacedResource2(ID3D12Device
         const D3D12_CLEAR_VALUE *optimized_clear_value, UINT32 castable_format_count,
         DXGI_FORMAT *castable_formats, REFIID iid, void **resource)
 {
-    WARN("iface %p, desc %p, initial_layout %#x, iid %s, enhanced barriers are not supported.\n",
-            iface, desc, initial_layout, debugstr_guid(iid));
+    D3D12_RESOURCE_STATES state;
 
-    if (resource)
-        *resource = NULL;
-    return E_INVALIDARG;
+    TRACE("iface %p, desc %p, initial_layout %#x, castable_format_count %u, castable_formats %p, iid %s.\n",
+            iface, desc, initial_layout, castable_format_count, castable_formats, debugstr_guid(iid));
+
+    if (!d3d12_resource_state_from_layout(desc, initial_layout, castable_format_count, &state))
+    {
+        if (resource)
+            *resource = NULL;
+        return E_INVALIDARG;
+    }
+    return d3d12_device_CreatePlacedResource1(iface, heap, heap_offset, desc, state, optimized_clear_value,
+            iid, resource);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_CreateReservedResource2(ID3D12Device14 *iface,
@@ -5722,12 +5933,21 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateReservedResource2(ID3D12Devi
         ID3D12ProtectedResourceSession *protected_session, UINT32 castable_format_count,
         DXGI_FORMAT *castable_formats, REFIID iid, void **resource)
 {
-    WARN("iface %p, desc %p, initial_layout %#x, iid %s, enhanced barriers are not supported.\n",
-            iface, desc, initial_layout, debugstr_guid(iid));
+    D3D12_RESOURCE_DESC1 desc1;
+    D3D12_RESOURCE_STATES state;
 
-    if (resource)
-        *resource = NULL;
-    return E_INVALIDARG;
+    TRACE("iface %p, desc %p, initial_layout %#x, castable_format_count %u, castable_formats %p, iid %s.\n",
+            iface, desc, initial_layout, castable_format_count, castable_formats, debugstr_guid(iid));
+
+    if (desc)
+        d3d12_resource_desc1_from_desc(&desc1, desc);
+    if (!d3d12_resource_state_from_layout(desc ? &desc1 : NULL, initial_layout, castable_format_count, &state))
+    {
+        if (resource)
+            *resource = NULL;
+        return E_INVALIDARG;
+    }
+    return d3d12_device_CreateReservedResource(iface, desc, state, optimized_clear_value, iid, resource);
 }
 
 static D3D12_RESOURCE_ALLOCATION_INFO * STDMETHODCALLTYPE d3d12_device_GetResourceAllocationInfo3(
@@ -6378,6 +6598,8 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
     vkd3d_mutex_init(&device->worker_mutex);
     vkd3d_cond_init(&device->worker_cond);
     vkd3d_mutex_init(&device->dred_mutex);
+    vkd3d_mutex_init(&device->fences_mutex);
+    list_init(&device->fences);
     vkd3d_mutex_init(&device->root_signature_cache_mutex);
     device->root_signature_cache = NULL;
     device->dred_lists = NULL;
@@ -6389,6 +6611,7 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
         goto out_free_instance;
     device->validation.resource_heap_tier = device->feature_options.ResourceHeapTier;
     device->validation.uma = d3d12_device_is_uma(device, NULL);
+    device->validation.dynamic_pipeline_flags = TRUE;
     device->validation.gpu_upload_heaps = device->validation.uma;
 
     if (FAILED(hr = d3d12_device_init_pipeline_cache(device)))
@@ -6404,8 +6627,14 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
     if (FAILED(hr = vkd3d_init_null_resources(&device->null_resources, device)))
         goto out_cleanup_format_info;
 
+    vkd3d_mutex_init(&device->indirect_mutex);
+    memset(&device->address_table, 0, sizeof(device->address_table));
+    if (device->vk_info.EXT_device_generated_commands
+            && (!device->use_vk_heaps || FAILED(vkd3d_address_table_init(&device->address_table, device))))
+        device->vk_info.EXT_device_generated_commands = false;
+
     if (FAILED(hr = vkd3d_uav_clear_state_init(&device->uav_clear_state, device)))
-        goto out_destroy_null_resources;
+        goto out_destroy_address_table;
 
     if (FAILED(hr = vkd3d_vk_descriptor_heap_layouts_init(device)))
         goto out_cleanup_uav_clear_state;
@@ -6438,7 +6667,9 @@ out_cleanup_descriptor_heap_layouts:
     vkd3d_vk_descriptor_heap_layouts_cleanup(device);
 out_cleanup_uav_clear_state:
     vkd3d_uav_clear_state_cleanup(&device->uav_clear_state, device);
-out_destroy_null_resources:
+out_destroy_address_table:
+    vkd3d_address_table_cleanup(&device->address_table, device);
+    vkd3d_mutex_destroy(&device->indirect_mutex);
     vkd3d_destroy_null_resources(&device->null_resources, device);
 out_cleanup_format_info:
     vkd3d_cleanup_format_info(device);
@@ -6476,6 +6707,30 @@ HRESULT d3d12_device_create(struct vkd3d_instance *instance,
     return S_OK;
 }
 
+/* Nothing waits for a removed device. */
+static void d3d12_device_complete_removed_fences(struct d3d12_device *device)
+{
+    struct d3d12_fence *fence;
+
+    if (!d3d12_runtime_device_removed(&device->validation))
+        return;
+
+    vkd3d_mutex_lock(&device->fences_mutex);
+    LIST_FOR_EACH_ENTRY(fence, &device->fences, struct d3d12_fence, device_entry)
+    {
+        vkd3d_mutex_lock(&fence->mutex);
+        d3d12_fence_complete_all_locked(fence);
+        vkd3d_mutex_unlock(&fence->mutex);
+    }
+    vkd3d_mutex_unlock(&device->fences_mutex);
+}
+
+void d3d12_device_check_lost(struct d3d12_device *device, VkResult vr)
+{
+    if (vr == VK_ERROR_DEVICE_LOST)
+        d3d12_device_mark_as_removed(device, DXGI_ERROR_DEVICE_HUNG, "The Vulkan device was lost.");
+}
+
 void d3d12_device_mark_as_removed(struct d3d12_device *device, HRESULT reason,
         const char *message, ...)
 {
@@ -6486,7 +6741,8 @@ void d3d12_device_mark_as_removed(struct d3d12_device *device, HRESULT reason,
             device, debugstr_hresult(reason), vkd3d_dbg_vsprintf(message, args));
     va_end(args);
 
-    device->removed_reason = reason;
+    d3d12_runtime_remove_device(&device->validation, reason);
+    d3d12_device_complete_removed_fences(device);
 }
 
 HRESULT d3d12_device_add_descriptor_heap(struct d3d12_device *device, struct d3d12_descriptor_heap *heap)
