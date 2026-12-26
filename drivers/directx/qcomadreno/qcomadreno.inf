@@ -1,0 +1,42 @@
+; PROJECT:     LiberNT Qualcomm Adreno Graphics Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider = %LiberNT%
+DriverVer = 12/24/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomAdreno.DeviceDesc% = QcomAdreno_Inst,FDT\qcom_adreno-615.0
+
+[QcomAdreno_Inst.NT]
+CopyFiles = QcomAdreno_CopyFiles
+
+[QcomAdreno_CopyFiles]
+qcomadreno.sys
+
+[QcomAdreno_Inst.NT.Services]
+AddService = qcomadreno,0x00000002,QcomAdreno_Service
+
+[QcomAdreno_Service]
+DisplayName = %QcomAdreno.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomadreno.sys
+LoadOrderGroup = Extended Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+QcomAdreno.DeviceDesc = "Qualcomm Adreno 615"
+QcomAdreno.ServiceDesc = "Qualcomm Adreno Graphics Driver"

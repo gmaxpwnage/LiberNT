@@ -88,6 +88,7 @@ option(HOST_TEST_WINTYPES "Build native Windows Runtime property value tests" ON
 option(HOST_TEST_DXGKRNL "Build native DirectX graphics kernel tests" ON)
 option(HOST_TEST_BOOTLOADER "Build native boot loader tests" ON)
 option(HOST_TEST_APPLEAGX "Build native Apple graphics firmware data tests" ON)
+option(HOST_TEST_QCOMADRENO "Build native Adreno graphics driver tests" ON)
 option(HOST_TEST_RPCRT4 "Build native RPC runtime tests" ON)
 option(HOST_TEST_SETUP "Build native setup tests" ON)
 option(HOST_TEST_COMCTL32 "Build native common controls tests" ON)
@@ -190,6 +191,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_APPLEAGX)
     add_subdirectory(appleagx)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_QCOMADRENO)
+    add_subdirectory(qcomadreno)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CALC)

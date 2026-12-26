@@ -47,6 +47,9 @@ endif()
 if((ARCH STREQUAL "arm64") AND RPI5_SUPPORT)
     add_subdirectory(rpi5vc4)  # Raspberry Pi 5 (BCM2712 HVS) WDDM2 display-only miniport
 endif()
+if(ARCH STREQUAL "arm64")
+    add_subdirectory(qcomadreno)  # Qualcomm Adreno 615 render node
+endif()
 if((ARCH STREQUAL "riscv64") AND SPACEMIT_K1_SUPPORT)
     add_subdirectory(k1xdpu)
 endif()
