@@ -1,0 +1,56 @@
+; PROJECT:     LiberNT Qualcomm display driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Snapdragon display driver installation file
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature="$Windows NT$"
+Class=Display
+ClassGUID={4D36E968-E325-11CE-BFC1-08002BE10318}
+Provider=%LiberNT%
+DriverVer=12/24/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[Manufacturer]
+%LiberNT%=LiberNT,NTarm64
+
+[LiberNT.NTarm64]
+%QcomDpu.DeviceDesc%=QcomDpu_Install,FDT\qcom_sdm670-mdss
+
+[QcomDpu_Install]
+CopyFiles=QcomDpu_CopyFiles
+AddReg=QcomDpu_SoftwareSettings
+
+[QcomDpu_CopyFiles]
+qcomdpu.sys
+
+[QcomDpu_SoftwareSettings]
+HKR,,InstalledDisplayDrivers,%REG_MULTI_SZ%,framebuf
+HKR,,VgaCompatible,%REG_DWORD%,0
+HKR,,"Device Description",%REG_SZ%,"%QcomDpu.DeviceDesc%"
+HKR,,UserModeDriverName,%REG_MULTI_SZ%,"<>","adrenod3d.dll","adrenod3d.dll"
+HKR,,OpenGLDriverName,%REG_SZ%,"mesa_gallium.dll"
+HKR,,OpenGLVersion,%REG_DWORD%,2
+HKR,,OpenGLFlags,%REG_DWORD%,1
+HKR,,VulkanDriverName,%REG_MULTI_SZ%,"%%SystemRoot%%\System32\freedreno_icd.json"
+
+[QcomDpu_Install.Services]
+AddService=qcomdpu,0x00000002,QcomDpu_Service
+
+[QcomDpu_Service]
+DisplayName=%QcomDpu.ServiceDesc%
+ServiceType=1
+StartType=3
+ErrorControl=0
+ServiceBinary=%12%\qcomdpu.sys
+LoadOrderGroup=Video
+
+[Strings]
+LiberNT="LiberNT"
+QcomDpu.DeviceDesc="Qualcomm Adreno 615"
+QcomDpu.ServiceDesc="LiberNT Qualcomm Snapdragon WDDM Display Driver"
+REG_MULTI_SZ=0x00010000
+REG_DWORD=0x00010001
+REG_SZ=0x00000000

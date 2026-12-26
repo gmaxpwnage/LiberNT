@@ -1,0 +1,25 @@
+; PROJECT:     LiberNT Qualcomm display driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; PURPOSE:     Snapdragon display driver service registration
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[AddReg]
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","ErrorControl",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","Group",0x00000000,"Video"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","ImagePath",0x00020000,"system32\drivers\qcomdpu.sys"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","UserModeDriverName",0x00010000,"<>","adrenod3d.dll","adrenod3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","OpenGLVersion",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","OpenGLFlags",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu","VulkanDriverName",0x00010000,"%SystemRoot%\System32\freedreno_icd.json"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Video","Service",0x00000000,"qcomdpu"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","InstalledDisplayDrivers",0x00010000,"framebuf"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","Device Description",0x00000000,"Qualcomm Adreno 615"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","VgaCompatible",0x00010001,0x00000000
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","UserModeDriverName",0x00010000,"<>","adrenod3d.dll","adrenod3d.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","OpenGLDriverName",0x00000000,"mesa_gallium.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","OpenGLVersion",0x00010001,2
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","OpenGLFlags",0x00010001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\qcomdpu\Device0","VulkanDriverName",0x00010000,"%SystemRoot%\System32\freedreno_icd.json"

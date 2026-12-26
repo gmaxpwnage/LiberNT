@@ -49,6 +49,7 @@ if((ARCH STREQUAL "arm64") AND RPI5_SUPPORT)
 endif()
 if(ARCH STREQUAL "arm64")
     add_subdirectory(qcomadreno)  # Qualcomm Adreno 615 render node
+    add_subdirectory(qcomdpu)  # Qualcomm Snapdragon 670 display
 endif()
 if((ARCH STREQUAL "riscv64") AND SPACEMIT_K1_SUPPORT)
     add_subdirectory(k1xdpu)
