@@ -159,8 +159,6 @@ VOID
 QcwDisconnectInterrupts(
     _Inout_ PQCW_ADAPTER Adapter);
 
-/* stream.c */
-
 NTSTATUS
 QcwOpenStream(
     _In_ PQCW_ADAPTER Adapter);

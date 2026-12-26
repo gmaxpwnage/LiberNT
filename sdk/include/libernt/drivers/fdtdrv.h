@@ -108,3 +108,10 @@ FdtDriverFindRegIndex(
     _In_ PFDT_DRIVER_TREE Tree,
     _In_ ULONG Node,
     _In_z_ PCSTR Name);
+
+/* Lets the device's streams through the unit in its "iommus" property, without translation */
+NTSTATUS
+NTAPI
+FdtDriverPassStreams(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Node);

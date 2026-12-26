@@ -1,11 +1,14 @@
 /*
- * PROJECT:     LiberNT Qualcomm Integrated Wi-Fi Driver
+ * PROJECT:     LiberNT Device Tree Driver Library
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Lets the radio reach memory through the system's memory management unit
+ * PURPOSE:     Lets a device reach memory through the system's memory management unit
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "qcomwlan.h"
+#include <ntddk.h>
+#include <libernt/drivers/fdtdrv.h>
+#define NDEBUG
+#include <debug.h>
 
 /* Arm SMMU architecture version 2, global space 0 */
 #define SMMU_ID0                    0x20
@@ -37,7 +40,7 @@
 
 static
 ULONG
-QcwSmmuRead(
+FdtSmmuRead(
     _In_ PUCHAR Base,
     _In_ ULONG Offset)
 {
@@ -46,7 +49,7 @@ QcwSmmuRead(
 
 static
 VOID
-QcwSmmuWrite(
+FdtSmmuWrite(
     _In_ PUCHAR Base,
     _In_ ULONG Offset,
     _In_ ULONG Value)
@@ -56,18 +59,18 @@ QcwSmmuWrite(
 
 static
 NTSTATUS
-QcwPassStream(
+FdtSmmuPassStream(
     _In_ PUCHAR Base,
     _In_ ULONG Size,
     _In_ ULONG Match)
 {
-    ULONG Id0 = QcwSmmuRead(Base, SMMU_ID0), Id1 = QcwSmmuRead(Base, SMMU_ID1);
+    ULONG Id0 = FdtSmmuRead(Base, SMMU_ID0), Id1 = FdtSmmuRead(Base, SMMU_ID1);
     ULONG PageSize = (Id1 & SMMU_ID1_LARGE_PAGES) ? 0x10000 : 0x1000, Kinds = PageSize;
     ULONG Entries = Id0 & SMMU_ID0_ENTRIES, Banks = Id1 & SMMU_ID1_BANKS, Entry, Free = Entries, Bank, Kind = 0, Context, Value;
 
     for (Entry = 0; Entry < Entries; ++Entry)
     {
-        Value = QcwSmmuRead(Base, SMMU_MATCH + Entry * sizeof(ULONG));
+        Value = FdtSmmuRead(Base, SMMU_MATCH + Entry * sizeof(ULONG));
         if (Value == (Match | SMMU_MATCH_VALID))
             return STATUS_SUCCESS;
         if (!(Value & SMMU_MATCH_VALID) && Free == Entries)
@@ -75,7 +78,7 @@ QcwPassStream(
     }
     for (Bank = 0; Bank < Banks; ++Bank)
     {
-        Kind = QcwSmmuRead(Base, Kinds + SMMU_BANK_KIND + Bank * sizeof(ULONG));
+        Kind = FdtSmmuRead(Base, Kinds + SMMU_BANK_KIND + Bank * sizeof(ULONG));
         if (!(Kind & SMMU_BANK_STAGES) || (Kind & SMMU_BANK_MASK) == SMMU_BANK_UNUSED)
             break;
     }
@@ -84,58 +87,59 @@ QcwPassStream(
     if (Free == Entries || Bank == Banks || Context > Size - PageSize)
         return STATUS_INSUFFICIENT_RESOURCES;
 
-    QcwSmmuWrite(Base, Kinds + SMMU_BANK_KIND + Bank * sizeof(ULONG), (Kind & ~SMMU_BANK_MASK) | SMMU_BANK_STAGE_1);
-    QcwSmmuWrite(Base, Kinds + SMMU_BANK_KIND_2 + Bank * sizeof(ULONG),
-                 QcwSmmuRead(Base, Kinds + SMMU_BANK_KIND_2 + Bank * sizeof(ULONG)) | SMMU_BANK_64BIT);
-    QcwSmmuWrite(Base, Context + SMMU_TABLE_0, 0);
-    QcwSmmuWrite(Base, Context + SMMU_TABLE_1, 0);
-    QcwSmmuWrite(Base, Context + SMMU_MEMORY_KINDS_0, 0);
-    QcwSmmuWrite(Base, Context + SMMU_MEMORY_KINDS_1, 0);
-    QcwSmmuWrite(Base, Context + SMMU_CONTROL, SMMU_CONTROL_PASS);
-    QcwSmmuWrite(Base, Context + SMMU_TABLE_CONTROL, 0);
+    FdtSmmuWrite(Base, Kinds + SMMU_BANK_KIND + Bank * sizeof(ULONG), (Kind & ~SMMU_BANK_MASK) | SMMU_BANK_STAGE_1);
+    FdtSmmuWrite(Base, Kinds + SMMU_BANK_KIND_2 + Bank * sizeof(ULONG),
+                 FdtSmmuRead(Base, Kinds + SMMU_BANK_KIND_2 + Bank * sizeof(ULONG)) | SMMU_BANK_64BIT);
+    FdtSmmuWrite(Base, Context + SMMU_TABLE_0, 0);
+    FdtSmmuWrite(Base, Context + SMMU_TABLE_1, 0);
+    FdtSmmuWrite(Base, Context + SMMU_MEMORY_KINDS_0, 0);
+    FdtSmmuWrite(Base, Context + SMMU_MEMORY_KINDS_1, 0);
+    FdtSmmuWrite(Base, Context + SMMU_CONTROL, SMMU_CONTROL_PASS);
+    FdtSmmuWrite(Base, Context + SMMU_TABLE_CONTROL, 0);
     KeMemoryBarrier();
     /* The route comes first: the entry works as soon as it is valid */
-    QcwSmmuWrite(Base, SMMU_ROUTE + Free * sizeof(ULONG), Bank);
+    FdtSmmuWrite(Base, SMMU_ROUTE + Free * sizeof(ULONG), Bank);
     KeMemoryBarrier();
-    QcwSmmuWrite(Base, SMMU_MATCH + Free * sizeof(ULONG), Match | SMMU_MATCH_VALID);
+    FdtSmmuWrite(Base, SMMU_MATCH + Free * sizeof(ULONG), Match | SMMU_MATCH_VALID);
     KeMemoryBarrier();
-    DPRINT("qcomwlan: stream %lx goes to bank %lu\n", Match, Bank);
+    DPRINT("fdtdrv: stream %lx goes to bank %lu\n", Match, Bank);
     return STATUS_SUCCESS;
 }
 
-/* FIXME: the radio can reach all memory. A driver of the unit should give each device only its own buffers. */
+/* FIXME: the device can reach all memory. A driver of the unit should give each device only its own buffers. */
 NTSTATUS
-QcwOpenStream(
-    _In_ PQCW_ADAPTER Adapter)
+NTAPI
+FdtDriverPassStreams(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Node)
 {
-    FDT_DRIVER_TREE Tree;
-    ULONG Length, Unit, Size;
+    ULONG Length, Unit, Size, Index;
+    NTSTATUS Status = STATUS_SUCCESS;
     ULONG64 Cells[3];
     const VOID *Value;
-    NTSTATUS Status;
     PUCHAR Base;
 
-    Status = FdtDriverOpen(Adapter->Pdo, &Tree);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Value = FdtGetProperty(&Tree.Fdt, Tree.Node, "iommus", &Length);
+    PAGED_CODE();
+    Value = FdtGetProperty(&Tree->Fdt, Node, "iommus", &Length);
     if (!Value)
-    {
-        FdtDriverClose(&Tree);
         return STATUS_SUCCESS;
-    }
-    /* The unit, the stream, and the bits of the stream that do not matter */
-    Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-    if (FdtReadCells(Value, Length, 0, 1, &Cells[0]) && FdtReadCells(Value, Length, 1, 1, &Cells[1]) && FdtReadCells(Value, Length, 2, 1, &Cells[2]))
+    /* Each entry: the unit, the stream, and the bits of the stream that do not matter */
+    if (!Length || Length % (RTL_NUMBER_OF(Cells) * sizeof(ULONG)))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    for (Index = 0; Index < Length / sizeof(ULONG) && NT_SUCCESS(Status); Index += RTL_NUMBER_OF(Cells))
     {
-        Unit = FdtDriverFindPhandle(&Tree, (ULONG)Cells[0]);
-        Base = (Unit == FDT_NO_NODE) ? NULL : FdtDriverMapReg(&Tree, Unit, 0, NULL, &Size);
-        if (Base)
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+        if (!FdtReadCells(Value, Length, Index, 1, &Cells[0]) || !FdtReadCells(Value, Length, Index + 1, 1, &Cells[1]) ||
+            !FdtReadCells(Value, Length, Index + 2, 1, &Cells[2]))
         {
-            Status = QcwPassStream(Base, Size, (ULONG)(Cells[1] & 0x7fff) | ((ULONG)(Cells[2] & 0x7fff) << 16));
-            MmUnmapIoSpace(Base, Size);
+            break;
         }
+        Unit = FdtDriverFindPhandle(Tree, (ULONG)Cells[0]);
+        Base = (Unit == FDT_NO_NODE) ? NULL : FdtDriverMapReg(Tree, Unit, 0, NULL, &Size);
+        if (!Base)
+            break;
+        Status = FdtSmmuPassStream(Base, Size, (ULONG)(Cells[1] & 0x7fff) | ((ULONG)(Cells[2] & 0x7fff) << 16));
+        MmUnmapIoSpace(Base, Size);
     }
-    FdtDriverClose(&Tree);
     return Status;
 }

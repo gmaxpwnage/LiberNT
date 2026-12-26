@@ -268,3 +268,18 @@ QcwDisconnectInterrupts(
     }
     KeFlushQueuedDpcs();
 }
+
+NTSTATUS
+QcwOpenStream(
+    _In_ PQCW_ADAPTER Adapter)
+{
+    FDT_DRIVER_TREE Tree;
+    NTSTATUS Status;
+
+    Status = FdtDriverOpen(Adapter->Pdo, &Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = FdtDriverPassStreams(&Tree, Tree.Node);
+    FdtDriverClose(&Tree);
+    return Status;
+}
