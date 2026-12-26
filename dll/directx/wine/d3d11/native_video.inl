@@ -129,7 +129,7 @@ void NativeDevice::RetrieveVideoFunctions()
         if (SUCCEEDED(hr)) hr = operation_error;
         video2_1 = video2_0 = SUCCEEDED(hr);
     }
-    if (!ddi11_1 && !video2_1)
+    if (!video2_1)
     {
         D3DWDDM2_0DDI_VIDEO_INPUT input = {};
         D3DWDDM2_0DDI_VIDEO_OUTPUT output = {};
@@ -1905,9 +1905,11 @@ void STDMETHODCALLTYPE NativeContext::VideoProcessorSetOutputHDRMetaData(ID3D11V
         DXGI_HDR_METADATA_TYPE type, UINT size, const void *data)
 {
     NativeVideoProcessor *native = NativeVideoProcessorOf(processor, device);
-    if (!native || !device->video_functions.pfnVideoProcessorSetOutputHDRMetaData) return;
+    if (!native) return;
     NativeLock guard(device);
-    if (!NativeStoreHdr(&native->output_hdr, type, size, data)) return;
+    if (!NativeStoreHdr(&native->output_hdr, type, size, data)
+            || !device->video_functions.pfnVideoProcessorSetOutputHDRMetaData)
+        return;
     device->video_functions.pfnVideoProcessorSetOutputHDRMetaData(device->driver_device, native->handle,
             static_cast<D3DDDI_HDR_METADATA_TYPE>(type), size, data);
 }
@@ -1926,9 +1928,11 @@ void STDMETHODCALLTYPE NativeContext::VideoProcessorSetStreamHDRMetaData(ID3D11V
 {
     NativeVideoProcessor *native = NativeVideoProcessorOf(processor, device);
     NativeVideoStreamState *stream = native ? native->Stream(index) : NULL;
-    if (!stream || !device->video_functions.pfnVideoProcessorSetStreamHDRMetaData) return;
+    if (!stream) return;
     NativeLock guard(device);
-    if (!NativeStoreHdr(&stream->hdr, type, size, data)) return;
+    if (!NativeStoreHdr(&stream->hdr, type, size, data)
+            || !device->video_functions.pfnVideoProcessorSetStreamHDRMetaData)
+        return;
     device->video_functions.pfnVideoProcessorSetStreamHDRMetaData(device->driver_device, native->handle, index,
             static_cast<D3DDDI_HDR_METADATA_TYPE>(type), size, data);
 }
