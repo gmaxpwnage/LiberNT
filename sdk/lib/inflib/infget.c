@@ -509,7 +509,7 @@ InfpGetMultiSzField(PINFCONTEXT Context,
   Size = 0;
   while (FieldPtr != NULL)
     {
-      Size += ((ULONG)strlenW(FieldPtr->Data) + 1);
+      Size += (ULONG)InfpSubstituteString(Context->Inf, FieldPtr->Data, NULL, 0) + 1;
       FieldPtr = FieldPtr->Next;
     }
   Size++;
@@ -527,11 +527,10 @@ InfpGetMultiSzField(PINFCONTEXT Context,
       FieldPtr = CacheField;
       while (FieldPtr != NULL)
         {
-          Size = (ULONG)strlenW(FieldPtr->Data) + 1;
-
-          strcpyW(Ptr, FieldPtr->Data);
-
-          Ptr = Ptr + Size;
+          Ptr += InfpSubstituteString(Context->Inf,
+                                      FieldPtr->Data,
+                                      Ptr,
+                                      ReturnBufferSize - (Ptr - ReturnBuffer)) + 1;
           FieldPtr = FieldPtr->Next;
         }
       *Ptr = 0;
