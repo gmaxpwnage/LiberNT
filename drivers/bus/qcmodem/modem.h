@@ -131,7 +131,9 @@ typedef struct _QCM_SOUND
     PUCHAR BiasRead;
     PUCHAR BiasWrite;
     BOOLEAN Tried;
+    /* Earpiece and microphone, then the loudspeaker */
     BOOLEAN Ready;
+    BOOLEAN SpeakerReady;
 } QCM_SOUND, *PQCM_SOUND;
 
 /* Memory that changes its owner. Mapped uncached. */
@@ -229,6 +231,20 @@ typedef struct _QCM_CHANNEL
     ULONG Part[QCM_MESSAGE_MAXIMUM / sizeof(ULONG)];
 } QCM_CHANNEL, *PQCM_CHANNEL;
 
+/* Services of the audio processor */
+#define QCM_AUDIO_PORTS             4
+#define QCM_AUDIO_STREAMS           7       /* Samples in memory */
+#define QCM_AUDIO_DEVICES           8       /* Take them to a port */
+#define QCM_AUDIO_VOICE             9       /* The call */
+#define QCM_AUDIO_VOICE_STREAM      10      /* What goes to and comes from the modem */
+#define QCM_AUDIO_VOICE_DEVICE      11      /* What goes to and comes from the ports */
+#define QCM_AUDIO_RESULT            0x000110e8
+
+/* The Pixel 3a has its amplifiers on the second TDM bus */
+#define QCM_PORT_SPEAKER            0x9010
+#define QCM_SPEAKER_BITS            32
+#define QCM_SAMPLE_RATE             48000
+
 /* What a call needs from the audio processor, in this order. Up to "running" it is set up, after it everything is undone. */
 typedef enum _QCM_AUDIO_STEP
 {
@@ -280,6 +296,72 @@ typedef struct _QCM_AUDIO
     USHORT Stream;
     USHORT Device;
 } QCM_AUDIO, *PQCM_AUDIO;
+
+/* What the loudspeaker needs to play samples from memory. Again set up to "running", and undone after it. */
+typedef enum _QCM_PLAYBACK_STEP
+{
+    QcmPlaybackIdle,
+    QcmPlaybackClock,
+    QcmPlaybackPort,
+    QcmPlaybackSlots,
+    QcmPlaybackPortOn,
+    QcmPlaybackDeviceOpen,
+    QcmPlaybackMap,
+    QcmPlaybackStreamOpen,
+    QcmPlaybackConnect,
+    QcmPlaybackFormat,
+    QcmPlaybackRun,
+    QcmPlaybackRunning,
+    QcmPlaybackPause,
+    QcmPlaybackFlush,
+    QcmPlaybackStreamClose,
+    QcmPlaybackDeviceClose,
+    QcmPlaybackUnmap,
+    QcmPlaybackPortOff,
+    QcmPlaybackClockOff,
+    QcmPlaybackStepCount
+} QCM_PLAYBACK_STEP;
+
+#define QCM_PLAYBACK_HAS_CLOCK      0x01
+#define QCM_PLAYBACK_HAS_PORT       0x02
+#define QCM_PLAYBACK_HAS_DEVICE     0x04
+#define QCM_PLAYBACK_HAS_MEMORY     0x08
+#define QCM_PLAYBACK_HAS_STREAM     0x10
+
+/* One channel of signed 32-bit samples */
+#define QCM_PLAYBACK_BITS           32
+#define QCM_PLAYBACK_PERIOD_SAMPLES (QCM_SAMPLE_RATE / 100)
+#define QCM_PLAYBACK_PERIOD_BYTES   (QCM_PLAYBACK_PERIOD_SAMPLES * sizeof(LONG))
+#define QCM_PLAYBACK_PERIODS        4
+#define QCM_PLAYBACK_MEMORY_SIZE    0x2000
+
+typedef struct _QCM_PLAYBACK
+{
+    /* Set by the owner: memory for the samples, address bits that name the stream of the audio processor, and who has the samples */
+    QCM_MEMORY Memory;
+    ULONG64 AddressBits;
+    VOID (*Render)(_In_ PVOID Context, _Out_writes_(Count) PLONG Samples, _In_ ULONG Count);
+    PVOID Context;
+    BOOLEAN Wanted;
+
+    QCM_PLAYBACK_STEP Step;
+    BOOLEAN Waiting;
+    BOOLEAN Failed;
+    BOOLEAN WriteFailed;
+    BOOLEAN SpeakerOn;
+    BOOLEAN Primed;
+    ULONG Since;
+    ULONG LastWanted;
+    ULONG Has;
+    /* The command that is not answered yet, 0 if any answer will do */
+    ULONG Code;
+    /* The audio processor's numbers for the device and the memory */
+    USHORT Device;
+    ULONG Map;
+    ULONG Next;
+    ULONG Queued;
+    ULONG Periods;
+} QCM_PLAYBACK, *PQCM_PLAYBACK;
 
 /* The processor at the other end of a link: its numbers in the shared memory, its doorbell bits, and who handles what it sends */
 typedef struct _QCM_PEER
@@ -345,9 +427,10 @@ struct _QCM_LINK
 
     QCM_CHANNEL Channels[QCM_CHANNEL_COUNT];
 
-    /* Sound of calls, only in the link to the audio processor */
+    /* Sound, only in the link to the audio processor */
     QCM_AUDIO Audio;
     QCM_SOUND Sound;
+    QCM_PLAYBACK Playback;
     ULONG Command[(QCM_MESSAGE_MAXIMUM + 16) / sizeof(ULONG)];
 
     /* Router and services */
@@ -752,6 +835,54 @@ QcmAudioPoll(
     _In_ BOOLEAN Call,
     _In_ ULONG Milliseconds);
 
+NTSTATUS
+QcmAudioSend(
+    _Inout_ PQCM_LINK Link,
+    _In_ UCHAR Service,
+    _In_ USHORT Port,
+    _In_ ULONG Token,
+    _In_ ULONG Code,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
+    _In_ ULONG Length);
+
+VOID
+QcmAudioSpeakerClockSwitch(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN On);
+
+VOID
+QcmAudioDescribeSpeaker(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmAudioDescribeSpeakerSlots(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmAudioSpeakerSwitch(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN On);
+
+/* playback.c */
+
+BOOLEAN
+QcmPlaybackPoll(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN Allowed,
+    _In_ ULONG Milliseconds);
+
+/* The link ends. The audio processor is no longer asked. */
+VOID
+QcmPlaybackAbandon(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmPlaybackReceive(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Code,
+    _In_reads_(Count) const ULONG *Data,
+    _In_ ULONG Count);
+
 /* i2c.c */
 
 NTSTATUS
@@ -801,11 +932,17 @@ QcmPowerChange(
 #define QCM_PINS_WEST_SPAN          0x11000
 #define QCM_AUDIO_PINS_SPAN         0xc000
 
-NTSTATUS
+VOID
 QcmSoundPrepare(
     _Inout_ PQCM_LINK Link);
 
 VOID
 QcmSoundSwitch(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN On);
+
+/* The clock of the port must run */
+VOID
+QcmSpeakerSwitch(
     _Inout_ PQCM_LINK Link,
     _In_ BOOLEAN On);

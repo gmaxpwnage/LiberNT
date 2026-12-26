@@ -13,6 +13,7 @@
 #include <libernt/drivers/fdtdrv.h>
 #include <libernt/drivers/qcwlanfw.h>
 #include <libernt/drivers/qccellnet.h>
+#include <libernt/drivers/qcaudio.h>
 #include "modem.h"
 #define NDEBUG
 #include <debug.h>
@@ -46,6 +47,7 @@ typedef struct _QCM_DEVICE
     PDEVICE_OBJECT Lower;
     UNICODE_STRING InterfaceName;
     UNICODE_STRING NetworkName;
+    UNICODE_STRING SoundName;
 
     ULONG InterruptLine[QCM_INTERRUPT_COUNT];
     BOOLEAN InterruptEdge[QCM_INTERRUPT_COUNT];
@@ -83,6 +85,12 @@ typedef struct _QCM_DEVICE
     PVOID NetworkContext;
     BOOLEAN NetworkIsNew;
 
+    /* The sound driver. The lock is held while its routine runs. */
+    KMUTEX SoundLock;
+    PQCAUDIO_RENDER_ROUTINE SoundRoutine;
+    PVOID SoundContext;
+    volatile BOOLEAN SoundOn;
+
     /* What user mode sees of the cellular radio */
     KSPIN_LOCK CellLock;
     BOOLEAN CellLink;
@@ -99,7 +107,7 @@ NTSTATUS
 QcmFindHardware(
     _Inout_ PQCM_DEVICE Device);
 
-/* Finds the audio processor and the sound chips, and starts the processor. Calls need it, all else works without. */
+/* Finds the audio processor and the sound chips, and starts the processor. Calls and sound need it, all else works without. */
 NTSTATUS
 QcmStartAudio(
     _Inout_ PQCM_DEVICE Device);
@@ -158,6 +166,19 @@ VOID
 QcmFillInterface(
     _In_ PQCM_DEVICE Device,
     _Out_ PQCWLAN_FIRMWARE_INTERFACE Interface);
+
+/* soundio.c */
+
+VOID
+QcmSoundRender(
+    _In_ PVOID Context,
+    _Out_writes_(Count) PLONG Samples,
+    _In_ ULONG Count);
+
+VOID
+QcmFillSoundInterface(
+    _In_ PQCM_DEVICE Device,
+    _Out_ PQCAUDIO_PLAYBACK_INTERFACE Interface);
 
 /* cellio.c */
 

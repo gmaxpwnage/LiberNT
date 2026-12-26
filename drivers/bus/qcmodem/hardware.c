@@ -24,6 +24,7 @@
 #define QCM_AUDIO_PROCESSOR         2
 #define QCM_AUDIO_COMPATIBLE        "qcom,sdm670-adsp-pas"
 #define QCM_AUDIO_HEADERS_SIZE      0x10000
+#define QCM_AUDIO_STREAM_MASK       0xf
 #define QCM_SOUND_BUS_ADDRESS       0xa88000
 #define QCM_SOUND_BUS_SPAN          0x1000
 #define QCM_POWER_CORE_SPAN         0x1100
@@ -402,6 +403,30 @@ QcmFindSound(
     return Sound->Bus ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
+/* The programs of the audio processor name their stream in the upper half of an address */
+static
+NTSTATUS
+QcmFindPlayback(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _Out_ PQCM_PLAYBACK Playback)
+{
+    const VOID *Streams;
+    ULONG64 Stream;
+    ULONG Length;
+    NTSTATUS Status;
+
+    Streams = FdtGetProperty(&Tree->Fdt, Tree->Node, "iommus", &Length);
+    if (!Streams || !FdtReadCells(Streams, Length, 1, 1, &Stream))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    Status = FdtDriverPassStreams(Tree, Tree->Node);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Playback->AddressBits = (Stream & QCM_AUDIO_STREAM_MASK) << 32;
+    Playback->Memory.Size = QCM_PLAYBACK_MEMORY_SIZE;
+    Playback->Memory.Address = QcmAllocateShared(QCM_PLAYBACK_MEMORY_SIZE, &Playback->Memory.Physical);
+    return Playback->Memory.Address ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
 static
 VOID
 QcmReleaseSound(
@@ -425,6 +450,9 @@ QcmUnmapAudio(
     Device->AudioReady = FALSE;
     Device->AudioOpen = FALSE;
     QcmReleaseSound(&Device->Audio->Sound);
+    /* The audio processor may still read what it plays */
+    if (Device->Audio->Playback.Memory.Address && Device->Audio->Playback.Step == QcmPlaybackIdle)
+        MmFreeContiguousMemorySpecifyCache(Device->Audio->Playback.Memory.Address, Device->Audio->Playback.Memory.Size, MmWriteCombined);
     ExFreePoolWithTag(Device->Audio, QCM_TAG);
     Device->Audio = NULL;
 }
@@ -435,6 +463,7 @@ QcmStartAudio(
     _Inout_ PQCM_DEVICE Device)
 {
     QCM_MEMORY Firmware = { 0 }, Headers = { 0 };
+    QCM_PLAYBACK Playback = { { 0 } };
     PQCM_LINK Link;
     FDT_DRIVER_TREE Tree;
     ULONG Channels;
@@ -454,6 +483,8 @@ QcmStartAudio(
     }
     if (NT_SUCCESS(Status))
         Status = QcmFindMemory(&Tree, Tree.Node, TRUE, &Firmware);
+    if (NT_SUCCESS(Status) && !NT_SUCCESS(QcmFindPlayback(&Tree, &Playback)))
+        DPRINT1("qcmodem: only calls have sound, the audio processor does not reach other samples\n");
     FdtDriverClose(&Tree);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -465,6 +496,9 @@ QcmStartAudio(
     {
         RtlZeroMemory(Link, sizeof(*Link));
         Link->Owner = Device;
+        Link->Playback = Playback;
+        Link->Playback.Render = QcmSoundRender;
+        Link->Playback.Context = Device;
         /* All of these belong to the link of the modem, which stays longer */
         Link->Hardware = Device->Link.Hardware;
         Link->SharedMemory = Device->Link.SharedMemory;
@@ -485,13 +519,15 @@ QcmStartAudio(
     {
         if (Link)
             ExFreePoolWithTag(Link, QCM_TAG);
+        if (Playback.Memory.Address)
+            MmFreeContiguousMemorySpecifyCache(Playback.Memory.Address, Playback.Memory.Size, MmWriteCombined);
         return Status;
     }
     Device->Audio = Link;
     Status = QcmFindSound(&Link->Sound);
     if (!NT_SUCCESS(Status))
     {
-        DPRINT1("qcmodem: calls are silent, the sound chips are not usable: %lx\n", Status);
+        DPRINT1("qcmodem: there is no sound, the sound chips are not usable: %lx\n", Status);
         QcmReleaseSound(&Link->Sound);
     }
     return STATUS_SUCCESS;

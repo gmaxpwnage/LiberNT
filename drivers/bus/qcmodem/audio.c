@@ -15,13 +15,6 @@
 #define QCM_AUDIO_KIND_COMMAND      (0x0200 | (QCM_AUDIO_HEADER / 4) << 4)
 #define QCM_AUDIO_DOMAIN_AUDIO      4
 #define QCM_AUDIO_DOMAIN_LOCAL      5
-#define QCM_AUDIO_RESULT            0x000110e8
-
-/* Services of the audio processor */
-#define QCM_AUDIO_PORTS             4
-#define QCM_AUDIO_VOICE             9       /* The call */
-#define QCM_AUDIO_STREAM            10      /* What goes to and comes from the modem */
-#define QCM_AUDIO_DEVICE            11      /* What goes to and comes from the ports */
 
 /* Commands to the ports */
 #define QCM_PORT_START              0x000100e5
@@ -66,18 +59,15 @@
 /* The modem finds the call by this name: the first subscription's */
 #define QCM_VOICE_NAME              "11C05000"
 
-/* The Pixel 3a has its amplifiers on the second TDM bus and its microphones on the first. Both run with 8 slots of 32 bits. */
-#define QCM_PORT_SPEAKER            0x9010
+/* The Pixel 3a has its microphones on the first TDM bus. Both buses run with 8 slots of 32 bits. */
 #define QCM_PORT_MICROPHONE         0x9001
 #define QCM_GROUP_MICROPHONE        0x9101
 #define QCM_CLOCK_MICROPHONE        0x200
 #define QCM_CLOCK_SPEAKER           0x202
 #define QCM_CLOCK_RATE              12288000
 #define QCM_CLOCK_INVERTED          4
-#define QCM_SAMPLE_RATE             48000
 #define QCM_SLOTS                   8
 #define QCM_SLOT_BITS               32
-#define QCM_SPEAKER_BITS            32
 #define QCM_MICROPHONE_BITS         16
 #define QCM_NO_SLOT                 0xffff
 #define QCM_CENTER                  3
@@ -89,7 +79,7 @@ QcmAudioSend(
     _In_ USHORT Port,
     _In_ ULONG Token,
     _In_ ULONG Code,
-    _In_reads_bytes_(Length) const VOID *Data,
+    _In_reads_bytes_opt_(Length) const VOID *Data,
     _In_ ULONG Length)
 {
     ULONG Header[QCM_AUDIO_HEADER / sizeof(ULONG)];
@@ -185,6 +175,38 @@ QcmAudioDescribeSlots(
     QcmAudioSet(Link, Port, QCM_MODULE_SLOTS, QCM_SETTING_SLOTS, Value, sizeof(Value));
 }
 
+VOID
+QcmAudioSpeakerClockSwitch(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN On)
+{
+    QcmAudioSetClock(Link, QCM_CLOCK_SPEAKER, On);
+}
+
+VOID
+QcmAudioDescribeSpeaker(
+    _Inout_ PQCM_LINK Link)
+{
+    QcmAudioDescribePort(Link, QCM_PORT_SPEAKER, QCM_SPEAKER_BITS, 1);
+}
+
+VOID
+QcmAudioDescribeSpeakerSlots(
+    _Inout_ PQCM_LINK Link)
+{
+    QcmAudioDescribeSlots(Link, QCM_PORT_SPEAKER, QCM_SPEAKER_BITS);
+}
+
+VOID
+QcmAudioSpeakerSwitch(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN On)
+{
+    ULONG Port = QCM_PORT_SPEAKER;
+
+    QcmAudioSend(Link, QCM_AUDIO_PORTS, 0, 0, On ? QCM_PORT_START : QCM_PORT_STOP, &Port, sizeof(Port));
+}
+
 static
 VOID
 QcmAudioCreate(
@@ -222,7 +244,7 @@ QcmAudioCreateDevice(
 #pragma pack(pop)
 
     C_ASSERT(sizeof(Value) == 44);
-    QcmAudioSend(Link, QCM_AUDIO_DEVICE, 0, 0, QCM_VOICE_DEVICE_CREATE, &Value, sizeof(Value));
+    QcmAudioSend(Link, QCM_AUDIO_VOICE_DEVICE, 0, 0, QCM_VOICE_DEVICE_CREATE, &Value, sizeof(Value));
 }
 
 /* Tells the device side of the call what the ports carry */
@@ -247,7 +269,7 @@ QcmAudioSetDevice(
     if (Count == 3)
         Words[9] = Third;
     Words[7 + Count] = QCM_CENTER;
-    QcmAudioSend(Link, QCM_AUDIO_DEVICE, Link->Audio.Device, 0, QCM_VOICE_SET, Words, 4 * sizeof(ULONG) + Words[3]);
+    QcmAudioSend(Link, QCM_AUDIO_VOICE_DEVICE, Link->Audio.Device, 0, QCM_VOICE_SET, Words, 4 * sizeof(ULONG) + Words[3]);
 }
 
 static
@@ -262,7 +284,7 @@ QcmAudioSendStep(
     {
         case QcmAudioSpeakerClock:
         case QcmAudioSpeakerClockOff:
-            QcmAudioSetClock(Link, QCM_CLOCK_SPEAKER, Audio->Step == QcmAudioSpeakerClock);
+            QcmAudioSpeakerClockSwitch(Link, Audio->Step == QcmAudioSpeakerClock);
             break;
         case QcmAudioMicrophoneClock:
         case QcmAudioMicrophoneClockOff:
@@ -276,10 +298,10 @@ QcmAudioSendStep(
             QcmAudioSetGroup(Link, Audio->Step == QcmAudioGroupOn);
             break;
         case QcmAudioSpeaker:
-            QcmAudioDescribePort(Link, QCM_PORT_SPEAKER, QCM_SPEAKER_BITS, 1);
+            QcmAudioDescribeSpeaker(Link);
             break;
         case QcmAudioSpeakerSlots:
-            QcmAudioDescribeSlots(Link, QCM_PORT_SPEAKER, QCM_SPEAKER_BITS);
+            QcmAudioDescribeSpeakerSlots(Link);
             break;
         case QcmAudioMicrophone:
             QcmAudioDescribePort(Link, QCM_PORT_MICROPHONE, QCM_MICROPHONE_BITS, 0xff);
@@ -289,8 +311,7 @@ QcmAudioSendStep(
             break;
         case QcmAudioSpeakerOn:
         case QcmAudioSpeakerOff:
-            Value[0] = QCM_PORT_SPEAKER;
-            QcmAudioSend(Link, QCM_AUDIO_PORTS, 0, 0, Audio->Step == QcmAudioSpeakerOn ? QCM_PORT_START : QCM_PORT_STOP, Value, sizeof(ULONG));
+            QcmAudioSpeakerSwitch(Link, Audio->Step == QcmAudioSpeakerOn);
             break;
         case QcmAudioMicrophoneOn:
         case QcmAudioMicrophoneOff:
@@ -301,7 +322,7 @@ QcmAudioSendStep(
             QcmAudioCreate(Link, QCM_AUDIO_VOICE, QCM_VOICE_CREATE);
             break;
         case QcmAudioStreamCreate:
-            QcmAudioCreate(Link, QCM_AUDIO_STREAM, QCM_VOICE_STREAM_CREATE);
+            QcmAudioCreate(Link, QCM_AUDIO_VOICE_STREAM, QCM_VOICE_STREAM_CREATE);
             break;
         case QcmAudioShareControl:
             Value[0] = TRUE;
@@ -323,10 +344,10 @@ QcmAudioSendStep(
             QcmAudioSetDevice(Link, QCM_SETTING_MICROPHONE, QCM_PORT_MICROPHONE, 1 | (QCM_MICROPHONE_BITS << 16), QCM_SAMPLE_RATE, 3);
             break;
         case QcmAudioDeviceCommit:
-            QcmAudioSend(Link, QCM_AUDIO_DEVICE, Audio->Device, 0, QCM_VOICE_DEVICE_COMMIT, NULL, 0);
+            QcmAudioSend(Link, QCM_AUDIO_VOICE_DEVICE, Audio->Device, 0, QCM_VOICE_DEVICE_COMMIT, NULL, 0);
             break;
         case QcmAudioDeviceEnable:
-            QcmAudioSend(Link, QCM_AUDIO_DEVICE, Audio->Device, 0, QCM_VOICE_DEVICE_ENABLE, NULL, 0);
+            QcmAudioSend(Link, QCM_AUDIO_VOICE_DEVICE, Audio->Device, 0, QCM_VOICE_DEVICE_ENABLE, NULL, 0);
             break;
         case QcmAudioDeviceAttach:
         case QcmAudioDeviceDetach:
@@ -335,17 +356,17 @@ QcmAudioSendStep(
                          Audio->Step == QcmAudioDeviceAttach ? QCM_VOICE_ATTACH_DEVICE : QCM_VOICE_DETACH_DEVICE, Value, sizeof(USHORT));
             break;
         case QcmAudioUnmute:
-            QcmAudioSend(Link, QCM_AUDIO_STREAM, Audio->Stream, 0, QCM_VOICE_MUTE, Value, 3 * sizeof(USHORT));
+            QcmAudioSend(Link, QCM_AUDIO_VOICE_STREAM, Audio->Stream, 0, QCM_VOICE_MUTE, Value, 3 * sizeof(USHORT));
             break;
         case QcmAudioVoiceStart:
         case QcmAudioVoiceStop:
             QcmAudioSend(Link, QCM_AUDIO_VOICE, Audio->Voice, 0, Audio->Step == QcmAudioVoiceStart ? QCM_VOICE_START : QCM_VOICE_STOP, NULL, 0);
             break;
         case QcmAudioDeviceDestroy:
-            QcmAudioSend(Link, QCM_AUDIO_DEVICE, Audio->Device, 0, QCM_VOICE_DESTROY, NULL, 0);
+            QcmAudioSend(Link, QCM_AUDIO_VOICE_DEVICE, Audio->Device, 0, QCM_VOICE_DESTROY, NULL, 0);
             break;
         case QcmAudioStreamDestroy:
-            QcmAudioSend(Link, QCM_AUDIO_STREAM, Audio->Stream, 0, QCM_VOICE_DESTROY, NULL, 0);
+            QcmAudioSend(Link, QCM_AUDIO_VOICE_STREAM, Audio->Stream, 0, QCM_VOICE_DESTROY, NULL, 0);
             break;
         case QcmAudioVoiceDestroy:
             QcmAudioSend(Link, QCM_AUDIO_VOICE, Audio->Voice, 0, QCM_VOICE_DESTROY, NULL, 0);
@@ -397,7 +418,7 @@ QcmAudioStepDone(
     QcmAudioNextStep(Link);
 }
 
-/* Call it often. While there is a call, sound flows; without one, everything is off. */
+/* Call it often. While there is a call, its sound flows. Without one, the loudspeaker can play. */
 VOID
 QcmAudioPoll(
     _Inout_ PQCM_LINK Link,
@@ -423,6 +444,9 @@ QcmAudioPoll(
     }
     if (Audio->Step == QcmAudioStepCount)
         Audio->Step = QcmAudioIdle;
+    /* A call and other sound use the same port. TODO: mix them */
+    if (QcmPlaybackPoll(Link, Audio->Step == QcmAudioIdle && !Call, Milliseconds))
+        return;
     if (Audio->Step == QcmAudioIdle && Call)
         ++Audio->Step;
     /* A start always runs to its end, so that the stop finds everything in place */
@@ -457,7 +481,9 @@ QcmAudioReceive(
     }
     Data = Message + Header / sizeof(ULONG);
     Length -= Header;
-    if (Message[4] == QCM_AUDIO_RESULT && Length >= 2 * sizeof(ULONG))
+    if ((UCHAR)Message[1] == QCM_AUDIO_STREAMS || (UCHAR)Message[1] == QCM_AUDIO_DEVICES || Link->Playback.Waiting)
+        QcmPlaybackReceive(Link, Message[4], Data, Length / sizeof(ULONG));
+    else if (Message[4] == QCM_AUDIO_RESULT && Length >= 2 * sizeof(ULONG))
         QcmAudioStepDone(Link, (UCHAR)Message[1], (USHORT)(Message[1] >> 16), Data[0], Data[1]);
     else
         DPRINT("qcmodem: audio service %lu: message %lx, %lu bytes\n", Message[1] & 0xff, Message[4], Length);

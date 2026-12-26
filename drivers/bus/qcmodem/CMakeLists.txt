@@ -1,6 +1,6 @@
 set(QCOM_MODEM_FIRMWARE_DIR "" CACHE PATH "Directory holding the modem and Wi-Fi firmware of a Qualcomm phone and copies of its modem storage areas")
 
-add_library(qcmodem MODULE qcmodem.c hardware.c files.c thread.c cellio.c start.c link.c router.c services.c wlanfw.c image.c audio.c
+add_library(qcmodem MODULE qcmodem.c hardware.c files.c thread.c cellio.c start.c link.c router.c services.c wlanfw.c image.c audio.c playback.c soundio.c
     i2c.c powerchip.c sound.c ipa.c ipalink.c cell.c qcmodem.rc)
 set_module_type(qcmodem kernelmodedriver)
 target_link_libraries(qcmodem fdtdrv)

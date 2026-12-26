@@ -205,7 +205,11 @@ QcmPollAudio(
     More = QcmLinkPoll(Link);
     for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
         Call |= Device->Link.Cell.Status.Calls[Index].State != 0;
+    Link->Playback.Wanted = Device->SoundOn;
     QcmAudioPoll(Link, Call, Milliseconds);
+    /* What that asked for should not wait until something else happens */
+    if (Link->Channels[QCM_CHANNEL_AUDIO].FirstPacket)
+        More |= QcmLinkPoll(Link);
     Device->AudioReady = Link->Channels[QCM_CHANNEL_AUDIO].Remote != 0;
     return More;
 }
@@ -224,8 +228,8 @@ QcmThread(
 
     Status = QcmOpen(Device);
     DPRINT1("qcmodem: start finished with %lx\n", Status);
-    if (NT_SUCCESS(Status) && Device->Link.Cell.Enabled && !NT_SUCCESS(QcmStartAudio(Device)))
-        DPRINT1("qcmodem: no calls, the audio processor does not start\n");
+    if (NT_SUCCESS(Status) && !NT_SUCCESS(QcmStartAudio(Device)))
+        DPRINT1("qcmodem: no calls and no sound, the audio processor does not start\n");
     if (NT_SUCCESS(Status))
         QcmConnectInterrupts(Device);
     else
@@ -250,6 +254,8 @@ QcmThread(
     QcmLinkClose(&Device->Link);
     if (Device->Audio)
     {
+        /* TODO: keep the sound when only the modem has failed */
+        QcmPlaybackAbandon(Device->Audio);
         QcmLinkClose(Device->Audio);
         QcmUnmapAudio(Device);
     }

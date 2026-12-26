@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Qualcomm Modem Subsystem Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Earpiece amplifier (CS35L36) and microphone converter (RT5514) of the Pixel 3a
+ * PURPOSE:     Amplifiers (CS35L36) and microphone converter (RT5514) of the Pixel 3a
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -50,6 +50,9 @@
 #define QCM_AMP_PORT_RECEIVE        0x10000
 #define QCM_AMP_SOURCE              0x4c00
 #define QCM_AMP_SOURCE_PORT         8
+#define QCM_AMP_GAIN                0x6c04
+#define QCM_AMP_GAIN_MASK           0x3e0
+#define QCM_AMP_GAIN_DECIBELS(Gain) ((Gain) << 5)
 #define QCM_AMP_STATUS              0xd0000c
 #define QCM_AMP_STATUS_PATCHED      0x10000
 #define QCM_AMP_STATUS_NOW          0xd0002c
@@ -109,6 +112,9 @@ static const QCM_CHIP_CHANGE QcmAmpLocked[] =
     { 0x2d10, 0x000007ff, 3 * 4 + 4 },
     { 0x2d10, 0x00fff800, (8 * 4 + 4) << 12 },
 };
+
+/* TODO: Android uses 17 dB, but the audio processor then guards the loudspeaker's movement and heat */
+#define QCM_SPEAKER_GAIN            6
 
 /* Board values: 1 uH, 10 V, 1.8 A. Port: slot 0, 32 bits, 48 kHz, the sync signal is one bit ahead, inverted bit clock. */
 static const QCM_CHIP_CHANGE QcmAmpSettings[] =
@@ -382,7 +388,7 @@ QcmBiasSwitch(
     return Status;
 }
 
-NTSTATUS
+VOID
 QcmSoundPrepare(
     _Inout_ PQCM_LINK Link)
 {
@@ -400,13 +406,13 @@ QcmSoundPrepare(
     for (Pin = 65; Pin <= 68; ++Pin)
         QcmSetPin(North, Pin, QCM_PIN_FUNCTION(1) | QCM_PIN_PULL_DOWN);
 
-    /* The loudspeaker stays in reset. TODO: speaker mode */
     QcmSetPin(West + QCM_PIN_LEVEL, QCM_PIN_SPEAKER_RESET, 0);
     QcmSetPin(West, QCM_PIN_SPEAKER_RESET, QCM_PIN_OUTPUT);
     QcmSetPin(West + QCM_PIN_LEVEL, QCM_PIN_EARPIECE_RESET, 0);
     QcmSetPin(West, QCM_PIN_EARPIECE_RESET, QCM_PIN_OUTPUT);
     QcmSleep(2);
     QcmSetPin(West + QCM_PIN_LEVEL, QCM_PIN_EARPIECE_RESET, QCM_PIN_HIGH);
+    QcmSetPin(West + QCM_PIN_LEVEL, QCM_PIN_SPEAKER_RESET, QCM_PIN_HIGH);
     QcmSleep(3);
 
     Status = QcmBusOpen(Sound->Bus);
@@ -416,7 +422,17 @@ QcmSoundPrepare(
         Status = QcmMicrophonePrepare(Sound->Bus);
     Sound->Ready = NT_SUCCESS(Status);
     DPRINT1("qcmodem: sound chips: 0x%08lx\n", Status);
-    return Status;
+
+    /* TODO: speaker mode for calls */
+    Status = QcmAmpPrepare(Sound->Bus, QCM_CHIP_SPEAKER);
+    if (NT_SUCCESS(Status))
+        Status = QcmChipChange(Sound->Bus, QCM_CHIP_SPEAKER, QCM_AMP_GAIN, QCM_AMP_GAIN_MASK, QCM_AMP_GAIN_DECIBELS(QCM_SPEAKER_GAIN));
+    Sound->SpeakerReady = NT_SUCCESS(Status);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("qcmodem: the loudspeaker is not usable: 0x%08lx\n", Status);
+        QcmSetPin(West + QCM_PIN_LEVEL, QCM_PIN_SPEAKER_RESET, 0);
+    }
 }
 
 static
@@ -507,4 +523,23 @@ QcmSoundSwitch(
         QcmBiasSwitch(Link, FALSE);
     }
     DPRINT1("qcmodem: sound chips %s: 0x%08lx\n", On ? "on" : "off", Status);
+}
+
+VOID
+QcmSpeakerSwitch(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN On)
+{
+    PUCHAR Bus = Link->Sound.Bus;
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    ASSERT(Link->Sound.SpeakerReady);
+    if (On)
+    {
+        QcmSetAudioPins(Link->Sound.AudioPins);
+        Status = QcmAmpOn(Bus, QCM_CHIP_SPEAKER);
+    }
+    if (!On || !NT_SUCCESS(Status))
+        QcmAmpOff(Bus, QCM_CHIP_SPEAKER);
+    DPRINT1("qcmodem: loudspeaker %s: 0x%08lx\n", On ? "on" : "off", Status);
 }
