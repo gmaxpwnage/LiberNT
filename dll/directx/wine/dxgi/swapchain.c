@@ -31,6 +31,7 @@
 #include <d3dkmthk.h>
 #include <dwmframe.h>
 #include <drivers/directx/softgpu_2d_shared.h>
+#include <libernt/dxgi_dcomp.h>
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 #endif
 
@@ -1900,6 +1901,17 @@ struct d3d12_swapchain
     LONG saved_style;
     LONG saved_exstyle;
     BOOL have_saved_window;
+    BOOL saved_topmost;
+    BOOL fullscreen_focused;
+
+    BOOL composition;
+    ULONGLONG surface_token;
+    BOOL surface_published;
+    BOOL first_frame;
+    UINT source_width;
+    UINT source_height;
+    DXGI_RGBA background;
+    struct dxgi_frame_statistics *statistics;
 
     BOOL use_kmt_flip;
     LUID kmt_luid;
@@ -1998,6 +2010,8 @@ struct d3d12_swapchain_op
             unsigned int sync_interval;
             VkImage vk_image;
             unsigned int frame_number;
+            unsigned int source_width;
+            unsigned int source_height;
         } present;
         struct
         {
@@ -2094,9 +2108,17 @@ static VkFormat get_swapchain_fallback_format(VkFormat vk_format)
 {
     switch (vk_format)
     {
+#ifdef __LIBERNT__
+        /* These frames are linear, and a blit to an sRGB format encodes them. */
+        case VK_FORMAT_R16G16B16A16_SFLOAT:
+            return VK_FORMAT_B8G8R8A8_SRGB;
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+#else
         case VK_FORMAT_R8G8B8A8_UNORM:
         case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
         case VK_FORMAT_R16G16B16A16_SFLOAT:
+#endif
             return VK_FORMAT_B8G8R8A8_UNORM;
         default:
             WARN("Unhandled format %#x.\n", vk_format);
@@ -2524,7 +2546,7 @@ static void vk_cmd_image_barrier(const struct dxgi_vk_funcs *vk_funcs, VkCommand
 }
 
 static VkResult d3d12_swapchain_record_swapchain_blit(struct d3d12_swapchain *swapchain,
-        VkCommandBuffer vk_cmd_buffer, VkImage vk_dst_image, VkImage vk_src_image)
+        VkCommandBuffer vk_cmd_buffer, VkImage vk_dst_image, const struct d3d12_swapchain_op *op)
 {
     const struct dxgi_vk_funcs *vk_funcs = &swapchain->vk_funcs;
     VkCommandBufferBeginInfo begin_info;
@@ -2532,8 +2554,8 @@ static VkResult d3d12_swapchain_record_swapchain_blit(struct d3d12_swapchain *sw
     VkFilter filter;
     VkResult vr;
 
-    if (swapchain->desc.Width != swapchain->vk_swapchain_width
-            || swapchain->desc.Height != swapchain->vk_swapchain_height)
+    if (op->present.source_width != swapchain->vk_swapchain_width
+            || op->present.source_height != swapchain->vk_swapchain_height)
         filter = VK_FILTER_LINEAR;
     else
         filter = VK_FILTER_NEAREST;
@@ -2561,8 +2583,8 @@ static VkResult d3d12_swapchain_record_swapchain_blit(struct d3d12_swapchain *sw
     blit.srcOffsets[0].x = 0;
     blit.srcOffsets[0].y = 0;
     blit.srcOffsets[0].z = 0;
-    blit.srcOffsets[1].x = swapchain->desc.Width;
-    blit.srcOffsets[1].y = swapchain->desc.Height;
+    blit.srcOffsets[1].x = op->present.source_width;
+    blit.srcOffsets[1].y = op->present.source_height;
     blit.srcOffsets[1].z = 1;
     blit.dstSubresource = blit.srcSubresource;
     blit.dstOffsets[0].x = 0;
@@ -2584,7 +2606,7 @@ static VkResult d3d12_swapchain_record_swapchain_blit(struct d3d12_swapchain *sw
     blit.dstOffsets[1].z = 1;
 
     vk_funcs->p_vkCmdBlitImage(vk_cmd_buffer,
-            vk_src_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            op->present.vk_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
             vk_dst_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             1, &blit, filter);
 
@@ -2760,6 +2782,42 @@ static void d3d12_swapchain_destroy_vulkan_resources(struct d3d12_swapchain *swa
         swapchain->vk_cmd_pool = VK_NULL_HANDLE;
     }
 }
+
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static void d3d12_swapchain_retire_surface(struct d3d12_swapchain *swapchain)
+{
+    DWM_DCOMP_EXCHANGE exchange = {0};
+    unsigned int i;
+
+    if (!swapchain->surface_published)
+        return;
+    exchange.StructSize = sizeof(exchange);
+    exchange.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
+    exchange.SurfaceToken = swapchain->surface_token;
+    exchange.Flags = DWM_DCOMP_SURFACE_CLEAR;
+    NtUserCallOneParam((DWORD_PTR)&exchange, DWM_ROUTINE_DCOMP);
+    swapchain->surface_published = FALSE;
+    for (i = 0; i < swapchain->desc.BufferCount; ++i)
+    {
+        if (swapchain->kmt_buffers[i].release_event)
+            WaitForSingleObject(swapchain->kmt_buffers[i].release_event, 5000);
+    }
+}
+
+static void d3d12_swapchain_destroy_surface(struct d3d12_swapchain *swapchain)
+{
+    DWM_DCOMP_EXCHANGE exchange = {0};
+
+    d3d12_swapchain_retire_surface(swapchain);
+    if (!swapchain->surface_token)
+        return;
+    exchange.StructSize = sizeof(exchange);
+    exchange.Op = DWM_DCOMP_OP_SURFACE_DESTROY;
+    exchange.SurfaceToken = swapchain->surface_token;
+    NtUserCallOneParam((DWORD_PTR)&exchange, DWM_ROUTINE_DCOMP);
+    swapchain->surface_token = 0;
+}
+#endif
 
 static void d3d12_swapchain_destroy_d3d12_resources(struct d3d12_swapchain *swapchain)
 {
@@ -3057,6 +3115,11 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
     }
 
     d3d12_swapchain_destroy_vulkan_resources(swapchain);
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    d3d12_swapchain_destroy_surface(swapchain);
+    if (swapchain->statistics)
+        dxgi_frame_statistics_destroy(swapchain->statistics);
+#endif
     d3d12_swapchain_destroy_d3d12_resources(swapchain);
 
     if (swapchain->present_fence)
@@ -3099,6 +3162,9 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
     if (swapchain->target)
     {
         WARN("Destroying fullscreen swapchain.\n");
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+        RosDxgiSetOutputOwned(swapchain->target, FALSE);
+#endif
         IDXGIOutput_Release(swapchain->target);
     }
 
@@ -3153,6 +3219,23 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetPrivateDataInterface(IDXGISw
     return dxgi_set_private_data_interface(&swapchain->private_store, guid, object);
 }
 
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static HRESULT d3d12_swapchain_ensure_surface(struct d3d12_swapchain *swapchain)
+{
+    DWM_DCOMP_EXCHANGE exchange = {0};
+    NTSTATUS status;
+
+    if (swapchain->surface_token)
+        return S_OK;
+    exchange.StructSize = sizeof(exchange);
+    exchange.Op = DWM_DCOMP_OP_SURFACE_CREATE;
+    if ((status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&exchange, DWM_ROUTINE_DCOMP)) < 0)
+        return HRESULT_FROM_NT(status);
+    swapchain->surface_token = exchange.SurfaceToken;
+    return S_OK;
+}
+#endif
+
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetPrivateData(IDXGISwapChain4 *iface,
         REFGUID guid, UINT *data_size, void *data)
 {
@@ -3160,6 +3243,30 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetPrivateData(IDXGISwapChain4 
 
     TRACE("iface %p, guid %s, data_size %p, data %p.\n", iface, debugstr_guid(guid), data_size, data);
 
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (IsEqualGUID(guid, &GUID_LiberNTDCompSurfaceToken))
+    {
+        LIBERNT_DCOMP_SURFACE_TOKEN token;
+        UINT size;
+        HRESULT hr;
+
+        if (!swapchain->composition)
+            return DXGI_ERROR_NOT_FOUND;
+        if (!data_size)
+            return E_INVALIDARG;
+        size = *data_size;
+        *data_size = sizeof(token);
+        if (!data)
+            return S_OK;
+        if (size < sizeof(token))
+            return DXGI_ERROR_MORE_DATA;
+        if (FAILED(hr = d3d12_swapchain_ensure_surface(swapchain)))
+            return hr;
+        token.SurfaceToken = swapchain->surface_token;
+        memcpy(data, &token, sizeof(token));
+        return S_OK;
+    }
+#endif
     return dxgi_get_private_data(&swapchain->private_store, guid, data_size, data);
 }
 
@@ -3180,6 +3287,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetDevice(IDXGISwapChain4 *ifac
 
     TRACE("iface %p, iid %s, device %p.\n", iface, debugstr_guid(iid), device);
 
+    if (!device)
+        return E_POINTER;
     return ID3D12Device_QueryInterface(swapchain->device, iid, device);
 }
 
@@ -3232,9 +3341,9 @@ static HRESULT d3d12_swapchain_set_sync_interval(struct d3d12_swapchain *swapcha
     return d3d12_swapchain_create_vulkan_resources(swapchain);
 }
 
-static VkResult d3d12_swapchain_queue_present(struct d3d12_swapchain *swapchain, VkImage vk_src_image,
-        uint64_t frame_number)
+static VkResult d3d12_swapchain_queue_present(struct d3d12_swapchain *swapchain, const struct d3d12_swapchain_op *op)
 {
+    uint64_t frame_number = op->present.frame_number;
     const struct dxgi_vk_funcs *vk_funcs = &swapchain->vk_funcs;
     VkPresentInfoKHR present_info;
     VkCommandBuffer vk_cmd_buffer;
@@ -3275,7 +3384,7 @@ static VkResult d3d12_swapchain_queue_present(struct d3d12_swapchain *swapchain,
     }
 
     if ((vr = d3d12_swapchain_record_swapchain_blit(swapchain,
-            vk_cmd_buffer, vk_dst_image, vk_src_image)) < 0 )
+            vk_cmd_buffer, vk_dst_image, op)) < 0 )
         return vr;
 
     if (FAILED(hr = ID3D12Fence_SetEventOnCompletion(swapchain->present_fence, frame_number + 1, NULL)))
@@ -3332,7 +3441,7 @@ static HRESULT d3d12_swapchain_op_present_execute(struct d3d12_swapchain *swapch
         return hr;
 #endif
 
-    vr = d3d12_swapchain_queue_present(swapchain, op->present.vk_image, op->present.frame_number);
+    vr = d3d12_swapchain_queue_present(swapchain, op);
     if (vr == VK_ERROR_OUT_OF_DATE_KHR)
     {
         TRACE("Recreating Vulkan swapchain.\n");
@@ -3341,7 +3450,7 @@ static HRESULT d3d12_swapchain_op_present_execute(struct d3d12_swapchain *swapch
         if (FAILED(hr = d3d12_swapchain_create_vulkan_resources(swapchain)))
             return hr;
 
-        if ((vr = d3d12_swapchain_queue_present(swapchain, op->present.vk_image, op->present.frame_number)) < 0)
+        if ((vr = d3d12_swapchain_queue_present(swapchain, op)) < 0)
             ERR("Failed to present after recreating swapchain, vr %d.\n", vr);
     }
 
@@ -3360,19 +3469,72 @@ static HRESULT d3d12_swapchain_op_present_execute(struct d3d12_swapchain *swapch
     return S_OK;
 }
 
-static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
-        unsigned int sync_interval, unsigned int flags)
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static BOOL d3d12_swapchain_source_region(const struct d3d12_swapchain *swapchain)
 {
-    static const unsigned int known_flags = DXGI_PRESENT_TEST | DXGI_PRESENT_DO_NOT_SEQUENCE
-            | DXGI_PRESENT_RESTART | DXGI_PRESENT_DO_NOT_WAIT | DXGI_PRESENT_ALLOW_TEARING;
+    /* FIXME: a zero-size source region presents the whole buffer; Windows 11 does not show the new frame */
+    return swapchain->source_width && swapchain->source_height
+            && (swapchain->source_width < swapchain->desc.Width || swapchain->source_height < swapchain->desc.Height);
+}
+
+static BOOL d3d12_swapchain_focus_lost(struct d3d12_swapchain *swapchain)
+{
+    HWND foreground;
+
+    if (swapchain->windowed || !IsWindow(swapchain->window))
+        return FALSE;
+    foreground = GetForegroundWindow();
+    if (foreground == swapchain->window)
+        swapchain->fullscreen_focused = TRUE;
+    return swapchain->fullscreen_focused && foreground && foreground != swapchain->window && IsWindowVisible(foreground);
+}
+
+static HRESULT d3d12_swapchain_publish_surface(struct d3d12_swapchain *swapchain, unsigned int idx)
+{
+    DWM_DCOMP_EXCHANGE exchange = {0};
+    NTSTATUS status;
+    HRESULT hr;
+
+    if (FAILED(hr = d3d12_swapchain_ensure_surface(swapchain)))
+        return hr;
+    exchange.StructSize = sizeof(exchange);
+    exchange.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
+    exchange.SurfaceToken = swapchain->surface_token;
+    exchange.AdapterLuid = swapchain->kmt_luid;
+    exchange.GlobalShare = swapchain->kmt_buffers[idx].global_share;
+    exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
+    exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
+    exchange.Info.Width = swapchain->desc.Width;
+    exchange.Info.Height = swapchain->desc.Height;
+    exchange.Info.Format = swapchain->desc.Format;
+    exchange.SourceWidth = swapchain->source_width;
+    exchange.SourceHeight = swapchain->source_height;
+    exchange.Flags = DWM_DCOMP_SURFACE_RETAINED;
+    if (swapchain->desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
+        exchange.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
+    else if (swapchain->desc.AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
+        exchange.Flags |= DWM_DCOMP_SURFACE_STRAIGHT_ALPHA;
+    exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)swapchain->kmt_buffers[idx].release_event;
+
+    ResetEvent(swapchain->kmt_buffers[idx].release_event);
+    if ((status = (NTSTATUS)NtUserCallOneParam((DWORD_PTR)&exchange, DWM_ROUTINE_DCOMP)) < 0)
+    {
+        SetEvent(swapchain->kmt_buffers[idx].release_event);
+        return HRESULT_FROM_NT(status);
+    }
+    swapchain->surface_published = TRUE;
+    return S_OK;
+}
+#endif
+
+static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
+        unsigned int sync_interval, unsigned int flags, const DXGI_PRESENT_PARAMETERS *parameters)
+{
     struct d3d12_swapchain_op *op;
     HRESULT hr;
 
-    if (sync_interval > 4)
-    {
-        WARN("Invalid sync interval %u.\n", sync_interval);
-        return DXGI_ERROR_INVALID_CALL;
-    }
+    if (FAILED(hr = dxgi_check_present(&swapchain->desc, swapchain->first_frame, sync_interval, flags, parameters)))
+        return hr;
 
     if (flags & DXGI_PRESENT_ALLOW_TEARING)
     {
@@ -3384,10 +3546,22 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
             return DXGI_ERROR_INVALID_CALL;
     }
 
-    if (flags & ~known_flags)
-        FIXME("Unimplemented flags %#x.\n", flags & ~known_flags);
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (d3d12_swapchain_focus_lost(swapchain))
+    {
+        if (!(flags & DXGI_PRESENT_TEST))
+        {
+            IDXGISwapChain4_SetFullscreenState(&swapchain->IDXGISwapChain4_iface, FALSE, NULL);
+            if (swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
+                ReleaseSemaphore(swapchain->frame_latency_semaphore, 1, NULL);
+        }
+        return DXGI_STATUS_OCCLUDED;
+    }
+#endif
     if (flags & DXGI_PRESENT_TEST)
         return S_OK;
+    if (FAILED(ID3D12Device_GetDeviceRemovedReason(swapchain->device)))
+        return DXGI_ERROR_DEVICE_REMOVED;
 
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->use_kmt_flip)
@@ -3407,7 +3581,20 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
                     WaitForSingleObject(swapchain->present_done_event, INFINITE);
             }
 
-            if (IsWindow(swapchain->window) && !IsIconic(swapchain->window) && IsWindowVisible(swapchain->window))
+            if (swapchain->composition)
+            {
+                if (sync_interval)
+                {
+                    MONITORINFOEXW mon_info = {0};
+
+                    mon_info.cbSize = sizeof(mon_info);
+                    if (GetMonitorInfoW(MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY), (MONITORINFO *)&mon_info))
+                        (void)dxgi_wait_wddm_vblank(mon_info.szDevice);
+                }
+                if (FAILED(hr = d3d12_swapchain_publish_surface(swapchain, idx)))
+                    return hr;
+            }
+            else if (IsWindow(swapchain->window) && !IsIconic(swapchain->window) && IsWindowVisible(swapchain->window))
             {
                 DWM_DX_SURFACE_EXCHANGE exchange = {0};
                 NTSTATUS status;
@@ -3436,6 +3623,12 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
                 exchange.Flags = DWM_DX_PUBLISH_RETAINED;
                 if (swapchain->desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
                     exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
+                if (d3d12_swapchain_source_region(swapchain))
+                {
+                    exchange.Flags |= DWM_DX_PUBLISH_SOURCE_REGION;
+                    exchange.SourceWidth = swapchain->source_width;
+                    exchange.SourceHeight = swapchain->source_height;
+                }
                 exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)swapchain->kmt_buffers[idx].release_event;
                 exchange.UpdateRect.right = swapchain->desc.Width;
                 exchange.UpdateRect.bottom = swapchain->desc.Height;
@@ -3468,6 +3661,8 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
                 WaitForSingleObject(swapchain->kmt_buffers[next_idx].release_event, 2000);
             }
             swapchain->current_buffer_index = next_idx;
+            swapchain->first_frame = FALSE;
+            dxgi_frame_statistics_add_present(swapchain->statistics, swapchain->frame_number, sync_interval);
             if (swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
                 (void)ReleaseSemaphore(swapchain->frame_latency_semaphore, 1, NULL);
         }
@@ -3496,6 +3691,15 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
     op->present.sync_interval = sync_interval;
     op->present.vk_image = swapchain->vk_images[swapchain->current_buffer_index];
     op->present.frame_number = swapchain->frame_number;
+    op->present.source_width = swapchain->desc.Width;
+    op->present.source_height = swapchain->desc.Height;
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (d3d12_swapchain_source_region(swapchain))
+    {
+        op->present.source_width = swapchain->source_width;
+        op->present.source_height = swapchain->source_height;
+    }
+#endif
 
     EnterCriticalSection(&swapchain->worker_cs);
     list_add_tail(&swapchain->worker_ops, &op->entry);
@@ -3512,6 +3716,10 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
     }
 
     swapchain->current_buffer_index = (swapchain->current_buffer_index + 1) % swapchain->desc.BufferCount;
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    swapchain->first_frame = FALSE;
+    dxgi_frame_statistics_add_present(swapchain->statistics, swapchain->frame_number, sync_interval);
+#endif
     return S_OK;
 }
 
@@ -3521,7 +3729,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present(IDXGISwapChain4 *iface,
 
     TRACE("iface %p, sync_interval %u, flags %#x.\n", iface, sync_interval, flags);
 
-    return d3d12_swapchain_present(swapchain, sync_interval, flags);
+    return d3d12_swapchain_present(swapchain, sync_interval, flags, NULL);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBuffer(IDXGISwapChain4 *iface,
@@ -3532,15 +3740,84 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBuffer(IDXGISwapChain4 *ifac
     TRACE("iface %p, buffer_idx %u, iid %s, surface %p.\n",
             iface, buffer_idx, debugstr_guid(iid), surface);
 
+    if (!surface)
+        return DXGI_ERROR_INVALID_CALL;
     if (buffer_idx >= swapchain->desc.BufferCount)
     {
         WARN("Invalid buffer index %u.\n", buffer_idx);
+        *surface = NULL;
         return DXGI_ERROR_INVALID_CALL;
     }
 
     assert(swapchain->buffers[buffer_idx]);
     return ID3D12Resource_QueryInterface(swapchain->buffers[buffer_idx], iid, surface);
 }
+
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+static LONG d3d12_swapchain_fullscreen_style(LONG style)
+{
+    return (style | WS_POPUP | WS_SYSMENU) & ~(WS_CAPTION | WS_THICKFRAME);
+}
+
+static LONG d3d12_swapchain_fullscreen_exstyle(LONG exstyle)
+{
+    return exstyle & ~(WS_EX_WINDOWEDGE | WS_EX_CLIENTEDGE);
+}
+
+/* TODO: change the display mode for DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH */
+static HRESULT d3d12_swapchain_fill_output(struct d3d12_swapchain *swapchain, IDXGIOutput *output)
+{
+    HWND window = swapchain->window;
+    DXGI_OUTPUT_DESC desc;
+    const RECT *area;
+    HRESULT hr;
+
+    if (FAILED(hr = IDXGIOutput_GetDesc(output, &desc)))
+        return hr;
+    if (!IsWindow(window))
+        return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    if (!swapchain->have_saved_window)
+    {
+        swapchain->saved_style = GetWindowLongW(window, GWL_STYLE);
+        swapchain->saved_exstyle = GetWindowLongW(window, GWL_EXSTYLE);
+        swapchain->saved_topmost = !!(swapchain->saved_exstyle & WS_EX_TOPMOST);
+        GetWindowRect(window, &swapchain->saved_window_rect);
+        swapchain->have_saved_window = TRUE;
+        SetWindowLongW(window, GWL_STYLE, d3d12_swapchain_fullscreen_style(swapchain->saved_style));
+        SetWindowLongW(window, GWL_EXSTYLE, d3d12_swapchain_fullscreen_exstyle(swapchain->saved_exstyle));
+    }
+    area = &desc.DesktopCoordinates;
+    SetWindowPos(window, HWND_TOPMOST, area->left, area->top, area->right - area->left, area->bottom - area->top,
+            SWP_FRAMECHANGED | SWP_SHOWWINDOW | SWP_NOACTIVATE);
+    SetForegroundWindow(window);
+    return S_OK;
+}
+
+static void d3d12_swapchain_restore_window(struct d3d12_swapchain *swapchain)
+{
+    const RECT *rect = &swapchain->saved_window_rect;
+    HWND window = swapchain->window;
+    LONG style, exstyle;
+
+    if (!swapchain->have_saved_window)
+        return;
+    swapchain->have_saved_window = FALSE;
+    if (!IsWindow(window))
+        return;
+    style = GetWindowLongW(window, GWL_STYLE);
+    exstyle = GetWindowLongW(window, GWL_EXSTYLE);
+    swapchain->saved_style ^= (swapchain->saved_style ^ style) & WS_VISIBLE;
+    swapchain->saved_exstyle ^= (swapchain->saved_exstyle ^ exstyle) & WS_EX_TOPMOST;
+    if (style == d3d12_swapchain_fullscreen_style(swapchain->saved_style)
+            && exstyle == d3d12_swapchain_fullscreen_exstyle(swapchain->saved_exstyle))
+    {
+        SetWindowLongW(window, GWL_STYLE, swapchain->saved_style);
+        SetWindowLongW(window, GWL_EXSTYLE, swapchain->saved_exstyle);
+    }
+    SetWindowPos(window, swapchain->saved_topmost ? HWND_TOPMOST : HWND_NOTOPMOST, rect->left, rect->top,
+            rect->right - rect->left, rect->bottom - rect->top, SWP_FRAMECHANGED | SWP_NOACTIVATE);
+}
+#endif
 
 static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d12_swapchain_SetFullscreenState(IDXGISwapChain4 *iface,
         BOOL fullscreen, IDXGIOutput *target)
@@ -3549,11 +3826,12 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d12_swapchain_SetFullscreen
     DXGI_SWAP_CHAIN_FULLSCREEN_DESC *fullscreen_desc = &swapchain->fullscreen_desc;
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     LONG in_set_fullscreen_state;
+    IDXGIOutput *previous_target;
     HRESULT hr;
 
     TRACE("iface %p, fullscreen %#x, target %p.\n", iface, fullscreen, target);
 
-    if (!fullscreen && target)
+    if (swapchain->composition || (!fullscreen && target))
         return DXGI_ERROR_INVALID_CALL;
     if (fullscreen && (swapchain->desc.Flags & DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING))
         return DXGI_ERROR_INVALID_CALL;
@@ -3577,15 +3855,34 @@ static HRESULT STDMETHODCALLTYPE DECLSPEC_HOTPATCH d3d12_swapchain_SetFullscreen
         return (!swapchain->windowed) == (!!fullscreen) ? S_OK : DXGI_STATUS_MODE_CHANGE_IN_PROGRESS;
     }
 
+    if (!fullscreen)
+    {
+        d3d12_swapchain_restore_window(swapchain);
+    }
+    else if (FAILED(d3d12_swapchain_fill_output(swapchain, target)))
+    {
+        IDXGIOutput_Release(target);
+        InterlockedExchange(&swapchain->in_set_fullscreen_state, 0);
+        return DXGI_ERROR_NOT_CURRENTLY_AVAILABLE;
+    }
+    else if (swapchain->windowed)
+    {
+        swapchain->fullscreen_focused = GetForegroundWindow() == swapchain->window;
+    }
+
     dxgi_lock();
     swapchain->windowed = !fullscreen;
     fullscreen_desc->Windowed = swapchain->windowed;
-    if (swapchain->target)
-        IDXGIOutput_Release(swapchain->target);
-    swapchain->target = fullscreen ? target : NULL;
-    if (!fullscreen && target)
-        IDXGIOutput_Release(target);
+    previous_target = swapchain->target;
+    swapchain->target = target;
     dxgi_unlock();
+    if (previous_target)
+    {
+        RosDxgiSetOutputOwned(previous_target, FALSE);
+        IDXGIOutput_Release(previous_target);
+    }
+    if (target)
+        RosDxgiSetOutputOwned(target, TRUE);
 
     InterlockedExchange(&swapchain->in_set_fullscreen_state, 0);
     return S_OK;
@@ -3677,6 +3974,10 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenState(IDXGISwapCha
 
     TRACE("iface %p, fullscreen %p, target %p.\n", iface, fullscreen, target);
 
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (swapchain->composition)
+        return DXGI_ERROR_INVALID_CALL;
+#endif
     if (fullscreen || target)
     {
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
@@ -3767,19 +4068,14 @@ static HRESULT d3d12_swapchain_op_resize_buffers_execute(struct d3d12_swapchain 
 static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
         UINT buffer_count, UINT width, UINT height, DXGI_FORMAT format, UINT flags)
 {
-    static const UINT supported_flags = DXGI_SWAP_CHAIN_FLAG_ALLOW_MODE_SWITCH
-            | DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
-            | DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING;
     DXGI_SWAP_CHAIN_DESC1 *desc, new_desc;
     struct d3d12_swapchain_op *op;
     unsigned int i;
     ULONG refcount;
+    HRESULT hr;
 
-    if (flags & ~supported_flags)
-        FIXME("Ignoring flags %#x.\n", flags & ~supported_flags);
-
-    if ((swapchain->desc.Flags ^ flags) & DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT)
-        return E_INVALIDARG;
+    if (FAILED(hr = dxgi_check_resize(swapchain->desc.SwapEffect, swapchain->desc.Flags, buffer_count, format, flags)))
+        return hr;
 
     for (i = 0; i < swapchain->desc.BufferCount; ++i)
     {
@@ -3801,16 +4097,18 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
     {
         RECT client_rect;
 
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+        if (swapchain->composition)
+            return E_INVALIDARG;
+#endif
         if (!GetClientRect(swapchain->window, &client_rect))
         {
             WARN("Failed to get client rect, last error %#lx.\n", GetLastError());
             return DXGI_ERROR_INVALID_CALL;
         }
 
-        if (!width && !(width = client_rect.right))
-            width = 8;
-        if (!height && !(height = client_rect.bottom))
-            height = 8;
+        width = client_rect.right ? client_rect.right : 8;
+        height = client_rect.bottom ? client_rect.bottom : 8;
     }
     new_desc.Width = width;
     new_desc.Height = height;
@@ -3821,6 +4119,11 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
     if (!dxgi_validate_swapchain_desc(&new_desc))
         return DXGI_ERROR_INVALID_CALL;
 
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    swapchain->source_width = width;
+    swapchain->source_height = height;
+    swapchain->first_frame = TRUE;
+#endif
     if (desc->Width == new_desc.Width && desc->Height == new_desc.Height
             && desc->Format == new_desc.Format && desc->BufferCount == new_desc.BufferCount)
     {
@@ -3843,6 +4146,7 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
             vkd3d_release_vk_queue(swapchain->command_queue);
         }
         swapchain->current_buffer_index = 0;
+        d3d12_swapchain_retire_surface(swapchain);
         d3d12_swapchain_destroy_d3d12_resources(swapchain);
         swapchain->desc = new_desc;
         swapchain->backend_desc = new_desc;
@@ -3896,7 +4200,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_ResizeTarget(IDXGISwapChain4 *i
     TRACE("iface %p, target_mode_desc %p.\n", iface, target_mode_desc);
 
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (!target_mode_desc)
+    if (!target_mode_desc || swapchain->composition)
         return DXGI_ERROR_INVALID_CALL;
     if (swapchain->windowed && swapchain->window)
     {
@@ -3923,6 +4227,15 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetContainingOutput(IDXGISwapCh
 
     TRACE("iface %p, output %p.\n", iface, output);
 
+    if (!output)
+        return DXGI_ERROR_INVALID_CALL;
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (swapchain->composition)
+    {
+        *output = NULL;
+        return DXGI_ERROR_INVALID_CALL;
+    }
+#endif
     if (swapchain->target)
     {
         IDXGIOutput_AddRef(*output = swapchain->target);
@@ -3953,9 +4266,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetContainingOutput(IDXGISwapCh
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFrameStatistics(IDXGISwapChain4 *iface,
         DXGI_FRAME_STATISTICS *stats)
 {
-    FIXME("iface %p, stats %p stub!\n", iface, stats);
+    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, stats %p.\n", iface, stats);
+
+    if (!stats)
+        return DXGI_ERROR_INVALID_CALL;
+    return dxgi_frame_statistics_query(swapchain->statistics, swapchain->window, stats);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetLastPresentCount(IDXGISwapChain4 *iface,
@@ -3965,6 +4282,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetLastPresentCount(IDXGISwapCh
 
     TRACE("iface %p, last_present_count %p.\n", iface, last_present_count);
 
+    if (!last_present_count)
+        return DXGI_ERROR_INVALID_CALL;
     *last_present_count = swapchain->frame_number;
 
     return S_OK;
@@ -4012,6 +4331,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetFullscreenDesc(IDXGISwapChai
     wined3d_mutex_unlock();
 #endif
 
+    if (!swapchain->window)
+        return DXGI_ERROR_INVALID_CALL;
     *desc = swapchain->fullscreen_desc;
     desc->Windowed = windowed;
     return S_OK;
@@ -4030,7 +4351,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetHwnd(IDXGISwapChain4 *iface,
     }
 
     *hwnd = swapchain->window;
-    return S_OK;
+    return swapchain->window ? S_OK : DXGI_ERROR_INVALID_CALL;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetCoreWindow(IDXGISwapChain4 *iface,
@@ -4052,10 +4373,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_Present1(IDXGISwapChain4 *iface
     TRACE("iface %p, sync_interval %u, flags %#x, present_parameters %p.\n",
             iface, sync_interval, flags, present_parameters);
 
-    if (present_parameters)
-        FIXME("Ignored present parameters %p.\n", present_parameters);
-
-    return d3d12_swapchain_present(swapchain, sync_interval, flags);
+    return d3d12_swapchain_present(swapchain, sync_interval, flags, present_parameters);
 }
 
 static BOOL STDMETHODCALLTYPE d3d12_swapchain_IsTemporaryMonoSupported(IDXGISwapChain4 *iface)
@@ -4067,60 +4385,88 @@ static BOOL STDMETHODCALLTYPE d3d12_swapchain_IsTemporaryMonoSupported(IDXGISwap
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRestrictToOutput(IDXGISwapChain4 *iface, IDXGIOutput **output)
 {
-    FIXME("iface %p, output %p stub!\n", iface, output);
+    TRACE("iface %p, output %p.\n", iface, output);
 
     if (!output)
     {
         WARN("Invalid pointer.\n");
-        return E_INVALIDARG;
+        return DXGI_ERROR_INVALID_CALL;
     }
 
     *output = NULL;
-    return E_NOTIMPL;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetBackgroundColor(IDXGISwapChain4 *iface, const DXGI_RGBA *color)
 {
-    FIXME("iface %p, color %p stub!\n", iface, color);
+    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, color %p.\n", iface, color);
+
+    /* TODO: fill the area around an unscaled frame with this colour */
+    if (SUCCEEDED(hr = dxgi_check_background_color(color)))
+        swapchain->background = *color;
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetBackgroundColor(IDXGISwapChain4 *iface, DXGI_RGBA *color)
 {
-    FIXME("iface %p, color %p stub!\n", iface, color);
+    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, color %p.\n", iface, color);
+
+    if (!color)
+        return DXGI_ERROR_INVALID_CALL;
+    *color = swapchain->background;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION rotation)
 {
-    FIXME("iface %p, rotation %#x stub!\n", iface, rotation);
+    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, rotation %#x.\n", iface, rotation);
+
+    return dxgi_check_rotation(swapchain->desc.SwapEffect, rotation);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetRotation(IDXGISwapChain4 *iface, DXGI_MODE_ROTATION *rotation)
 {
-    FIXME("iface %p, rotation %p stub!\n", iface, rotation);
+    TRACE("iface %p, rotation %p.\n", iface, rotation);
 
-    return E_NOTIMPL;
+    if (!rotation)
+        return DXGI_ERROR_INVALID_CALL;
+    *rotation = DXGI_MODE_ROTATION_IDENTITY;
+    return S_OK;
 }
 
 /* IDXGISwapChain2 methods */
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetSourceSize(IDXGISwapChain4 *iface, UINT width, UINT height)
 {
-    FIXME("iface %p, width %u, height %u stub!\n", iface, width, height);
+    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, width %u, height %u.\n", iface, width, height);
+
+    if (width > swapchain->desc.Width || height > swapchain->desc.Height)
+        return DXGI_ERROR_INVALID_CALL;
+    swapchain->source_width = width;
+    swapchain->source_height = height;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetSourceSize(IDXGISwapChain4 *iface, UINT *width, UINT *height)
 {
-    FIXME("iface %p, width %p, height %p stub!\n", iface, width, height);
+    struct d3d12_swapchain *swapchain = d3d12_swapchain_from_IDXGISwapChain4(iface);
 
-    return E_NOTIMPL;
+    TRACE("iface %p, width %p, height %p.\n", iface, width, height);
+
+    if (!width || !height)
+        return DXGI_ERROR_INVALID_CALL;
+    *width = swapchain->source_width;
+    *height = swapchain->source_height;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMaximumFrameLatency(IDXGISwapChain4 *iface, UINT max_latency)
@@ -4135,7 +4481,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMaximumFrameLatency(IDXGISwa
         return DXGI_ERROR_INVALID_CALL;
     }
 
-    if (!max_latency)
+    if (!max_latency || max_latency > 40)
     {
         WARN("Invalid maximum frame latency %u.\n", max_latency);
         return DXGI_ERROR_INVALID_CALL;
@@ -4166,6 +4512,8 @@ static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMaximumFrameLatency(IDXGISwa
         return DXGI_ERROR_INVALID_CALL;
     }
 
+    if (!max_latency)
+        return DXGI_ERROR_INVALID_CALL;
     *max_latency = swapchain->frame_latency;
     return S_OK;
 }
@@ -4199,17 +4547,17 @@ static HANDLE STDMETHODCALLTYPE d3d12_swapchain_GetFrameLatencyWaitableObject(ID
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_SetMatrixTransform(IDXGISwapChain4 *iface,
         const DXGI_MATRIX_3X2_F *matrix)
 {
-    FIXME("iface %p, matrix %p stub!\n", iface, matrix);
+    TRACE("iface %p, matrix %p.\n", iface, matrix);
 
-    return E_NOTIMPL;
+    return DXGI_ERROR_INVALID_CALL;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_swapchain_GetMatrixTransform(IDXGISwapChain4 *iface,
         DXGI_MATRIX_3X2_F *matrix)
 {
-    FIXME("iface %p, matrix %p stub!\n", iface, matrix);
+    TRACE("iface %p, matrix %p.\n", iface, matrix);
 
-    return E_NOTIMPL;
+    return DXGI_ERROR_INVALID_CALL;
 }
 
 /* IDXGISwapChain3 methods */
@@ -4434,8 +4782,7 @@ static void d3d12_swapchain_try_init_kmt(struct d3d12_swapchain *swapchain)
     MONITORINFOEXW mon_info = {0};
     HMONITOR mon;
 
-    if (!swapchain->window || !swapchain->windowed
-            || !swapchain->vk_funcs.p_vkGetMemoryHostPointerPropertiesEXT)
+    if (!swapchain->windowed || !swapchain->vk_funcs.p_vkGetMemoryHostPointerPropertiesEXT)
         return;
     if (swapchain->desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
             && swapchain->desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
@@ -4443,21 +4790,34 @@ static void d3d12_swapchain_try_init_kmt(struct d3d12_swapchain *swapchain)
             && swapchain->desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
         return;
 
-    mon = MonitorFromWindow(swapchain->window, MONITOR_DEFAULTTONEAREST);
-    if (!mon)
-        return;
-    mon_info.cbSize = sizeof(mon_info);
-    if (!GetMonitorInfoW(mon, (MONITORINFO *)&mon_info) || !mon_info.szDevice[0])
-        return;
-    lstrcpynW(open_adp.DeviceName, mon_info.szDevice, ARRAY_SIZE(open_adp.DeviceName));
-    if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adp) < 0 || !open_adp.hAdapter)
-        return;
+    if (swapchain->composition)
+    {
+        D3DKMT_OPENADAPTERFROMLUID open_luid = {0};
+
+        open_luid.AdapterLuid = ID3D12Device_GetAdapterLuid(swapchain->device);
+        if (D3DKMTOpenAdapterFromLuid(&open_luid) < 0 || !open_luid.hAdapter)
+            return;
+        open_adp.hAdapter = open_luid.hAdapter;
+        open_adp.AdapterLuid = open_luid.AdapterLuid;
+    }
+    else
+    {
+        mon = MonitorFromWindow(swapchain->window, MONITOR_DEFAULTTONEAREST);
+        if (!mon)
+            return;
+        mon_info.cbSize = sizeof(mon_info);
+        if (!GetMonitorInfoW(mon, (MONITORINFO *)&mon_info) || !mon_info.szDevice[0])
+            return;
+        lstrcpynW(open_adp.DeviceName, mon_info.szDevice, ARRAY_SIZE(open_adp.DeviceName));
+        if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adp) < 0 || !open_adp.hAdapter)
+            return;
+    }
 
     query.hAdapter = open_adp.hAdapter;
     query.Type = KMTQAITYPE_ADAPTERTYPE;
     query.pPrivateDriverData = &adp_type;
     query.PrivateDriverDataSize = sizeof(adp_type);
-    if (D3DKMTQueryAdapterInfo(&query) < 0 || !adp_type.SoftwareDevice)
+    if (D3DKMTQueryAdapterInfo(&query) < 0 || (!swapchain->composition && !adp_type.SoftwareDevice))
     {
         D3DKMT_CLOSEADAPTER close_adp = { open_adp.hAdapter };
         (void)D3DKMTCloseAdapter(&close_adp);
@@ -4528,7 +4888,7 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
     uint32_t queue_family_index;
     VkSurfaceKHR vk_surface;
     VkInstance vk_instance;
-    IDXGIOutput *output;
+    IDXGIOutput *output = NULL;
     VkBool32 supported;
     VkDevice vk_device;
     VkFence vk_fence;
@@ -4569,7 +4929,12 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
             return DXGI_ERROR_INVALID_CALL;
     }
 
-    if (FAILED(hr = dxgi_get_output_from_window(factory, window, &output)))
+#if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    swapchain->composition = !window;
+    swapchain->first_frame = TRUE;
+    swapchain->background.a = 1.0f;
+#endif
+    if (window && FAILED(hr = dxgi_get_output_from_window(factory, window, &output)))
     {
         WARN("Failed to get output from window %p, hr %#lx.\n", window, hr);
         return hr;
@@ -4591,17 +4956,23 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
             IDXGIOutput_Release(output);
             return DXGI_ERROR_INVALID_CALL;
         }
-        if (!swapchain->desc.Width && !(swapchain->desc.Width = client_rect.right))
-            swapchain->desc.Width = 8;
-        if (!swapchain->desc.Height && !(swapchain->desc.Height = client_rect.bottom))
-            swapchain->desc.Height = 8;
+        swapchain->desc.Width = client_rect.right ? client_rect.right : 8;
+        swapchain->desc.Height = client_rect.bottom ? client_rect.bottom : 8;
         swapchain->backend_desc.Width = swapchain->desc.Width;
         swapchain->backend_desc.Height = swapchain->desc.Height;
     }
+    swapchain->source_width = swapchain->desc.Width;
+    swapchain->source_height = swapchain->desc.Height;
     if (fullscreen)
+    {
         swapchain->target = output;
-    else
+        d3d12_swapchain_fill_output(swapchain, output);
+        RosDxgiSetOutputOwned(output, TRUE);
+    }
+    else if (output)
+    {
         IDXGIOutput_Release(output);
+    }
 #else
     hr = wined3d_swapchain_desc_from_dxgi(&wined3d_desc, output, window, swapchain_desc,
             fullscreen_desc);
@@ -4685,7 +5056,19 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
     list_init(&swapchain->worker_ops);
 
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+    ID3D12CommandQueue_AddRef(swapchain->command_queue = queue);
+    ID3D12Device_AddRef(swapchain->device = device);
+    if (!(swapchain->statistics = dxgi_frame_statistics_create()))
+    {
+        d3d12_swapchain_destroy(swapchain);
+        return E_OUTOFMEMORY;
+    }
     d3d12_swapchain_try_init_kmt(swapchain);
+    if (swapchain->composition && !swapchain->use_kmt_flip)
+    {
+        d3d12_swapchain_destroy(swapchain);
+        return DXGI_ERROR_UNSUPPORTED;
+    }
     if (!swapchain->use_kmt_flip)
 #endif
     {
@@ -4712,8 +5095,10 @@ static HRESULT d3d12_swapchain_init(struct d3d12_swapchain *swapchain, IWineDXGI
         }
     }
 
+#if !defined(__LIBERNT__) || !defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
     ID3D12CommandQueue_AddRef(swapchain->command_queue = queue);
     ID3D12Device_AddRef(swapchain->device = device);
+#endif
 
     if (FAILED(hr = d3d12_swapchain_create_d3d12_resources(swapchain)))
     {

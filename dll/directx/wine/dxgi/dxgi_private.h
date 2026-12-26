@@ -352,6 +352,16 @@ HRESULT d3d12_swapchain_create(IWineDXGIFactory *factory, ID3D12CommandQueue *qu
         IDXGISwapChain1 **swapchain);
 
 #if defined(__LIBERNT__) && defined(REACTOS_DXGI_D3DKMT_ADAPTER_ORDER)
+void WINAPI RosDxgiSetOutputOwned(IDXGIOutput *iface, BOOL owned);
+struct dxgi_frame_statistics *dxgi_frame_statistics_create(void);
+void dxgi_frame_statistics_destroy(struct dxgi_frame_statistics *statistics);
+void dxgi_frame_statistics_add_present(struct dxgi_frame_statistics *statistics, UINT count, UINT interval);
+HRESULT dxgi_frame_statistics_query(struct dxgi_frame_statistics *statistics, HWND window, DXGI_FRAME_STATISTICS *out);
+HRESULT dxgi_check_resize(DXGI_SWAP_EFFECT effect, UINT current_flags, UINT count, DXGI_FORMAT format, UINT flags);
+HRESULT dxgi_check_present(const DXGI_SWAP_CHAIN_DESC1 *desc, BOOL first, UINT interval, UINT flags,
+        const DXGI_PRESENT_PARAMETERS *parameters);
+HRESULT dxgi_check_background_color(const DXGI_RGBA *color);
+HRESULT dxgi_check_rotation(DXGI_SWAP_EFFECT effect, DXGI_MODE_ROTATION rotation);
 HRESULT dxgi_get_wddm_adapter_desc(LUID luid, DXGI_ADAPTER_DESC3 *desc);
 BOOL dxgi_wddm_adapters_mix_fences(void);
 LONG dxgi_open_wddm_adapter(LUID luid);

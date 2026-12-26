@@ -581,11 +581,19 @@ static HRESULT dxgi_factory_create_composition_swapchain(IWineDXGIFactory *iface
         return DXGI_ERROR_INVALID_CALL;
     if (output)
         return DXGI_ERROR_UNSUPPORTED;
+    fullscreen_desc.Windowed = TRUE;
     if (FAILED(IUnknown_QueryInterface(device, &IID_IWineDXGISwapChainFactory,
             (void **)&swapchain_factory)))
-        return DXGI_ERROR_UNSUPPORTED;
+    {
+        ID3D12CommandQueue *command_queue;
 
-    fullscreen_desc.Windowed = TRUE;
+        if (FAILED(IUnknown_QueryInterface(device, &IID_ID3D12CommandQueue, (void **)&command_queue)))
+            return DXGI_ERROR_UNSUPPORTED;
+        hr = d3d12_swapchain_create(iface, command_queue, NULL, desc, &fullscreen_desc, swapchain);
+        ID3D12CommandQueue_Release(command_queue);
+        return hr;
+    }
+
     /* The private factory accepts a NULL window for an unbound composition
      * chain. DirectComposition supplies the target when its tree is committed. */
     hr = IWineDXGISwapChainFactory_create_swapchain(swapchain_factory,
