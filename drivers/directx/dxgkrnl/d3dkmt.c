@@ -3372,6 +3372,72 @@ DxgkpQueryAdapterPciLocation(
     return STATUS_SUCCESS;
 }
 
+static UINT
+DxgkpPackIdText(
+    _In_ PCWSTR Text)
+{
+    UINT Id = 0;
+    ULONG Index;
+
+    for (Index = 0; Index < sizeof(Id); ++Index)
+    {
+        const WCHAR Character = RtlUpcaseUnicodeChar(Text[Index]);
+
+        if ((Character < L'0' || Character > L'9') && (Character < L'A' || Character > L'Z'))
+            break;
+        Id |= (UINT)Character << (Index * 8);
+    }
+    /* Two characters would look like a PCI ID. */
+    return Index > 2 ? Id : 0;
+}
+
+/* DXGI_ADAPTER_DESC: an ID above 0xFFFF is an ACPI ID, its text with the first character in the low byte. */
+static NTSTATUS
+DxgkpQueryAdapterFirmwareIds(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _Out_ D3DKMT_DEVICE_IDS *DeviceIds)
+{
+    static const WCHAR AcpiVendor[] = L"ACPI\\VEN_";
+    static const WCHAR AcpiDevice[] = L"&DEV_";
+    static const WCHAR DeviceTree[] = L"FDT\\";
+    PWCHAR Ids, Device;
+    ULONG Length = 0;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (Adapter->PhysicalDeviceObject == NULL)
+        return STATUS_NOT_SUPPORTED;
+    Status = IoGetDeviceProperty(Adapter->PhysicalDeviceObject, DevicePropertyHardwareID, 0, NULL, &Length);
+    if (Status != STATUS_BUFFER_TOO_SMALL || Length == 0)
+        return STATUS_NOT_SUPPORTED;
+    Ids = ExAllocatePoolZero(PagedPool, Length + sizeof(WCHAR), TAG_DXGK_CAPTURE);
+    if (Ids == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    Status = IoGetDeviceProperty(Adapter->PhysicalDeviceObject, DevicePropertyHardwareID, Length, Ids, &Length);
+    if (NT_SUCCESS(Status))
+    {
+        if (!_wcsnicmp(Ids, AcpiVendor, RTL_NUMBER_OF(AcpiVendor) - 1))
+        {
+            DeviceIds->VendorID = DxgkpPackIdText(Ids + RTL_NUMBER_OF(AcpiVendor) - 1);
+            Device = wcsstr(Ids, AcpiDevice);
+            if (Device != NULL)
+                DeviceIds->DeviceID = DxgkpPackIdText(Device + RTL_NUMBER_OF(AcpiDevice) - 1);
+            DeviceIds->BusType = ACPIBus;
+        }
+        /* "vendor,model" without a vendor names no one. */
+        else if (!_wcsnicmp(Ids, DeviceTree, RTL_NUMBER_OF(DeviceTree) - 1) && wcschr(Ids, L'_') != NULL)
+        {
+            DeviceIds->VendorID = DxgkpPackIdText(Ids + RTL_NUMBER_OF(DeviceTree) - 1);
+            DeviceIds->BusType = Internal;
+        }
+        if (DeviceIds->VendorID == 0)
+            Status = STATUS_NOT_SUPPORTED;
+    }
+    ExFreePoolWithTag(Ids, TAG_DXGK_CAPTURE);
+    return Status;
+}
+
 /*
  * Vendor and device identity out of PCI config space.  A config read that comes
  * back all-ones is the bus reporting "nothing is there", not a device with
@@ -3391,6 +3457,9 @@ DxgkpQueryAdapterDeviceIds(
     PAGED_CODE();
 
     RtlZeroMemory(DeviceIds, sizeof(*DeviceIds));
+    Status = DxgkpQueryAdapterFirmwareIds(Adapter, DeviceIds);
+    if (Status != STATUS_NOT_SUPPORTED)
+        return Status;
     Status = DxgkpQueryAdapterPciLocation(Adapter, &Address);
     if (!NT_SUCCESS(Status))
         return Status;
