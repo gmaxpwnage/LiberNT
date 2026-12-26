@@ -2917,6 +2917,10 @@ DxgkpCaptureDesktop(
         goto Cleanup;
     if (Cached->BindingHandle == 0)
     {
+        const UINT Priority = D3DDDI_ALLOCATIONPRIORITY_LOW;
+
+        /* Nothing needs its content after a read: let pictures to show take its place. */
+        (VOID)DxgkVidMmSetAllocationPriorities(&Staging, &Priority, 1);
         Status = DxgkpCreateCddPresentBinding(Entry.Device, Staging, FALSE,
                                             &Cached->BindingHandle);
         if (!NT_SUCCESS(Status))
@@ -2937,6 +2941,12 @@ DxgkpCaptureDesktop(
     if (!Staging->Resident)
     {
         Status = DxgkVidMmMakeResident(Staging, Adapter);
+        if (Status == STATUS_DEVICE_BUSY || Status == STATUS_NO_MEMORY)
+        {
+            Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+            Status = STATUS_SUCCESS;
+            goto Cleanup;
+        }
         if (!NT_SUCCESS(Status))
             goto Cleanup;
     }
