@@ -19,7 +19,7 @@
 #define QCW_TAG                     'lWcQ'
 #define QCW_ADDRESS_LENGTH          6
 #define QCW_FRAME_LENGTH            1500
-#define QCW_LINK_SPEED              72200000ULL
+#define QCW_LINK_SPEED              866700000ULL
 
 /* What the thread has to do */
 #define QCW_WORK_FIRMWARE_FOUND     0x01

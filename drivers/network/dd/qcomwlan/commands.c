@@ -297,11 +297,13 @@ VOID
 QcwCommandAddChannel(
     _Inout_ PQCW_COMMAND Command,
     _In_ ULONG Frequency,
+    _In_ ULONG Center,
     _In_ ULONG Flags)
 {
     PQCW_CHANNEL Channel = QcwCommandAdd(Command, QCW_BLOCK_CHANNEL, sizeof(*Channel), FALSE);
 
-    Channel->Frequency = Channel->Center = Frequency;
+    Channel->Frequency = Frequency;
+    Channel->Center = Center;
     Channel->Flags = Flags;
     Channel->MaximumPower = Channel->RegulatoryPower = Channel->MaximumSendPower = QCW_CHANNEL_POWER;
 }
@@ -747,7 +749,7 @@ QcwSetChannels(
     QcwCommandAdd(Command, QCW_BLOCK_LIST, ListSize, TRUE);
     for (Index = 0; Index < Count; ++Index)
     {
-        QcwCommandAddChannel(Command, Frequencies[Index], (Frequencies[Index] < 5000 ? QCW_MODE_11G : QCW_MODE_11A) |
+        QcwCommandAddChannel(Command, Frequencies[Index], Frequencies[Index], (Frequencies[Index] < 5000 ? QCW_MODE_11G : QCW_MODE_11A) |
                              QCW_CHANNEL_ALLOW_HT | QCW_CHANNEL_ALLOW_VHT | Flags[Index]);
     }
     QcwCommandSend(Device, Command);

@@ -18,6 +18,10 @@
 #define QCW_MODE_11G                1
 #define QCW_MODE_11A_HT20           4
 #define QCW_MODE_11G_HT20           5
+#define QCW_MODE_11A_HT40           6
+#define QCW_MODE_VHT20              8
+#define QCW_MODE_VHT40              9
+#define QCW_MODE_VHT80              10
 #define QCW_CHANNEL_PASSIVE         0x0080
 #define QCW_CHANNEL_RADAR           0x0400
 #define QCW_CHANNEL_ALLOW_HT        0x0800
@@ -61,10 +65,12 @@ QcwCommandAdd(
     _In_ ULONG Length,
     _In_ BOOLEAN List);
 
+/* Center differs from the frequency for a wide channel */
 VOID
 QcwCommandAddChannel(
     _Inout_ PQCW_COMMAND Command,
     _In_ ULONG Frequency,
+    _In_ ULONG Center,
     _In_ ULONG Flags);
 
 VOID

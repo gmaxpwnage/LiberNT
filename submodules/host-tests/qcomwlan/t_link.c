@@ -77,6 +77,7 @@ Start(void)
     Device.Credits = 1000;
     Device.Capabilities.Chains = 2;
     Device.Capabilities.HighThroughput = 1;
+    Device.Capabilities.VeryHighThroughput = 1;
     memcpy(Device.Address, Address, 6);
     HOST_CHECK(NT_SUCCESS(QcwDataStart(&Device)));
     memset(&TestNetwork, 0, sizeof(TestNetwork));
@@ -188,6 +189,39 @@ Join(BOOLEAN Secure)
     HOST_CHECK(Command && Command[19] == 8 && Command[20] == 16 && ((const UCHAR *)(Command + 22))[0] == 0x82 && ((const UCHAR *)(Command + 22))[7] == 108);
     Command = FindCommand(0x5005);
     HOST_CHECK(Command && Command[1] == ((92u << 16) | 16) && Command[3] == 5 && !memcmp(Command + 4, Bssid, 6));
+}
+
+static void
+TestWideJoin(void)
+{
+    static const UCHAR Wide[] = { 61, 2, 36, 1, 191, 12, 0x20, 0, 0x80, 0x03, 0xfa, 0xff, 0, 0, 0xfa, 0xff, 0, 0, 192, 5, 1, 42, 0, 0, 0 };
+    static const USHORT Authenticated[3] = { 0, 2, 0 }, Associated[3] = { 0x0431, 0, 0xc005 };
+    static const ULONG Started[4] = { 0 };
+    const ULONG *Command, *Rates;
+    ULONG Width;
+
+    for (Width = 80; Width >= 40; Width /= 2)
+    {
+        Start();
+        TestNetwork.Frequency = 5180;
+        memcpy(TestNetwork.Elements + TestNetwork.ElementsLength, Wide, sizeof(Wide));
+        TestNetwork.ElementsLength += sizeof(Wide);
+        if (Width == 40)
+            TestNetwork.Elements[TestNetwork.ElementsLength - 5] = 0;
+        HOST_CHECK(NT_SUCCESS(QcwJoin(&Device, &TestNetwork, Security, sizeof(Security))));
+        Command = FindCommand(0x5003);
+        HOST_CHECK(Command && Command[21] == 5180 && Command[22] == (Width == 80 ? 5210 : 5190) && !Command[23] && Command[24] == (Width == 80 ? 10 : 6));
+        Event(0x5001, 0x28, Started, 4);
+        MapPeer();
+        Frame(0xb0, Authenticated, 3);
+        FrameSent();
+        Frame(0x10, Associated, 3);
+        Command = FindCommand(0x6005);
+        HOST_CHECK(Command && Command[7] == (0x02003007 | (Width == 80 ? 0x04000000 : 0)) && Command[11] == 0xfffff && Command[13] == 0x0f);
+        HOST_CHECK(Command && Command[14] == 2 && Command[15] == 0x03800020 && Command[16] == (Width == 80 ? 10 : 9));
+        Rates = Command + 22 + ALIGN_UP_BY(Command[19], 4) / 4 + 1 + ALIGN_UP_BY(Command[20], 4) / 4;
+        HOST_CHECK(Rates[0] == ((102u << 16) | 16) && !Rates[1] && Rates[2] == 0xfffa && !Rates[3] && Rates[4] == 0xfffa);
+    }
 }
 
 static ULONG
@@ -368,6 +402,7 @@ main(void)
 {
     HostSetInterruptTime(100 * QCW_MILLISECOND);
     TestJoin();
+    TestWideJoin();
     TestLeave();
     TestRefusal();
     TestData();

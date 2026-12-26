@@ -23,6 +23,21 @@ static const UCHAR Elements[] =
     221, 24, 0x00, 0x50, 0xf2, 2, 1, 1, 0x80, 0, 0x03, 0xa4, 0, 0, 0x27, 0xa4, 0, 0, 0x42, 0x43, 0x5e, 0, 0x62, 0x32, 0x2f, 0,
 };
 
+/* A channel of 80 MHz with the second half above, two streams with rates 0 to 9 */
+static const UCHAR WideElements[] =
+{
+    61, 22, 157, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    191, 12, 0xb2, 0x59, 0x82, 0x0f, 0xea, 0xff, 0, 0, 0xea, 0xff, 0, 0,
+    192, 5, 1, 155, 0, 0, 0,
+};
+
+BOOLEAN
+QcwFindChannel(ULONG Frequency, PULONG Flags)
+{
+    *Flags = 0;
+    return Frequency >= 5180 && Frequency <= 5825;
+}
+
 static ULONG
 MakeBeacon(UCHAR *Frame, const UCHAR *Data, ULONG Length)
 {
@@ -112,7 +127,7 @@ TestAbilities(void)
     QCW_NETWORK Network;
 
     HOST_CHECK(QcwParseNetwork(Frame, MakeBeacon(Frame, Elements, sizeof(Elements)), 6, -40, &Network));
-    QcwCompareAbilities(&Network, 2, &Abilities);
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
     HOST_CHECK(Abilities.RateCount == 12 && Abilities.Rates[0] == 0x82 && Abilities.Rates[11] == 108);
     HOST_CHECK(Abilities.HtRateCount == 16 && Abilities.HtRates[15] == 15);
     HOST_CHECK(Abilities.HtCapability == 0x002c && Abilities.HtAggregation == 0x17);
@@ -121,16 +136,87 @@ TestAbilities(void)
     HOST_CHECK(Abilities.Access[3].Spacing == 2 && Abilities.Access[3].MinimumWindow == 3 && Abilities.Access[3].MaximumWindow == 7 && Abilities.Access[3].Burst == 1504);
     HOST_CHECK(QcwBestSpeed(&Abilities) == 144400000);
 
-    QcwCompareAbilities(&Network, 1, &Abilities);
+    QcwCompareAbilities(&Network, 1, TRUE, &Abilities);
     HOST_CHECK(Abilities.HtRateCount == 8 && QcwBestSpeed(&Abilities) == 72200000);
-    QcwCompareAbilities(&Network, 0, &Abilities);
+    QcwCompareAbilities(&Network, 0, TRUE, &Abilities);
     HOST_CHECK(!Abilities.HtRateCount && QcwBestSpeed(&Abilities) == 54000000);
 
     /* 5 GHz has no old rates, and HT needs priorities */
     Network.Frequency = 5180;
     Network.ElementsLength -= 26;
-    QcwCompareAbilities(&Network, 2, &Abilities);
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
     HOST_CHECK(Abilities.RateCount == 8 && Abilities.Rates[0] == 12 && !Abilities.Priorities && !Abilities.HtRateCount);
+}
+
+static void
+TestWidths(void)
+{
+    UCHAR Data[sizeof(Elements) + sizeof(WideElements)], Frame[1024];
+    UCHAR *Second, *VhtWidth;
+    QCW_ABILITIES Abilities;
+    const UCHAR *Element;
+    QCW_NETWORK Network;
+    ULONG Length, Size;
+
+    memcpy(Data, Elements, sizeof(Elements));
+    memcpy(Data + sizeof(Elements), WideElements, sizeof(WideElements));
+    HOST_CHECK(QcwParseNetwork(Frame, MakeBeacon(Frame, Data, sizeof(Data)), 157, -40, &Network) && Network.Frequency == 5785);
+    Second = (UCHAR *)QcwFindElement(Network.Elements, Network.ElementsLength, QCW_ELEMENT_HT_OPERATION, &Size) + 1;
+    VhtWidth = (UCHAR *)QcwFindElement(Network.Elements, Network.ElementsLength, QCW_ELEMENT_VHT_OPERATION, &Size);
+
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 80 && Abilities.Center == 5775 && Abilities.VhtStreams == 2 && Abilities.HtCapability == 0x006e);
+    HOST_CHECK(Abilities.Vht.Capability == 0x03800020 && Abilities.Vht.ReceiveRates == 0xfffa && Abilities.Vht.SendRates == 0xfffa);
+    HOST_CHECK(QcwBestSpeed(&Abilities) == 866600000);
+    Length = QcwBuildAssociation(Frame, Address, &Network, &Abilities, Address, 0);
+    Element = QcwFindElement(Frame + 28, Length - 28, QCW_ELEMENT_HT_CAPABILITIES, &Size);
+    HOST_CHECK(Element && Element[0] == 0x6e);
+    Element = QcwFindElement(Frame + 28, Length - 28, QCW_ELEMENT_VHT_CAPABILITIES, &Size);
+    HOST_CHECK(Element && Size == 12 && !memcmp(Element, "\x20\0\x80\x03\xfa\xff\0\0\xfa\xff\0\0", 12));
+
+    QcwCompareAbilities(&Network, 1, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 80 && Abilities.VhtStreams == 1 && Abilities.Vht.ReceiveRates == 0xfffe && QcwBestSpeed(&Abilities) == 433300000);
+
+    /* An access point with 160 MHz has 80 MHz too */
+    *VhtWidth = 2;
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 80 && Abilities.Center == 5775);
+
+    *VhtWidth = 0;
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 40 && Abilities.Center == 5795 && Abilities.VhtStreams == 2 && QcwBestSpeed(&Abilities) == 400000000);
+    *VhtWidth = 1;
+    QcwCompareAbilities(&Network, 2, FALSE, &Abilities);
+    HOST_CHECK(Abilities.Width == 40 && !Abilities.VhtStreams && QcwBestSpeed(&Abilities) == 300000000);
+
+    /* No second half: 20 MHz, where VHT has one rate less */
+    *Second = 0;
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 20 && Abilities.Center == 5785 && Abilities.HtCapability == 0x002c && QcwBestSpeed(&Abilities) == 173400000);
+
+    /* Channel 165: the channel of 80 MHz around it does not exist, and nothing above it is allowed */
+    Network.Frequency = 5825;
+    *Second = 3;
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 40 && Abilities.Center == 5815);
+    *Second = 1;
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 20 && Abilities.Center == 5825);
+
+    Network.Frequency = 5500;
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 80 && Abilities.Center == 5530);
+
+    /* 2.4 GHz stays narrow */
+    Network.Frequency = 2437;
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 20 && !Abilities.VhtStreams && QcwBestSpeed(&Abilities) == 144400000);
+
+    /* An access point that lists no rates for VHT */
+    Network.Frequency = 5785;
+    memset((UCHAR *)QcwFindElement(Network.Elements, Network.ElementsLength, QCW_ELEMENT_VHT_CAPABILITIES, &Size) + 4, 0xff, 2);
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
+    HOST_CHECK(Abilities.Width == 40 && !Abilities.VhtStreams);
 }
 
 static void
@@ -150,7 +236,7 @@ TestFrames(void)
     HOST_CHECK(Length == 26 && Frame[0] == 0xc0 && Frame[24] == 3);
 
     HOST_CHECK(QcwParseNetwork(Beacon, MakeBeacon(Beacon, Elements, sizeof(Elements)), 6, -40, &Network));
-    QcwCompareAbilities(&Network, 2, &Abilities);
+    QcwCompareAbilities(&Network, 2, TRUE, &Abilities);
     Length = QcwBuildAssociation(Frame, Address, &Network, &Abilities, Security, sizeof(Security));
     HOST_CHECK(Length == 24 + 4 + 5 + 10 + 6 + 22 + 28 + 9);
     HOST_CHECK(Frame[0] == 0 && Frame[24] == 0x31 && Frame[25] == 0x04);
@@ -164,7 +250,7 @@ TestFrames(void)
     Length = QcwBuildAssociation(Frame, Address, &Network, &Abilities, Security, sizeof(Security));
     HOST_CHECK(Length <= QCW_MAXIMUM_JOIN_FRAME);
 
-    QcwCompareAbilities(&Network, 0, &Abilities);
+    QcwCompareAbilities(&Network, 0, TRUE, &Abilities);
     Abilities.Priorities = FALSE;
     Length = QcwBuildAssociation(Frame, Address, &Network, &Abilities, Security, 0);
     HOST_CHECK(!QcwFindElement(Frame + 28, Length - 28, QCW_ELEMENT_HT_CAPABILITIES, &Size) && !QcwFindElement(Frame + 28, Length - 28, 48, &Size));
@@ -176,6 +262,7 @@ main(void)
     TestParse();
     TestList();
     TestAbilities();
+    TestWidths();
     TestFrames();
     return HOST_CHECK_DONE();
 }

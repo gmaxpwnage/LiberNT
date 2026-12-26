@@ -152,6 +152,7 @@ QcwReportJoined(
     PQCW_JOIN_REPORT Report;
     ULONG RequestLength;
     ULONG64 Speed;
+    ULONG Width;
     BOOLEAN Up;
     KIRQL Irql;
 
@@ -189,11 +190,12 @@ QcwReportJoined(
         Report->Parameters.uAssocRespSize = Link->AnswerLength;
         RtlCopyMemory(Report->Data + RequestLength, Link->Answer, Link->AnswerLength);
         Speed = QcwBestSpeed(&Link->Abilities);
+        Width = Link->Abilities.Width;
     }
     KeReleaseSpinLock(&Adapter->Lock, Irql);
     if (Up)
     {
-        DPRINT1("qcomwlan: connected, %lu kbit/s at most\n", (ULONG)(Speed / 1000));
+        DPRINT1("qcomwlan: connected, channel of %lu MHz, %lu kbit/s at most\n", Width, (ULONG)(Speed / 1000));
         QcwIndicate(Adapter, NDIS_STATUS_DOT11_ASSOCIATION_COMPLETION, Report, sizeof(*Report));
         QcwIndicateLink(Adapter, Speed);
         QcwIndicateConnection(Adapter, DOT11_CONNECTION_STATUS_SUCCESS);

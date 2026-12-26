@@ -142,6 +142,8 @@ typedef struct _QCW_LINK
     ULONG64 Deadline;
     ULONG Attempts;
     ULONG LastFrame;
+    ULONG ChannelMode;
+    /* How the access point sends and receives */
     ULONG Mode;
     USHORT Sequence;
     USHORT Id;

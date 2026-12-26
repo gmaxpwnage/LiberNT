@@ -75,8 +75,12 @@
 #define QCW_PEER_PRIORITIES         0x00000002
 #define QCW_PEER_NEEDS_HANDSHAKE    0x00000004
 #define QCW_PEER_HT                 0x00001000
+#define QCW_PEER_40_MHZ             0x00002000
+#define QCW_PEER_VHT                0x02000000
+#define QCW_PEER_80_MHZ             0x04000000
 
 #define QCW_RATES_TWO_STREAMS       0x01
+#define QCW_RATES_40_MHZ            0x02
 #define QCW_RATES_SHORT_GUARD       0x04
 #define QCW_RATES_HT                0x08
 #define QCW_RATE_OLD                0x80
@@ -158,6 +162,14 @@ typedef struct _QCW_JOINED
     ULONG HtRateCount;
 } QCW_JOINED, *PQCW_JOINED;
 C_ASSERT(sizeof(QCW_JOINED) == 76);
+
+typedef struct _QCW_VHT_RATES
+{
+    ULONG ReceiveLimit;
+    ULONG ReceiveRates;
+    ULONG SendLimit;
+    ULONG SendRates;
+} QCW_VHT_RATES, *PQCW_VHT_RATES;
 
 typedef struct _QCW_PRIORITIES
 {
@@ -400,8 +412,8 @@ QcwSendStart(
     Start->BeaconPeriod = Link->Network.BeaconPeriod;
     Start->MulticastPeriod = 1;
     /* This station listens first only where there can be radar */
-    QcwCommandAddChannel(Command, Link->Network.Frequency,
-                         Link->Mode | ((ChannelFlags & QCW_CHANNEL_RADAR) ? QCW_CHANNEL_RADAR | QCW_CHANNEL_PASSIVE : 0));
+    QcwCommandAddChannel(Command, Link->Network.Frequency, Link->Abilities.Center,
+                         Link->ChannelMode | ((ChannelFlags & QCW_CHANNEL_RADAR) ? QCW_CHANNEL_RADAR | QCW_CHANNEL_PASSIVE : 0));
     QcwCommandAdd(Command, QCW_BLOCK_LIST, 0, FALSE);
     QcwLinkWait(Device, QcwLinkStarting, QCW_FIRMWARE_TIME);
     QcwCommandSend(Device, Command);
@@ -428,10 +440,11 @@ QcwSendJoined(
     const QCW_ABILITIES *Abilities = &Link->Abilities;
     ULONG RatesLength = (ULONG)ALIGN_UP_BY(Abilities->RateCount, sizeof(ULONG)), HtRatesLength = (ULONG)ALIGN_UP_BY(Abilities->HtRateCount, sizeof(ULONG)), Index;
     PQCW_COMMAND Command;
+    PQCW_VHT_RATES VhtRates;
     PQCW_JOINED Joined;
     PUCHAR Rates;
 
-    Command = QcwCommandCreate(QCW_COMMAND_JOINED, 4 * sizeof(QCW_BLOCK) + sizeof(*Joined) + RatesLength + HtRatesLength + 4 * sizeof(ULONG));
+    Command = QcwCommandCreate(QCW_COMMAND_JOINED, 4 * sizeof(QCW_BLOCK) + sizeof(*Joined) + RatesLength + HtRatesLength + sizeof(*VhtRates));
     if (!Command)
         return FALSE;
     Joined = QcwCommandAdd(Command, QCW_BLOCK_JOINED, sizeof(*Joined), FALSE);
@@ -451,12 +464,25 @@ QcwSendJoined(
         Joined->HtCapability = Abilities->HtCapability;
         Joined->MaximumAggregate = (1UL << (13 + (Abilities->HtAggregation & 3))) - 1;
         Joined->AggregateSpacing = QcwAggregateSpacing(Abilities->HtAggregation);
-        Joined->RateFlags = QCW_RATES_HT | ((Abilities->HtCapability & QCW_HT_SHORT_GUARD_20) ? QCW_RATES_SHORT_GUARD : 0);
+        Joined->RateFlags = QCW_RATES_HT | ((Abilities->HtCapability & (QCW_HT_SHORT_GUARD_20 | QCW_HT_SHORT_GUARD_40)) ? QCW_RATES_SHORT_GUARD : 0);
+        if (Abilities->Width > 20)
+        {
+            Joined->Flags |= QCW_PEER_40_MHZ;
+            Joined->RateFlags |= QCW_RATES_40_MHZ;
+        }
         if (Abilities->HtRates[Abilities->HtRateCount - 1] >= 8)
         {
             Joined->Streams = 2;
             Joined->RateFlags |= QCW_RATES_TWO_STREAMS;
         }
+    }
+    if (Abilities->VhtStreams)
+    {
+        Joined->Flags |= QCW_PEER_VHT | (Abilities->Width == 80 ? QCW_PEER_80_MHZ : 0);
+        Joined->VhtCapability = Abilities->Vht.Capability;
+        Joined->Streams = Abilities->VhtStreams;
+        /* Some access points have 0 here, which is less than they say for HT */
+        Joined->MaximumAggregate = max(Joined->MaximumAggregate, (1UL << (13 + (Abilities->Vht.Capability >> QCW_VHT_AGGREGATION_SHIFT))) - 1);
     }
     Rates = QcwCommandAdd(Command, QCW_BLOCK_BYTES, RatesLength, FALSE);
     for (Index = 0; Index < Abilities->RateCount; ++Index)
@@ -466,7 +492,14 @@ QcwSendJoined(
             Rates[Index] |= QCW_RATE_OLD;
     }
     RtlCopyMemory(QcwCommandAdd(Command, QCW_BLOCK_BYTES, HtRatesLength, FALSE), Abilities->HtRates, Abilities->HtRateCount);
-    QcwCommandAdd(Command, QCW_BLOCK_VHT_RATES, 4 * sizeof(ULONG), FALSE);
+    VhtRates = QcwCommandAdd(Command, QCW_BLOCK_VHT_RATES, sizeof(*VhtRates), FALSE);
+    if (Abilities->VhtStreams)
+    {
+        VhtRates->ReceiveLimit = Abilities->Vht.ReceiveLimit;
+        VhtRates->ReceiveRates = Abilities->Vht.ReceiveRates;
+        VhtRates->SendLimit = Abilities->Vht.SendLimit;
+        VhtRates->SendRates = Abilities->Vht.SendRates;
+    }
     QcwCommandSend(Device, Command);
     return TRUE;
 }
@@ -518,6 +551,26 @@ QcwLinkEnd(
     QcwLinkChanged(Device, Result, Code);
 }
 
+static
+VOID
+QcwChooseModes(
+    _Inout_ PQCW_LINK Link)
+{
+    const QCW_ABILITIES *Abilities = &Link->Abilities;
+
+    if (Link->Network.Frequency < 5000)
+        Link->ChannelMode = Abilities->HtRateCount ? QCW_MODE_11G_HT20 : QCW_MODE_11G;
+    else if (Abilities->Width == 80)
+        Link->ChannelMode = QCW_MODE_VHT80;
+    else if (Abilities->Width == 40)
+        Link->ChannelMode = QCW_MODE_11A_HT40;
+    else
+        Link->ChannelMode = Abilities->HtRateCount ? QCW_MODE_11A_HT20 : QCW_MODE_11A;
+    Link->Mode = Link->ChannelMode;
+    if (Abilities->VhtStreams && Abilities->Width < 80)
+        Link->Mode = (Abilities->Width == 40) ? QCW_MODE_VHT40 : QCW_MODE_VHT20;
+}
+
 NTSTATUS
 QcwJoin(
     _Inout_ PQCW_DEVICE Device,
@@ -538,13 +591,10 @@ QcwJoin(
     Link->Network = *Network;
     Link->SecurityLength = SecurityLength;
     RtlCopyMemory(Link->Security, Security, SecurityLength);
-    QcwCompareAbilities(Network, (Device->Capabilities.HighThroughput & 1) ? Device->Capabilities.Chains : 0, &Link->Abilities);
+    QcwCompareAbilities(Network, (Device->Capabilities.HighThroughput & 1) ? Device->Capabilities.Chains : 0, Device->Capabilities.VeryHighThroughput != 0, &Link->Abilities);
     if (!Link->Abilities.RateCount)
         return STATUS_NOT_SUPPORTED;
-    if (Network->Frequency < 5000)
-        Link->Mode = Link->Abilities.HtRateCount ? QCW_MODE_11G_HT20 : QCW_MODE_11G;
-    else
-        Link->Mode = Link->Abilities.HtRateCount ? QCW_MODE_11A_HT20 : QCW_MODE_11A;
+    QcwChooseModes(Link);
     if (QcwSendStart(Device, ChannelFlags))
         return STATUS_SUCCESS;
     Link->State = QcwLinkIdle;

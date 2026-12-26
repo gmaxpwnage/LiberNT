@@ -18,7 +18,15 @@
 #define QCW_CAPABILITY_SHORT_START  0x0020
 #define QCW_CAPABILITY_SHORT_SLOT   0x0400
 
+#define QCW_HT_WIDE                 0x0002
 #define QCW_HT_SHORT_GUARD_20       0x0020
+#define QCW_HT_SHORT_GUARD_40       0x0040
+#define QCW_VHT_SHORT_GUARD_80      0x00000020
+#define QCW_VHT_AGGREGATION         0x03800000
+#define QCW_VHT_AGGREGATION_SHIFT   23
+/* Two bits for each of eight streams */
+#define QCW_VHT_NO_STREAM           3
+#define QCW_VHT_NO_RATES            0xffff
 #define QCW_LISTEN_INTERVAL         5
 #define QCW_MAXIMUM_RATES           12
 #define QCW_MAXIMUM_HT_RATES        16
@@ -40,6 +48,17 @@ typedef struct _QCW_FRAME
 C_ASSERT(sizeof(QCW_FRAME) == 24);
 #pragma pack(pop)
 
+/* As in the element */
+typedef struct _QCW_VHT
+{
+    ULONG Capability;
+    USHORT ReceiveRates;
+    USHORT ReceiveLimit;
+    USHORT SendRates;
+    USHORT SendLimit;
+} QCW_VHT, *PQCW_VHT;
+C_ASSERT(sizeof(QCW_VHT) == 12);
+
 typedef struct _QCW_ACCESS
 {
     ULONG MinimumWindow;
@@ -59,17 +78,24 @@ typedef struct _QCW_ABILITIES
     ULONG HtRateCount;
     USHORT HtCapability;
     UCHAR HtAggregation;
+    /* The number of streams is 0 without VHT. The rates are those of the network, for the streams that both have. */
+    UCHAR VhtStreams;
+    QCW_VHT Vht;
+    /* The width of the channel and its middle, in MHz */
+    ULONG Width;
+    ULONG Center;
     BOOLEAN Priorities;
     /* How the network wants best effort, background, video and voice frames to be sent */
     BOOLEAN HasAccess;
     QCW_ACCESS Access[QCW_PRIORITY_COUNT];
 } QCW_ABILITIES, *PQCW_ABILITIES;
 
-/* Streams is 0 when this station must not use HT */
+/* Streams is 0 when this station must not use HT. VHT needs HT. */
 VOID
 QcwCompareAbilities(
     _In_ const QCW_NETWORK *Network,
     _In_ ULONG Streams,
+    _In_ BOOLEAN AllowVht,
     _Out_ PQCW_ABILITIES Abilities);
 
 /* In bits per second */
