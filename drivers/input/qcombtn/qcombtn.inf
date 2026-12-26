@@ -1,0 +1,42 @@
+; PROJECT:     LiberNT Qualcomm PMIC Button Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = Keyboard
+ClassGUID = {4D36E96B-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+DriverVer = 12/26/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomBtn.DeviceDesc% = QcomBtn_Inst,FDT\qcom_spmi-pmic-arb
+
+[QcomBtn_Inst.NT]
+CopyFiles = QcomBtn_CopyFiles
+
+[QcomBtn_CopyFiles]
+qcombtn.sys
+
+[QcomBtn_Inst.NT.Services]
+AddService = qcombtn,0x00000002,QcomBtn_Service
+
+[QcomBtn_Service]
+DisplayName = %QcomBtn.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcombtn.sys
+LoadOrderGroup = Keyboard Port
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+QcomBtn.DeviceDesc = "Qualcomm PMIC buttons"
+QcomBtn.ServiceDesc = "Qualcomm PMIC Button Driver"
