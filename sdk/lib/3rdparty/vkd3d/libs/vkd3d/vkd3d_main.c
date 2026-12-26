@@ -30,6 +30,15 @@ static const struct vkd3d_device_configuration_info *vkd3d_find_device_configura
     return NULL;
 }
 
+static bool vkd3d_configuration_accepts_device(const struct vkd3d_device_configuration_info *configuration,
+        const struct d3d12_device *device)
+{
+    if (!(configuration->factory_flags & D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_EXISTING_DEVICE))
+        return false;
+    return device->configuration_flags == configuration->configuration_flags
+            || (configuration->factory_flags & D3D12_DEVICE_FACTORY_FLAG_ALLOW_RETURNING_INCOMPATIBLE_EXISTING_DEVICE);
+}
+
 HRESULT vkd3d_create_device(const struct vkd3d_device_create_info *create_info,
         REFIID iid, void **device)
 {
@@ -65,9 +74,13 @@ HRESULT vkd3d_create_device(const struct vkd3d_device_create_info *create_info,
     }
 
     configuration = vkd3d_find_device_configuration(create_info->next);
-    if (!configuration
-            && (object = d3d12_device_get_singleton(&create_info->adapter_luid, create_info->minimum_feature_level)))
+    if ((object = d3d12_device_get_singleton(&create_info->adapter_luid, create_info->minimum_feature_level)))
     {
+        if (configuration && !vkd3d_configuration_accepts_device(configuration, object))
+        {
+            ID3D12Device14_Release(&object->ID3D12Device14_iface);
+            return DXGI_ERROR_ALREADY_EXISTS;
+        }
         if (!device)
         {
             ID3D12Device14_Release(&object->ID3D12Device14_iface);
@@ -97,7 +110,9 @@ HRESULT vkd3d_create_device(const struct vkd3d_device_create_info *create_info,
         object->dred_page_fault = configuration->dred_page_fault;
         object->configuration_flags = configuration->configuration_flags;
     }
-    else if ((existing = d3d12_device_store_singleton(object, create_info->minimum_feature_level)))
+    if (!(configuration
+            && (configuration->factory_flags & D3D12_DEVICE_FACTORY_FLAG_DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON))
+            && (existing = d3d12_device_store_singleton(object, create_info->minimum_feature_level)))
     {
         ID3D12Device14_Release(&object->ID3D12Device14_iface);
         object = existing;

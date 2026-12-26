@@ -12,6 +12,6 @@ add_library(d3d12vk MODULE
 
 set_module_type(d3d12vk win32dll ENTRYPOINT 0)
 target_link_libraries(d3d12vk vkd3d dx10guid uuid wine)
-add_importlibs(d3d12vk dxgi user32 msvcrt kernel32 ntdll)
+add_importlibs(d3d12vk dxgi gdi32 user32 advapi32 msvcrt kernel32 ntdll)
 add_dependencies(d3d12vk d3d_idl_headers wineheaders)
 add_cd_file(TARGET d3d12vk DESTINATION reactos/system32 FOR all)

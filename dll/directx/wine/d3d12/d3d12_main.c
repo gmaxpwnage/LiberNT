@@ -67,8 +67,8 @@ d3d12_load_bridge(INIT_ONCE *once, void *param, void **context)
 /* Tier 3: a hardware adapter without a native D3D12 driver runs D3D12 on its own Vulkan driver.
  * Software adapters never take it: they carry their own D3D12 driver. */
 static HRESULT
-d3d12_create_bridge_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
-        D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
+d3d12_create_bridge_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
+        const D3D12_DEVICE_FACTORY_FLAGS *factory_flags, D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
         REFIID iid, void **device)
 {
     IDXGIAdapter *dxgi_adapter;
@@ -90,7 +90,7 @@ d3d12_create_bridge_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_
     {
         InitOnceExecuteOnce(&d3d12_bridge_once, d3d12_load_bridge, NULL, NULL);
         hr = d3d12_bridge_create_device
-                ? d3d12_bridge_create_device(dxgi_adapter, minimum_feature_level, independent, auto_breadcrumbs,
+                ? d3d12_bridge_create_device(dxgi_adapter, minimum_feature_level, factory_flags, auto_breadcrumbs,
                         page_fault, configuration_flags, iid, device)
                 : DXGI_ERROR_UNSUPPORTED;
     }
@@ -104,7 +104,7 @@ UINT d3d12_device_configuration_flags(void);
 static HRESULT
 d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
         D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
-        UINT factory_flags, REFIID iid, void **device)
+        D3D12_DEVICE_FACTORY_FLAGS factory_flags, REFIID iid, void **device)
 {
 #ifdef REACTOS_D3D12_NATIVE_UMD
     BOOL driver_found = FALSE;
@@ -119,8 +119,8 @@ d3d12_create_configured_device(IUnknown *adapter, D3D_FEATURE_LEVEL minimum_feat
         d3d12_dred_enablement(&auto_breadcrumbs, &page_fault);
         configuration_flags = d3d12_device_configuration_flags();
     }
-    return d3d12_create_bridge_device(adapter, minimum_feature_level, independent, auto_breadcrumbs, page_fault,
-            configuration_flags, iid, device);
+    return d3d12_create_bridge_device(adapter, minimum_feature_level, independent ? &factory_flags : NULL,
+            auto_breadcrumbs, page_fault, configuration_flags, iid, device);
 }
 
 HRESULT WINAPI

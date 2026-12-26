@@ -233,6 +233,7 @@ UseHardwareVulkan(void)
 static inline HRESULT
 CreateBridgeDevice(IDXGIFactory1 *factory, ID3D12Device **device, HMODULE *bridge)
 {
+    const D3D12_DEVICE_FACTORY_FLAGS flags = D3D12_DEVICE_FACTORY_FLAG_DISALLOW_STORING_NEW_DEVICE_AS_SINGLETON;
     PFN_D3D12VK_CREATE_DEVICE create_device = NULL;
     IDXGIAdapter1 *real = NULL;
     BridgeAdapter *adapter;
@@ -248,7 +249,7 @@ CreateBridgeDevice(IDXGIFactory1 *factory, ID3D12Device **device, HMODULE *bridg
         return hr;
     adapter = new BridgeAdapter(real);
     real->Release();
-    hr = create_device(adapter, D3D_FEATURE_LEVEL_11_0, TRUE, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
+    hr = create_device(adapter, D3D_FEATURE_LEVEL_11_0, &flags, D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
             D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED, 0, __uuidof(ID3D12Device), reinterpret_cast<void **>(device));
     adapter->Release();
     return hr;

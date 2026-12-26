@@ -26,6 +26,7 @@
 #include <vkd3d.h>
 #include <assert.h>
 #include <dll/directx/d3d12vk.h>
+#include <d3d12_runtime.h>
 
 static HRESULT
 d3d12vk_signal_event(HANDLE event)
@@ -88,9 +89,25 @@ d3d12vk_create_instance(INIT_ONCE *once, void *parameter, void **context)
     return TRUE;
 }
 
+static const struct vkd3d_shared_object_procs d3d12vk_shared_objects =
+{
+    d3d12_runtime_create_shared_fence,
+    d3d12_runtime_open_shared_fence,
+    d3d12_runtime_watch_shared_fence,
+    d3d12_runtime_destroy_shared_fence,
+    d3d12_runtime_shared_fence_value,
+    d3d12_runtime_signal_shared_fence,
+    d3d12_runtime_share_fence,
+    d3d12_runtime_create_shared_memory,
+    d3d12_runtime_open_shared_memory,
+    d3d12_runtime_destroy_shared_memory,
+    d3d12_runtime_share_memory,
+    d3d12_runtime_open_shared_name,
+};
+
 HRESULT WINAPI
-D3D12VkCreateDevice(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_level, BOOL independent,
-        D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
+D3D12VkCreateDevice(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
+        const D3D12_DEVICE_FACTORY_FLAGS *factory_flags, D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault, UINT configuration_flags,
         REFIID iid, void **device)
 {
     static const char * const device_extensions[] =
@@ -138,7 +155,10 @@ D3D12VkCreateDevice(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_lev
         device_create_info.instance_create_info = &instance_create_info;
     device_create_info.parent = (IUnknown *)adapter;
     device_create_info.adapter_luid = desc.AdapterLuid;
-    if (independent)
+    device_create_info.isolated_mmu = d3d12_runtime_adapter_isolated_mmu(&desc.AdapterLuid);
+    device_create_info.pfn_set_stable_power_state = d3d12_runtime_set_stable_power_state;
+    device_create_info.shared_objects = &d3d12vk_shared_objects;
+    if (factory_flags)
     {
         memset(&device_configuration, 0, sizeof(device_configuration));
         device_configuration.type = VKD3D_STRUCTURE_TYPE_DEVICE_CONFIGURATION_INFO;
@@ -146,6 +166,7 @@ D3D12VkCreateDevice(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_lev
         device_configuration.dred_auto_breadcrumbs = auto_breadcrumbs;
         device_configuration.dred_page_fault = page_fault;
         device_configuration.configuration_flags = configuration_flags;
+        device_configuration.factory_flags = *factory_flags;
         device_create_info.next = &device_configuration;
     }
     else

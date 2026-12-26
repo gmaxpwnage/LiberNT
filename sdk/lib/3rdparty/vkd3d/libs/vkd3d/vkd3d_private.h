@@ -448,6 +448,8 @@ struct d3d12_fence
 
     VkFence old_vk_fences[VKD3D_MAX_VK_SYNC_OBJECTS];
 
+    /* The value of a shared fence is the one in the kernel; value follows it. */
+    struct d3d12_runtime_shared_fence *shared;
 
     struct list device_entry;
     struct d3d12_device *device;
@@ -459,7 +461,7 @@ void d3d12_fence_complete_all_locked(struct d3d12_fence *fence);
 bool d3d12_fence_add_waiting_event(struct d3d12_fence *fence,
         HANDLE event, PFN_vkd3d_signal_event signal, uint64_t value);
 HRESULT d3d12_fence_create(struct d3d12_device *device, uint64_t initial_value,
-        D3D12_FENCE_FLAGS flags, struct d3d12_fence **fence);
+        D3D12_FENCE_FLAGS flags, HANDLE shared_handle, struct d3d12_fence **fence);
 struct d3d12_fence *unsafe_impl_from_ID3D12Fence(ID3D12Fence *iface);
 
 VkResult vkd3d_create_timeline_semaphore(const struct d3d12_device *device, uint64_t initial_value,
@@ -482,11 +484,23 @@ struct d3d12_heap
     unsigned int map_count;
     uint32_t vk_memory_type;
 
+    struct d3d12_runtime_shared_memory *shared;
+
     struct d3d12_device *device;
 
     struct vkd3d_private_store private_store;
 };
 
+/* An object opened from a handle of another device. */
+struct vkd3d_shared_object
+{
+    struct d3d12_runtime_shared_desc desc;
+    struct d3d12_runtime_shared_memory *memory;
+    void *pointer;
+};
+
+HRESULT d3d12_shared_heap_open(struct d3d12_device *device, const struct vkd3d_shared_object *shared,
+        struct d3d12_heap **heap);
 HRESULT d3d12_heap_create(struct d3d12_device *device, const D3D12_HEAP_DESC *desc,
         const struct d3d12_resource *resource, ID3D12ProtectedResourceSession *protected_session, struct d3d12_heap **heap);
 struct d3d12_heap *unsafe_impl_from_ID3D12Heap(ID3D12Heap *iface);
@@ -591,6 +605,8 @@ void d3d12_resource_get_tiling(struct d3d12_device *device, const struct d3d12_r
         UINT *sub_resource_tiling_count, UINT first_sub_resource_tiling,
         D3D12_SUBRESOURCE_TILING *sub_resource_tilings);
 
+HRESULT d3d12_shared_resource_open(struct d3d12_device *device, const struct vkd3d_shared_object *shared,
+        struct d3d12_resource **resource);
 HRESULT d3d12_committed_resource_create(struct d3d12_device *device,
         const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_HEAP_FLAGS heap_flags,
         const D3D12_RESOURCE_DESC1 *desc, D3D12_RESOURCE_STATES initial_state,
@@ -1925,6 +1941,9 @@ struct d3d12_device
 
     IUnknown *parent;
     LUID adapter_luid;
+    bool isolated_mmu;
+    HRESULT (*set_stable_power_state)(const LUID *adapter_luid, BOOL enable);
+    const struct vkd3d_shared_object_procs *shared_objects;
 
     struct vkd3d_private_store private_store;
 

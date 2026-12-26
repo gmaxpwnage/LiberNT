@@ -1900,8 +1900,10 @@ static HRESULT vkd3d_init_device_caps(struct d3d12_device *device,
     device->feature_options3.ViewInstancingTier = D3D12_VIEW_INSTANCING_TIER_NOT_SUPPORTED;
     device->feature_options3.BarycentricsSupported = FALSE;
 
-    device->feature_options4.MSAA64KBAlignedTextureSupported = FALSE;
-    device->feature_options4.SharedResourceCompatibilityTier = D3D12_SHARED_RESOURCE_COMPATIBILITY_TIER_0;
+    device->feature_options4.MSAA64KBAlignedTextureSupported = TRUE;
+    device->feature_options4.SharedResourceCompatibilityTier = device->shared_objects
+            && vulkan_info->EXT_external_memory_host && vulkan_info->KHR_timeline_semaphore
+            ? D3D12_SHARED_RESOURCE_COMPATIBILITY_TIER_2 : D3D12_SHARED_RESOURCE_COMPATIBILITY_TIER_0;
     /* An SM 6.2 feature. This would require features->shaderInt16 and
      * VK_KHR_shader_float16_int8. */
     device->feature_options4.Native16BitShaderOpsSupported = FALSE;
@@ -3810,8 +3812,7 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CheckFeatureSupport(ID3D12Device14
             data->UMA = d3d12_device_is_uma(device, &coherent);
             data->CacheCoherentUMA = data->UMA && coherent;
 
-            WARN("Assuming device does not have an isolated memory management unit.\n");
-            data->IsolatedMMU = FALSE;
+            data->IsolatedMMU = device->isolated_mmu;
 
             TRACE("Tile based renderer %#x, UMA %#x, cache coherent UMA %#x, isolated MMU %#x.\n",
                     data->TileBasedRenderer, data->UMA, data->CacheCoherentUMA, data->IsolatedMMU);
@@ -5028,16 +5029,81 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateSharedHandle(ID3D12Device14 
     TRACE("iface %p, object %p, attributes %p, access %#x, name %s, handle %p.\n",
             iface, object, attributes, (uint32_t)access, debugstr_w(name, device->wchar_size), handle);
 
-    return E_NOTIMPL;
+    if (!object || !handle)
+        return E_INVALIDARG;
+
+    if (SUCCEEDED(ID3D12DeviceChild_QueryInterface(object, &IID_ID3D12Fence, (void **)&fence_iface)))
+    {
+        fence = unsafe_impl_from_ID3D12Fence(fence_iface);
+        if (fence->shared)
+            hr = device->shared_objects->share_fence(fence->shared, attributes, access, name, handle);
+        ID3D12Fence_Release(fence_iface);
+        return hr;
+    }
+
+    if (SUCCEEDED(ID3D12DeviceChild_QueryInterface(object, &IID_ID3D12Resource, (void **)&resource_iface)))
+    {
+        resource = unsafe_impl_from_ID3D12Resource(resource_iface);
+        if (resource->flags & VKD3D_RESOURCE_DEDICATED_HEAP)
+            heap = resource->heap;
+        if (heap && heap->shared)
+            hr = device->shared_objects->share_memory(heap->shared, attributes, access, name, handle);
+        ID3D12Resource_Release(resource_iface);
+    }
+    else if (SUCCEEDED(ID3D12DeviceChild_QueryInterface(object, &IID_ID3D12Heap, (void **)&heap_iface)))
+    {
+        heap = unsafe_impl_from_ID3D12Heap(heap_iface);
+        if (heap->shared)
+            hr = device->shared_objects->share_memory(heap->shared, attributes, access, name, handle);
+        ID3D12Heap_Release(heap_iface);
+    }
+    return hr;
+}
+
+static HRESULT d3d12_device_open_shared_fence(struct d3d12_device *device, HANDLE handle, REFIID riid, void **object)
+{
+    struct d3d12_fence *fence;
+    HRESULT hr;
+
+    if (FAILED(hr = d3d12_fence_create(device, 0, D3D12_FENCE_FLAG_SHARED, handle, &fence)))
+        return hr;
+    return d3d12_device_return_object(&fence->ID3D12Fence1_iface, &IID_ID3D12Fence1, riid, object, S_FALSE);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_OpenSharedHandle(ID3D12Device14 *iface,
         HANDLE handle, REFIID riid, void **object)
 {
-    FIXME("iface %p, handle %p, riid %s, object %p stub!\n",
-            iface, handle, debugstr_guid(riid), object);
+    struct d3d12_device *device = impl_from_ID3D12Device14(iface);
+    struct vkd3d_shared_object shared;
+    struct d3d12_resource *resource;
+    struct d3d12_heap *heap;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, handle %p, riid %s, object %p.\n", iface, handle, debugstr_guid(riid), object);
+
+    if (object)
+        *object = NULL;
+    if (!handle)
+        return E_INVALIDARG;
+    if (!device->shared_objects)
+        return E_NOTIMPL;
+
+    if (!device->vk_info.EXT_external_memory_host || IsEqualGUID(riid, &IID_ID3D12Fence)
+            || IsEqualGUID(riid, &IID_ID3D12Fence1)
+            || FAILED(device->shared_objects->open_memory(&device->adapter_luid, handle,
+            &shared.desc, &shared.memory, &shared.pointer)))
+        return d3d12_device_open_shared_fence(device, handle, riid, object);
+
+    if (shared.desc.heap)
+    {
+        if (SUCCEEDED(hr = d3d12_shared_heap_open(device, &shared, &heap)))
+            return d3d12_device_return_object(&heap->ID3D12Heap_iface, &IID_ID3D12Heap, riid, object, S_FALSE);
+    }
+    else if (SUCCEEDED(hr = d3d12_shared_resource_open(device, &shared, &resource)))
+    {
+        return d3d12_device_return_object(&resource->ID3D12Resource2_iface, &IID_ID3D12Resource2, riid, object, S_FALSE);
+    }
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_OpenSharedHandleByName(ID3D12Device14 *iface,
@@ -5048,7 +5114,11 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_OpenSharedHandleByName(ID3D12Devic
     TRACE("iface %p, name %s, access %#x, handle %p.\n",
             iface, debugstr_w(name, device->wchar_size), (uint32_t)access, handle);
 
-    return E_NOTIMPL;
+    if (!name || !handle)
+        return E_INVALIDARG;
+    if (!device->shared_objects)
+        return E_NOTIMPL;
+    return device->shared_objects->open_name(name, access, handle);
 }
 
 static HRESULT STDMETHODCALLTYPE d3d12_device_MakeResident(ID3D12Device14 *iface,
@@ -5090,7 +5160,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_CreateFence(ID3D12Device14 *iface,
 
     if (flags & ~(D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER | D3D12_FENCE_FLAG_NON_MONITORED))
         return E_INVALIDARG;
-    if (FAILED(hr = d3d12_fence_create(device, initial_value, flags, &object)))
+    if (fence && d3d12_runtime_device_removed(&device->validation))
+    {
+        *fence = NULL;
+        return DXGI_ERROR_DEVICE_REMOVED;
+    }
+    if (FAILED(hr = d3d12_fence_create(device, initial_value, flags, NULL, &object)))
         return hr;
 
     return d3d12_device_return_object(&object->ID3D12Fence1_iface, &IID_ID3D12Fence1, riid, fence, S_FALSE);
@@ -5143,7 +5218,13 @@ static HRESULT STDMETHODCALLTYPE d3d12_device_SetStablePowerState(ID3D12Device14
     struct d3d12_device *device = impl_from_ID3D12Device14(iface);
     HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, enable %#x.\n", iface, enable);
+
+    if (!device->set_stable_power_state)
+        return E_NOTIMPL;
+    if ((hr = device->set_stable_power_state(&device->adapter_luid, enable)) == E_FAIL)
+        d3d12_device_mark_as_removed(device, DXGI_ERROR_INVALID_CALL, "Stable power needs developer mode.");
+    return hr;
 }
 
 static const struct d3d12_runtime_root_signature *d3d12_device_runtime_root(ID3D12RootSignature *iface,
@@ -6584,6 +6665,9 @@ static HRESULT d3d12_device_init(struct d3d12_device *device,
             ? VKD3D_SHADER_SPIRV_ENVIRONMENT_VULKAN_1_1 : VKD3D_SHADER_SPIRV_ENVIRONMENT_VULKAN_1_0;
 
     device->adapter_luid = create_info->adapter_luid;
+    device->isolated_mmu = create_info->isolated_mmu;
+    device->set_stable_power_state = create_info->pfn_set_stable_power_state;
+    device->shared_objects = create_info->shared_objects;
     device->removed_reason = S_OK;
     d3d12_runtime_init(&device->validation, &d3d12_device_runtime_callbacks, device, &device->removed_reason, 1);
     device->validation.anisotropic_point_mip = TRUE;

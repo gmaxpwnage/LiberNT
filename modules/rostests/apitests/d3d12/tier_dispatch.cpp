@@ -193,7 +193,7 @@ static void RunTierDispatch(void *)
         if (create_vk)
         {
             ID3D12Device *vk_dev = NULL;
-            hr = create_vk(warp, D3D_FEATURE_LEVEL_11_0, FALSE,
+            hr = create_vk(warp, D3D_FEATURE_LEVEL_11_0, NULL,
                     D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
                     D3D12_DRED_ENABLEMENT_SYSTEM_CONTROLLED,
                     0, __uuidof(ID3D12Device), reinterpret_cast<void **>(&vk_dev));

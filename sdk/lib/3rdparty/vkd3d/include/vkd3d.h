@@ -248,6 +248,33 @@ struct vkd3d_host_time_domain_info
     uint64_t ticks_per_second;
 };
 
+struct d3d12_runtime_shared_fence;
+struct d3d12_runtime_shared_desc;
+struct d3d12_runtime_shared_memory;
+
+/** See d3d12_runtime.h. */
+struct vkd3d_shared_object_procs
+{
+    HRESULT (*create_fence)(const LUID *adapter_luid, UINT64 value, void (*changed)(void *context), void *context,
+            struct d3d12_runtime_shared_fence **fence);
+    HRESULT (*open_fence)(const LUID *adapter_luid, HANDLE handle, void (*changed)(void *context), void *context,
+            struct d3d12_runtime_shared_fence **fence);
+    HRESULT (*watch_fence)(struct d3d12_runtime_shared_fence *fence);
+    void (*destroy_fence)(struct d3d12_runtime_shared_fence *fence);
+    UINT64 (*fence_value)(struct d3d12_runtime_shared_fence *fence);
+    HRESULT (*signal_fence)(struct d3d12_runtime_shared_fence *fence, UINT64 value);
+    HRESULT (*share_fence)(struct d3d12_runtime_shared_fence *fence, const SECURITY_ATTRIBUTES *attributes,
+            DWORD access, const WCHAR *name, HANDLE *handle);
+    HRESULT (*create_memory)(const LUID *adapter_luid, const struct d3d12_runtime_shared_desc *desc,
+            struct d3d12_runtime_shared_memory **memory, void **pointer);
+    HRESULT (*open_memory)(const LUID *adapter_luid, HANDLE handle, struct d3d12_runtime_shared_desc *desc,
+            struct d3d12_runtime_shared_memory **memory, void **pointer);
+    void (*destroy_memory)(struct d3d12_runtime_shared_memory *memory);
+    HRESULT (*share_memory)(struct d3d12_runtime_shared_memory *memory, const SECURITY_ATTRIBUTES *attributes,
+            DWORD access, const WCHAR *name, HANDLE *handle);
+    HRESULT (*open_name)(const WCHAR *name, DWORD access, HANDLE *handle);
+};
+
 /**
  * A chained structure containing device creation parameters.
  */
@@ -299,6 +326,11 @@ struct vkd3d_device_create_info
      * returned by GetAdapterLuid.
      */
     LUID adapter_luid;
+    BOOL isolated_mmu;
+    /** Asks the adapter for stable clocks; E_FAIL means that the device has to be removed. */
+    HRESULT (*pfn_set_stable_power_state)(const LUID *adapter_luid, BOOL enable);
+    /** Kernel objects behind shared fences, resources and heaps; NULL if none can be shared. */
+    const struct vkd3d_shared_object_procs *shared_objects;
 };
 
 /**
@@ -468,6 +500,7 @@ struct vkd3d_device_configuration_info
     D3D12_DRED_ENABLEMENT dred_auto_breadcrumbs;
     D3D12_DRED_ENABLEMENT dred_page_fault;
     UINT configuration_flags;
+    D3D12_DEVICE_FACTORY_FLAGS factory_flags;
 };
 
 VKD3D_API void vkd3d_shader_cache_control(UINT control);

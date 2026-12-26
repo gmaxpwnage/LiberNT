@@ -1,4 +1,4 @@
-@ stdcall D3D12VkCreateDevice(ptr long long long long long ptr ptr)
+@ stdcall D3D12VkCreateDevice(ptr long ptr long long long ptr ptr)
 @ cdecl vkd3d_acquire_vk_queue(ptr)
 @ cdecl vkd3d_create_image_resource(ptr ptr ptr)
 @ cdecl vkd3d_get_device_parent(ptr)

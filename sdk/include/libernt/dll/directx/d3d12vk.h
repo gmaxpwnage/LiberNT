@@ -14,8 +14,9 @@ extern "C" {
 #define D3D12VK_DLL_NAME L"d3d12vk.dll"
 #define D3D12VK_CREATE_DEVICE_NAME "D3D12VkCreateDevice"
 
+/* factory_flags is NULL for D3D12CreateDevice */
 typedef HRESULT (WINAPI *PFN_D3D12VK_CREATE_DEVICE)(IDXGIAdapter *adapter, D3D_FEATURE_LEVEL minimum_feature_level,
-        BOOL independent, D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault,
+        const D3D12_DEVICE_FACTORY_FLAGS *factory_flags, D3D12_DRED_ENABLEMENT auto_breadcrumbs, D3D12_DRED_ENABLEMENT page_fault,
         UINT configuration_flags, REFIID iid, void **device);
 
 #ifdef __cplusplus

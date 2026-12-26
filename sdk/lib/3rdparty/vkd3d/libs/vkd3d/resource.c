@@ -352,6 +352,9 @@ static void d3d12_heap_destroy(struct d3d12_heap *heap)
 
     VK_CALL(vkFreeMemory(device->vk_device, heap->vk_memory, NULL));
 
+    if (heap->shared)
+        device->shared_objects->destroy_memory(heap->shared);
+
     vkd3d_mutex_destroy(&heap->mutex);
 
     if (heap->is_private)
@@ -535,8 +538,152 @@ static VkMemoryPropertyFlags d3d12_heap_get_memory_property_flags(const struct d
     return heap->device->memory_properties.memoryTypes[heap->vk_memory_type].propertyFlags;
 }
 
-static HRESULT d3d12_heap_init(struct d3d12_heap *heap,
-        struct d3d12_device *device, const D3D12_HEAP_DESC *desc, const struct d3d12_resource *resource)
+static bool d3d12_device_shares_heap(const struct d3d12_device *device, D3D12_HEAP_FLAGS heap_flags)
+{
+    return (heap_flags & D3D12_HEAP_FLAG_SHARED) && device->shared_objects && device->vk_info.EXT_external_memory_host;
+}
+
+/* The memory belongs to the caller again if this fails. */
+static HRESULT d3d12_heap_import_memory(struct d3d12_heap *heap, struct d3d12_device *device,
+        const struct d3d12_resource *resource, const VkMemoryRequirements *requirements,
+        const struct vkd3d_shared_object *shared)
+{
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    VkMemoryHostPointerPropertiesEXT host_properties;
+    VkMemoryDedicatedAllocateInfo dedicated_info;
+    VkImportMemoryHostPointerInfoEXT import_info;
+    VkMemoryAllocateFlagsInfo flags_info;
+    VkMemoryAllocateInfo allocate_info;
+    uint32_t memory_types;
+    VkResult vr;
+
+    host_properties.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
+    host_properties.pNext = NULL;
+    host_properties.memoryTypeBits = 0;
+    if ((vr = VK_CALL(vkGetMemoryHostPointerPropertiesEXT(device->vk_device,
+            VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, shared->pointer, &host_properties))) < 0)
+        return hresult_from_vk_result(vr);
+    if (!(memory_types = host_properties.memoryTypeBits & requirements->memoryTypeBits))
+    {
+        WARN("No memory type for shared memory.\n");
+        return E_NOTIMPL;
+    }
+
+    import_info.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
+    import_info.pNext = NULL;
+    import_info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+    import_info.pHostPointer = shared->pointer;
+    if (resource && device->vk_info.KHR_dedicated_allocation)
+    {
+        dedicated_info.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
+        dedicated_info.pNext = NULL;
+        dedicated_info.image = d3d12_resource_is_buffer(resource) ? VK_NULL_HANDLE : resource->u.vk_image;
+        dedicated_info.buffer = d3d12_resource_is_buffer(resource) ? resource->u.vk_buffer : VK_NULL_HANDLE;
+        import_info.pNext = &dedicated_info;
+    }
+    allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+    allocate_info.pNext = &import_info;
+    if (device->vk_info.EXT_device_generated_commands)
+    {
+        flags_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO;
+        flags_info.pNext = &import_info;
+        flags_info.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
+        flags_info.deviceMask = 0;
+        allocate_info.pNext = &flags_info;
+    }
+    allocate_info.allocationSize = shared->desc.byte_size;
+    allocate_info.memoryTypeIndex = vkd3d_log2i(memory_types);
+    if ((vr = VK_CALL(vkAllocateMemory(device->vk_device, &allocate_info, NULL, &heap->vk_memory))) < 0)
+    {
+        WARN("Failed to import shared memory, vr %d.\n", vr);
+        return hresult_from_vk_result(vr);
+    }
+
+    if (!resource)
+        vr = VK_SUCCESS;
+    else if (d3d12_resource_is_buffer(resource))
+        vr = VK_CALL(vkBindBufferMemory(device->vk_device, resource->u.vk_buffer, heap->vk_memory, 0));
+    else
+        vr = VK_CALL(vkBindImageMemory(device->vk_device, resource->u.vk_image, heap->vk_memory, 0));
+    if (vr < 0)
+    {
+        WARN("Failed to bind shared memory, vr %d.\n", vr);
+        VK_CALL(vkFreeMemory(device->vk_device, heap->vk_memory, NULL));
+        return hresult_from_vk_result(vr);
+    }
+
+    heap->vk_memory_type = allocate_info.memoryTypeIndex;
+    heap->shared = shared->memory;
+    return S_OK;
+}
+
+static HRESULT d3d12_heap_init_shared(struct d3d12_heap *heap, struct d3d12_device *device,
+        const struct d3d12_resource *resource, const struct vkd3d_shared_object *opened)
+{
+    static const VkImageSubresource picture = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0};
+    const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
+    VkMemoryRequirements requirements;
+    struct vkd3d_shared_object shared;
+    VkSubresourceLayout layout;
+    D3D12_RESOURCE_DESC desc;
+    unsigned int row_pitch = 0;
+    HRESULT hr;
+
+    if (!resource)
+    {
+        requirements.size = heap->desc.SizeInBytes;
+        requirements.memoryTypeBits = ~(uint32_t)0;
+    }
+    else if (d3d12_resource_is_buffer(resource))
+    {
+        VK_CALL(vkGetBufferMemoryRequirements(device->vk_device, resource->u.vk_buffer, &requirements));
+    }
+    else
+    {
+        VK_CALL(vkGetImageMemoryRequirements(device->vk_device, resource->u.vk_image, &requirements));
+        memcpy(&desc, &resource->desc, sizeof(desc));
+        if ((resource->flags & VKD3D_RESOURCE_LINEAR_TILING) && d3d12_runtime_shared_picture(&desc))
+        {
+            VK_CALL(vkGetImageSubresourceLayout(device->vk_device, resource->u.vk_image, &picture, &layout));
+            row_pitch = layout.rowPitch;
+        }
+    }
+
+    if (opened)
+    {
+        if (opened->desc.row_pitch != row_pitch || opened->desc.byte_size < requirements.size)
+        {
+            FIXME("Shared layout with a row pitch of %u and %#"PRIx64" bytes, expected %u and %#"PRIx64".\n",
+                    opened->desc.row_pitch, opened->desc.byte_size, row_pitch, requirements.size);
+            return E_NOTIMPL;
+        }
+        hr = d3d12_heap_import_memory(heap, device, resource, &requirements, opened);
+    }
+    else
+    {
+        memset(&shared, 0, sizeof(shared));
+        shared.desc.heap = !resource;
+        shared.desc.heap_properties = heap->desc.Properties;
+        shared.desc.heap_flags = heap->desc.Flags;
+        shared.desc.heap_size = heap->desc.SizeInBytes;
+        shared.desc.heap_alignment = heap->desc.Alignment;
+        shared.desc.byte_size = align(requirements.size, D3D12_DEFAULT_RESOURCE_PLACEMENT_ALIGNMENT);
+        shared.desc.row_pitch = row_pitch;
+        if (resource)
+            memcpy(&shared.desc.resource, &resource->desc, sizeof(shared.desc.resource));
+        if (FAILED(hr = device->shared_objects->create_memory(&device->adapter_luid, &shared.desc,
+                &shared.memory, &shared.pointer)))
+            return hr;
+        if (FAILED(hr = d3d12_heap_import_memory(heap, device, resource, &requirements, &shared)))
+            device->shared_objects->destroy_memory(shared.memory);
+    }
+    if (resource)
+        heap->desc.SizeInBytes = requirements.size;
+    return hr;
+}
+
+static HRESULT d3d12_heap_init(struct d3d12_heap *heap, struct d3d12_device *device, const D3D12_HEAP_DESC *desc,
+        const struct d3d12_resource *resource, const struct vkd3d_shared_object *opened)
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     VkMemoryRequirements memory_requirements;
@@ -554,6 +701,7 @@ static HRESULT d3d12_heap_init(struct d3d12_heap *heap,
 
     heap->map_ptr = NULL;
     heap->map_count = 0;
+    heap->shared = NULL;
 
     if (!heap->desc.Properties.CreationNodeMask)
         heap->desc.Properties.CreationNodeMask = 1;
@@ -577,7 +725,11 @@ static HRESULT d3d12_heap_init(struct d3d12_heap *heap,
         return hr;
     }
 
-    if (resource)
+    if (opened || d3d12_device_shares_heap(device, heap->desc.Flags))
+    {
+        hr = d3d12_heap_init_shared(heap, device, resource, opened);
+    }
+    else if (resource)
     {
         if (d3d12_resource_is_buffer(resource))
         {
@@ -615,7 +767,7 @@ static HRESULT d3d12_heap_init(struct d3d12_heap *heap,
     if (!heap->is_private)
         d3d12_device_add_ref(heap->device);
 
-    if (d3d12_heap_get_memory_property_flags(heap) & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)
+    if (!heap->shared && (d3d12_heap_get_memory_property_flags(heap) & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
     {
         if ((vr = VK_CALL(vkMapMemory(device->vk_device,
                 heap->vk_memory, 0, VK_WHOLE_SIZE, 0, &heap->map_ptr))) < 0)
@@ -643,7 +795,7 @@ HRESULT d3d12_heap_create(struct d3d12_device *device, const D3D12_HEAP_DESC *de
     if (!(object = vkd3d_malloc(sizeof(*object))))
         return E_OUTOFMEMORY;
 
-    if (FAILED(hr = d3d12_heap_init(object, device, desc, resource)))
+    if (FAILED(hr = d3d12_heap_init(object, device, desc, resource, NULL)))
     {
         vkd3d_free(object);
         return hr;
@@ -654,6 +806,40 @@ HRESULT d3d12_heap_create(struct d3d12_device *device, const D3D12_HEAP_DESC *de
     *heap = object;
 
     return S_OK;
+}
+
+static HRESULT d3d12_heap_open(struct d3d12_device *device, const D3D12_HEAP_DESC *desc,
+        const struct d3d12_resource *resource, const struct vkd3d_shared_object *shared, struct d3d12_heap **heap)
+{
+    struct d3d12_heap *object;
+    HRESULT hr;
+
+    if (!(object = vkd3d_malloc(sizeof(*object))))
+        hr = E_OUTOFMEMORY;
+    else if (FAILED(hr = d3d12_heap_init(object, device, desc, resource, shared)))
+        vkd3d_free(object);
+    if (FAILED(hr))
+    {
+        device->shared_objects->destroy_memory(shared->memory);
+        return hr;
+    }
+
+    TRACE("Opened shared heap %p.\n", object);
+
+    *heap = object;
+    return S_OK;
+}
+
+HRESULT d3d12_shared_heap_open(struct d3d12_device *device, const struct vkd3d_shared_object *shared,
+        struct d3d12_heap **heap)
+{
+    D3D12_HEAP_DESC desc;
+
+    desc.SizeInBytes = shared->desc.heap_size;
+    desc.Properties = shared->desc.heap_properties;
+    desc.Alignment = shared->desc.heap_alignment;
+    desc.Flags = shared->desc.heap_flags;
+    return d3d12_heap_open(device, &desc, NULL, shared, heap);
 }
 
 static VkImageType vk_image_type_from_d3d12_resource_dimension(D3D12_RESOURCE_DIMENSION dimension)
@@ -1003,6 +1189,19 @@ static HRESULT vkd3d_create_image(struct d3d12_device *device,
     if (image_info.tiling == VK_IMAGE_TILING_OPTIMAL && !sparse_resource
             && !vkd3d_format_has_optimal_tiling(device, format) && vkd3d_is_linear_tiling_supported(device, &image_info))
         image_info.tiling = VK_IMAGE_TILING_LINEAR;
+
+    if (d3d12_device_shares_heap(device, heap_flags))
+    {
+        external_info.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
+        external_info.pNext = image_info.pNext;
+        external_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+        image_info.pNext = &external_info;
+        /* Direct3D 11 reads such a picture by its row pitch. */
+        if (image_info.samples == VK_SAMPLE_COUNT_1_BIT && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+                && vkd3d_is_linear_tiling_supported(device, &image_info))
+            image_info.tiling = VK_IMAGE_TILING_LINEAR;
+    }
+
     if (resource && image_info.tiling == VK_IMAGE_TILING_LINEAR)
         resource->flags |= VKD3D_RESOURCE_LINEAR_TILING;
 
@@ -2277,6 +2476,44 @@ HRESULT d3d12_committed_resource_create(struct d3d12_device *device,
     d3d12_resource_init_vk_address(object, device);
 
     TRACE("Created committed resource %p.\n", object);
+
+    *resource = object;
+
+    return S_OK;
+}
+
+HRESULT d3d12_shared_resource_open(struct d3d12_device *device, const struct vkd3d_shared_object *shared,
+        struct d3d12_resource **resource)
+{
+    struct d3d12_resource *object;
+    D3D12_HEAP_DESC heap_desc;
+    D3D12_RESOURCE_DESC1 desc;
+    HRESULT hr;
+
+    d3d12_resource_desc1_from_desc(&desc, &shared->desc.resource);
+    heap_desc.SizeInBytes = 0;
+    heap_desc.Properties = shared->desc.heap_properties;
+    heap_desc.Alignment = 0;
+    heap_desc.Flags = shared->desc.heap_flags | D3D12_HEAP_FLAG_SHARED;
+    if (FAILED(hr = d3d12_resource_create(device, &heap_desc.Properties, heap_desc.Flags, &desc,
+            D3D12_RESOURCE_STATE_COMMON, NULL, &object)))
+    {
+        device->shared_objects->destroy_memory(shared->memory);
+        return hr;
+    }
+    /* A transition from an undefined layout may lose the contents. */
+    object->flags &= ~VKD3D_RESOURCE_INITIAL_STATE_TRANSITION;
+
+    if (FAILED(hr = d3d12_heap_open(device, &heap_desc, object, shared, &object->heap)))
+    {
+        d3d12_resource_Release(&object->ID3D12Resource2_iface);
+        return hr;
+    }
+    object->flags |= VKD3D_RESOURCE_DEDICATED_HEAP;
+
+    d3d12_resource_init_vk_address(object, device);
+
+    TRACE("Opened shared resource %p.\n", object);
 
     *resource = object;
 

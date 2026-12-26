@@ -1020,6 +1020,8 @@ static void d3d12_fence_signal_timeline_semaphore(struct d3d12_fence *fence, uin
             if (fence->timeline_value == fence->semaphores[i].u.timeline_value)
             {
                 fence->value = fence->semaphores[i].value;
+                if (fence->shared)
+                    fence->device->shared_objects->signal_fence(fence->shared, fence->value);
                 d3d12_fence_signal_external_events_locked(fence);
                 fence->semaphores[i] = fence->semaphores[--fence->semaphore_count];
                 did_signal = true;
@@ -1098,6 +1100,13 @@ static void d3d12_fence_decref(struct d3d12_fence *fence)
 
     device = fence->device;
 
+    if (fence->shared)
+        device->shared_objects->destroy_fence(fence->shared);
+
+    vkd3d_mutex_lock(&device->fences_mutex);
+    list_remove(&fence->device_entry);
+    vkd3d_mutex_unlock(&device->fences_mutex);
+
     vkd3d_private_store_destroy(&fence->private_store);
 
     d3d12_fence_destroy_vk_objects(fence);
@@ -1160,12 +1169,55 @@ static HRESULT STDMETHODCALLTYPE d3d12_fence_GetDevice(ID3D12Fence1 *iface, REFI
     return d3d12_device_query_interface(fence->device, iid, device);
 }
 
+static HRESULT d3d12_fence_update_shared_value(struct d3d12_fence *fence)
+{
+    uint64_t value;
+
+    vkd3d_mutex_lock(&fence->mutex);
+
+    if ((value = fence->device->shared_objects->fence_value(fence->shared)) == fence->value)
+    {
+        vkd3d_mutex_unlock(&fence->mutex);
+        return S_OK;
+    }
+    fence->value = value;
+    fence->cpu_signal_timeline_value = fence->pending_timeline_value;
+    d3d12_fence_signal_external_events_locked(fence);
+    d3d12_fence_update_pending_value_locked(fence);
+
+    vkd3d_mutex_unlock(&fence->mutex);
+
+    return d3d12_device_flush_blocked_queues(fence->device);
+}
+
+static void d3d12_fence_shared_value_changed(void *context)
+{
+    struct d3d12_fence *fence = context;
+    struct d3d12_device *device;
+    unsigned int refcount;
+
+    /* Whoever dropped the last reference waits for this thread. */
+    do
+    {
+        if (!(refcount = *(const volatile unsigned int *)&fence->internal_refcount))
+            return;
+    } while (!vkd3d_atomic_compare_exchange_u32(&fence->internal_refcount, refcount, refcount + 1));
+
+    d3d12_device_add_ref(device = fence->device);
+    d3d12_fence_update_shared_value(fence);
+    d3d12_fence_decref(fence);
+    d3d12_device_release(device);
+}
+
 static UINT64 STDMETHODCALLTYPE d3d12_fence_GetCompletedValue(ID3D12Fence1 *iface)
 {
     struct d3d12_fence *fence = impl_from_ID3D12Fence1(iface);
     uint64_t completed_value;
 
     TRACE("iface %p.\n", iface);
+
+    if (fence->shared)
+        d3d12_fence_update_shared_value(fence);
 
     vkd3d_mutex_lock(&fence->mutex);
     completed_value = d3d12_runtime_device_removed(&fence->device->validation) ? UINT64_MAX : fence->value;
@@ -1200,6 +1252,9 @@ static HRESULT STDMETHODCALLTYPE d3d12_fence_SetEventOnCompletion(ID3D12Fence1 *
     unsigned int i;
 
     TRACE("iface %p, value %#"PRIx64", event %p.\n", iface, value, event);
+
+    if (fence->shared)
+        d3d12_fence_update_shared_value(fence);
 
     vkd3d_mutex_lock(&fence->mutex);
 
@@ -1276,6 +1331,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_fence_Signal(ID3D12Fence1 *iface, UINT64 
 
     TRACE("iface %p, value %#"PRIx64".\n", iface, value);
 
+    if (fence->shared)
+    {
+        HRESULT hr = fence->device->shared_objects->signal_fence(fence->shared, value);
+
+        return FAILED(hr) ? hr : d3d12_fence_update_shared_value(fence);
+    }
     if (fence->timeline_semaphore)
         return d3d12_fence_signal_cpu_timeline_semaphore(fence, value);
     return d3d12_fence_signal(fence, value, VK_NULL_HANDLE, true);
@@ -1321,8 +1382,31 @@ struct d3d12_fence *unsafe_impl_from_ID3D12Fence(ID3D12Fence *iface)
     return impl_from_ID3D12Fence1(iface1);
 }
 
+static HRESULT d3d12_fence_init_shared(struct d3d12_fence *fence, struct d3d12_device *device,
+        UINT64 initial_value, HANDLE shared_handle)
+{
+    HRESULT hr;
+
+    if (!device->shared_objects || !device->vk_info.KHR_timeline_semaphore)
+    {
+        FIXME("Shared fences are not supported.\n");
+        return shared_handle ? E_NOTIMPL : S_OK;
+    }
+    if (shared_handle)
+        hr = device->shared_objects->open_fence(&device->adapter_luid, shared_handle,
+                d3d12_fence_shared_value_changed, fence, &fence->shared);
+    else
+        hr = device->shared_objects->create_fence(&device->adapter_luid, initial_value,
+                d3d12_fence_shared_value_changed, fence, &fence->shared);
+    if (FAILED(hr))
+        fence->shared = NULL;
+    else
+        fence->value = fence->max_pending_value = device->shared_objects->fence_value(fence->shared);
+    return hr;
+}
+
 static HRESULT d3d12_fence_init(struct d3d12_fence *fence, struct d3d12_device *device,
-        UINT64 initial_value, D3D12_FENCE_FLAGS flags)
+        UINT64 initial_value, D3D12_FENCE_FLAGS flags, HANDLE shared_handle)
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     VkResult vr;
@@ -1334,11 +1418,14 @@ static HRESULT d3d12_fence_init(struct d3d12_fence *fence, struct d3d12_device *
 
     fence->value = initial_value;
     fence->max_pending_value = initial_value;
+    fence->shared = NULL;
+    fence->flags = flags;
+
+    if ((flags & (D3D12_FENCE_FLAG_SHARED | D3D12_FENCE_FLAG_SHARED_CROSS_ADAPTER))
+            && FAILED(hr = d3d12_fence_init_shared(fence, device, initial_value, shared_handle)))
+        return hr;
 
     vkd3d_mutex_init(&fence->mutex);
-
-    if ((fence->flags = flags))
-        FIXME("Ignoring flags %#x.\n", flags);
 
     fence->events = NULL;
     fence->events_size = 0;
@@ -1353,6 +1440,8 @@ static HRESULT d3d12_fence_init(struct d3d12_fence *fence, struct d3d12_device *
             &fence->timeline_semaphore)) < 0)
     {
         WARN("Failed to create timeline semaphore, vr %d.\n", vr);
+        if (fence->shared)
+            device->shared_objects->destroy_fence(fence->shared);
         vkd3d_mutex_destroy(&fence->mutex);
         return hresult_from_vk_result(vr);
     }
@@ -1366,24 +1455,40 @@ static HRESULT d3d12_fence_init(struct d3d12_fence *fence, struct d3d12_device *
     if (FAILED(hr = vkd3d_private_store_init(&fence->private_store)))
     {
         VK_CALL(vkDestroySemaphore(device->vk_device, fence->timeline_semaphore, NULL));
+        if (fence->shared)
+            device->shared_objects->destroy_fence(fence->shared);
         vkd3d_mutex_destroy(&fence->mutex);
         return hr;
     }
 
     d3d12_device_add_ref(fence->device = device);
 
+    vkd3d_mutex_lock(&device->fences_mutex);
+    list_add_tail(&device->fences, &fence->device_entry);
+    vkd3d_mutex_unlock(&device->fences_mutex);
+
     return S_OK;
 }
 
 HRESULT d3d12_fence_create(struct d3d12_device *device,
-        uint64_t initial_value, D3D12_FENCE_FLAGS flags, struct d3d12_fence **fence)
+        uint64_t initial_value, D3D12_FENCE_FLAGS flags, HANDLE shared_handle, struct d3d12_fence **fence)
 {
     struct d3d12_fence *object;
+    HRESULT hr;
 
     if (!(object = vkd3d_malloc(sizeof(*object))))
         return E_OUTOFMEMORY;
 
-    d3d12_fence_init(object, device, initial_value, flags);
+    if (FAILED(hr = d3d12_fence_init(object, device, initial_value, flags, shared_handle)))
+    {
+        vkd3d_free(object);
+        return hr;
+    }
+    if (object->shared && FAILED(hr = device->shared_objects->watch_fence(object->shared)))
+    {
+        d3d12_fence_decref(object);
+        return hr;
+    }
 
     TRACE("Created fence %p.\n", object);
 
