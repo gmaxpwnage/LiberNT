@@ -15,6 +15,7 @@ QuickLaunchShortcuts=26, Microsoft\Internet Explorer\Quick Launch
 %SystemRoot%\explorer.exe, %EXPLORER_TITLE%, %EXPLORER_DESC%, 1, %HOMEDRIVE%%HOMEPATH%
 %SystemRoot%\system32\terminal.exe, %LXTERM_TITLE%, %LXTERM_DESC%, 0, %HOMEDRIVE%%HOMEPATH%, -p Ubuntu, %SystemRoot%\system32\lxterm.exe
 %SystemRoot%\system32\lntget.exe, %LNTGET_TITLE%, %LNTGET_DESC%, 0, %SystemRoot%\system32, gui
+%SystemRoot%\system32\phone.exe, %PHONE_TITLE%, %PHONE_DESC%, 0
 
 [AdminToolsShortcuts]
 %SystemRoot%\system32\servman.exe, %SERVMAN_TITLE%, %SERVMAN_DESC%, 0
@@ -87,6 +88,8 @@ NETASSIST_TITLE=Network Assistance
 NETASSIST_DESC=Show the network assistance key for a LiberNT developer
 LNTGET_TITLE=LntGet
 LNTGET_DESC=Search, download, and install software
+PHONE_TITLE=Phone
+PHONE_DESC=Make calls and send text messages
 COMPONENTS_TITLE=Optional Components
 COMPONENTS_DESC=Download and install optional LiberNT components
 LNTDRV_TITLE=LiberNT Driver Installer

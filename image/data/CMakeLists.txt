@@ -156,6 +156,9 @@ add_livecd_shortcut("LiberNT Explorer"
     "shell:windows\\explorer.exe" ICON_INDEX 1
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_programs}" "${dir_quicklaunch}")
+add_livecd_shortcut("Phone"
+    "shell:system\\phone.exe" ICON_INDEX 0
+    DESTINATION "${dir_startmenu_programs}")
 add_livecd_shortcut("Terminal"
     "shell:system\\terminal.exe" ICON_INDEX 0
     WORKDIR "${envvar_homedrive}${envvar_homepath}"

@@ -1,0 +1,36 @@
+#pragma once
+
+#define IDS_TITLE                   100
+#define IDS_NO_RADIO                101
+#define IDS_SEARCHING               102
+#define IDS_STATUS                  103
+#define IDS_ROAMING                 104
+#define IDS_NO_CALLS                105
+#define IDS_KEYPAD                  106
+#define IDS_MESSAGES                107
+#define IDS_CALL                    108
+#define IDS_ANSWER                  109
+#define IDS_END                     110
+#define IDS_DECLINE                 111
+#define IDS_SEND                    112
+#define IDS_NUMBER                  113
+#define IDS_TEXT                    114
+#define IDS_DIALING                 115
+#define IDS_RINGING                 116
+#define IDS_INCOMING                117
+#define IDS_ACTIVE                  118
+#define IDS_HELD                    119
+#define IDS_ENDING                  120
+#define IDS_UNKNOWN_NUMBER          121
+#define IDS_CALL_FAILED             122
+#define IDS_SENDING                 123
+#define IDS_SENT                    124
+#define IDS_SEND_FAILED             125
+#define IDS_BAD_MESSAGE             126
+#define IDS_BAD_NUMBER              127
+#define IDS_FROM                    128
+#define IDS_TO                      129
+#define IDS_NEW_MESSAGE             130
+#define IDS_NOT_SAVED               131
+#define IDS_MISSING_PART            132
+#define IDS_NO_ANSWER               133
