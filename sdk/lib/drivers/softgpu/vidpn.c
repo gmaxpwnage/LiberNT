@@ -34,6 +34,8 @@ static NTSTATUS
 SoftGpuScheduleScanout(
     _Inout_ PSOFTGPU_DEVICE Device);
 
+static KDEFERRED_ROUTINE SoftGpuFlipDpcRoutine;
+
 /*
  * STATUS_GRAPHICS_NO_RECOMMENDED_VIDPN_TOPOLOGY and STATUS_MONITOR_NO_DESCRIPTOR
  * are defined in ntstatus.h (pulled in via ntddk.h / wdm.h).
@@ -1605,6 +1607,7 @@ SoftGpuScanoutInitializeDevice(
     ExInitializeWorkItem(&Device->ScanoutWorkItem,
                          SoftGpuScanoutWorker,
                          Device);
+    KeInitializeDpc(&Device->FlipDpc, SoftGpuFlipDpcRoutine, Device);
     Device->ScanoutRundownCompleted = FALSE;
     Device->ScanoutWorkQueued = 0;
 }
@@ -1796,6 +1799,9 @@ SoftGpuScanoutStop(
 
     if (!Device->ScanoutRundownCompleted)
     {
+        KeRemoveQueueDpc(&Device->FlipDpc);
+        KeFlushQueuedDpcs();
+        Device->ArmedFlip = 0;
         ExWaitForRundownProtectionRelease(&Device->ScanoutRundown);
         Device->ScanoutRundownCompleted = TRUE;
     }
@@ -2199,8 +2205,7 @@ SoftGpuDdiPresentDisplayOnly(
                                           &DestinationRect);
         if (!NT_SUCCESS(Status))
             break;
-        if (Destination == Device->Scanout)
-            SoftGpuPlatformScanoutWritten(Device, &DestinationRect);
+        SoftGpuPlatformScanoutWritten(Device, &DestinationRect);
     }
     for (Index = 0;
          NT_SUCCESS(Status) && Index < PresentDisplayOnly->NumDirtyRects;
@@ -2229,7 +2234,7 @@ SoftGpuDdiPresentDisplayOnly(
                                           Rotate180,
                                           &Rect,
                                           &DestinationRect);
-        if (NT_SUCCESS(Status) && Destination == Device->Scanout)
+        if (NT_SUCCESS(Status))
             SoftGpuPlatformScanoutWritten(Device, &DestinationRect);
     }
     KeMemoryBarrier();
@@ -2287,13 +2292,63 @@ SoftGpuScheduleScanout(
     if (QueueWork)
     {
         ExQueueWorkItem(&Device->ScanoutWorkItem,
-                        DelayedWorkQueue);
+                        Device->PlatformControlVsync != NULL ? CriticalWorkQueue : DelayedWorkQueue);
         /* The queued worker owns this rundown reference. */
         return STATUS_SUCCESS;
     }
 
     ExReleaseRundownProtection(&Device->ScanoutRundown);
     return Status;
+}
+
+#define SOFTGPU_FLIP(Pitch, Offset) (((LONG64)(Pitch) << 32) | (LONG64)(Offset))
+#define SOFTGPU_FLIP_TO_NOTHING     SOFTGPU_FLIP(0, 1)
+C_ASSERT(SOFTGPU_MAX_ALLOCATION_SLAB_SIZE <= MAXULONG);
+
+/* Every primary has the size of the mode. */
+static VOID
+SoftGpuSetCurrentPrimary(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ LONG64 Flip)
+{
+    KIRQL OldIrql;
+
+    ASSERT(Flip != 0);
+    KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
+    Device->CurrentPrimaryValid = Flip != SOFTGPU_FLIP_TO_NOTHING;
+    if (Device->CurrentPrimaryValid)
+    {
+        Device->CurrentPrimaryOffset = (ULONG)Flip;
+        Device->CurrentPrimaryPitch = (ULONG)(Flip >> 32);
+        Device->CurrentPrimaryWidth = Device->Width;
+        Device->CurrentPrimaryHeight = Device->Height;
+    }
+    if (++Device->ScanoutGeneration == 0)
+        ++Device->ScanoutGeneration;
+    KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
+}
+
+static VOID
+NTAPI
+SoftGpuFlipDpcRoutine(
+    _In_ PKDPC Dpc,
+    _In_opt_ PVOID DeferredContext,
+    _In_opt_ PVOID SystemArgument1,
+    _In_opt_ PVOID SystemArgument2)
+{
+    PSOFTGPU_DEVICE Device = DeferredContext;
+    LONG64 Flip;
+
+    UNREFERENCED_PARAMETER(Dpc);
+    UNREFERENCED_PARAMETER(SystemArgument1);
+    UNREFERENCED_PARAMETER(SystemArgument2);
+
+    ASSERT(Device != NULL);
+    Flip = InterlockedExchange64(&Device->ArmedFlip, 0);
+    if (Flip == 0)
+        return;
+    SoftGpuSetCurrentPrimary(Device, Flip);
+    (VOID)SoftGpuScheduleScanout(Device);
 }
 
 /*
@@ -2318,7 +2373,7 @@ SoftGpuDdiSetVidPnSourceAddress(
     ULONG            Width;
     ULONG            Height;
     ULONG            Pitch;
-    KIRQL            OldIrql;
+    LONG64           Flip;
 
     if (Device == NULL || Device->Magic != SOFTGPU_DEVICE_MAGIC ||
         SetVidPnSourceAddress == NULL)
@@ -2406,26 +2461,22 @@ SoftGpuDdiSetVidPnSourceAddress(
             return STATUS_GRAPHICS_INVALID_ALLOCATION_USAGE;
         }
 
-        KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
-        Device->CurrentPrimaryOffset =
-            PrimaryAddress - FbBase;
-        Device->CurrentPrimaryPitch = Pitch;
-        Device->CurrentPrimaryWidth = Width;
-        Device->CurrentPrimaryHeight = Height;
-        Device->CurrentPrimaryValid = TRUE;
-        if (++Device->ScanoutGeneration == 0)
-            ++Device->ScanoutGeneration;
-        KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
+        Flip = SOFTGPU_FLIP(Pitch, PrimaryAddress - FbBase);
     }
     else
     {
-        KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
-        Device->CurrentPrimaryValid = FALSE;
-        if (++Device->ScanoutGeneration == 0)
-            ++Device->ScanoutGeneration;
-        KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
+        Flip = SOFTGPU_FLIP_TO_NOTHING;
     }
 
+    /* A flip comes with the interrupt lock held, above the locks and the worker of the scan-out. */
+    if (KeGetCurrentIrql() > DISPATCH_LEVEL)
+    {
+        InterlockedExchange64(&Device->ArmedFlip, Flip);
+        KeInsertQueueDpc(&Device->FlipDpc, NULL, NULL);
+        return STATUS_SUCCESS;
+    }
+
+    SoftGpuSetCurrentPrimary(Device, Flip);
     return SoftGpuScheduleScanout(Device);
 }
 

@@ -178,6 +178,11 @@ typedef NTSTATUS
     _Inout_ struct _SOFTGPU_DEVICE *Device,
     _In_ const SOFTGPU_DISPLAY_MODE *Mode);
 
+typedef VOID
+(*PSOFTGPU_PLATFORM_CONTROL_VSYNC)(
+    _Inout_ struct _SOFTGPU_DEVICE *Device,
+    _In_ BOOLEAN Enable);
+
 #ifndef SOFTGPU_MAX_OVERLAYS
 #define SOFTGPU_MAX_OVERLAYS            0UL
 #endif
@@ -297,6 +302,8 @@ typedef struct _SOFTGPU_DEVICE
     PHYSICAL_ADDRESS    FrameBufferPhys;
     SIZE_T              FrameBufferSize;
     MEMORY_CACHING_TYPE FrameBufferCacheType;
+    /* System memory that the renderer uses, reported as the last segment for the budgets */
+    SIZE_T              SharedMemorySize;
     /* Render-only adapters: the aperture segment and the system pages mapped into it. */
     SIZE_T              ApertureSize;
     KSPIN_LOCK          ApertureLock;
@@ -354,6 +361,16 @@ typedef struct _SOFTGPU_DEVICE
     PVOID               PlatformContext;
     PVOID               PlatformServicesContext;
     BOOLEAN             PlatformDirectScanout;
+
+    /*
+     * A platform that owns its v-sync interrupt reports each v-sync and the
+     * address on the screen with SoftGpuNotifyVsync. dxgkrnl then flips with
+     * SetVidPnSourceAddress and keeps a surface until it has left the screen.
+     */
+    PSOFTGPU_PLATFORM_CONTROL_VSYNC PlatformControlVsync;
+    KDPC                FlipDpc;
+    /* The surface of a flip for FlipDpc: pitch and offset in the slab */
+    DECLSPEC_ALIGN(8) volatile LONG64 ArmedFlip;
     BOOLEAN             PlatformSystemDisplay;
     BOOLEAN             PlatformHardwarePointer;
     /* The platform turns its pointer plane on and off at run time with
@@ -465,6 +482,8 @@ typedef struct _SOFTGPU_PLATFORM_CONFIG
     UCHAR               Edid[SOFTGPU_EDID_SIZE];
     ULONG               EdidLength;
     BOOLEAN             RenderOnly;
+    /* The renderer of the platform uses system memory beside the allocations of this engine */
+    BOOLEAN             SharesSystemMemory;
 } SOFTGPU_PLATFORM_CONFIG, *PSOFTGPU_PLATFORM_CONFIG;
 
 /*
@@ -1063,6 +1082,11 @@ SoftGpuDpcRoutine(
     _In_opt_ PVOID   DeferredContext,
     _In_opt_ PVOID   SystemArgument1,
     _In_opt_ PVOID   SystemArgument2);
+
+VOID
+SoftGpuNotifyVsync(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ PHYSICAL_ADDRESS PhysicalAddress);
 
 VOID
 NTAPI

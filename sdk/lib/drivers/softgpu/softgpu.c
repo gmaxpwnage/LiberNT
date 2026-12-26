@@ -1357,6 +1357,8 @@ SoftGpuStartDevice(
         SoftGpuQueryAcpiPanel(Device, DxgkInterface);
         Device->HighestDmaAddress =
             PlatformConfig.HighestFrameBufferAddress;
+        if (PlatformConfig.SharesSystemMemory)
+            Device->SharedMemorySize = (SoftGpuPhysicalMemorySize() / 2) & ~(SIZE_T)(PAGE_SIZE - 1);
 
         Status = SoftGpuScanoutStart(Device, &PlatformConfig);
         if (!NT_SUCCESS(Status))
@@ -1371,7 +1373,7 @@ SoftGpuStartDevice(
         {
             SIZE_T NextFrameBufferSize = max(
                 RequiredFrameBufferSize,
-                (PreferredFrameBufferSize - PreferredFrameBufferSize / 4) &
+                (PreferredFrameBufferSize - PreferredFrameBufferSize / 8) &
                     ~((SIZE_T)PAGE_SIZE - 1));
 
             for (Index = 0; Index < PlatformConfig.ModeCount; Index++)
@@ -1848,7 +1850,8 @@ SoftGpuDdiGetNodeMetadata(
  */
 /* The QUERYSEGMENT flavours share field names; fill them uniformly.
  * Count pass (pSegmentDescriptor == NULL): */
-#define SOFTGPU_SEGMENT_COUNT(Dev) (!(Dev)->RenderOnly && (Dev)->DmaWorkspaceSize != 0 ? 2U : 1U)
+#define SOFTGPU_PLACEMENT_SEGMENTS(Dev) (!(Dev)->RenderOnly && (Dev)->DmaWorkspaceSize != 0 ? 2U : 1U)
+#define SOFTGPU_SEGMENT_COUNT(Dev) (SOFTGPU_PLACEMENT_SEGMENTS(Dev) + ((Dev)->SharedMemorySize != 0 ? 1U : 0U))
 #define SOFTGPU_FILL_SEGMENT_COUNTS(pOut)                                   \
     do {                                                                    \
         (pOut)->NbSegment                   = SOFTGPU_SEGMENT_COUNT(Device); \
@@ -1857,7 +1860,9 @@ SoftGpuDdiGetNodeMetadata(
         (pOut)->PagingBufferPrivateDataSize = 0;                            \
     } while (0)
 
-/* General allocations use segment 1; an optional DMA workspace is segment 2. */
+/* General allocations use segment 1; an optional DMA workspace is segment 2.
+ * The shared memory segment counts for the budgets and holds no allocation. It
+ * is no aperture: the kernel would then use virtual addresses for its presents. */
 #define SOFTGPU_FILL_SEGMENT_DESC(pDesc, Dev, Index)                        \
     do {                                                                    \
         RtlZeroMemory((pDesc), sizeof(*(pDesc)));                           \
@@ -1874,6 +1879,14 @@ SoftGpuDdiGetNodeMetadata(
             break;                                                          \
         }                                                                   \
         (pDesc)->Flags.PopulatedFromSystemMemory = 1;                       \
+        if ((Index) >= SOFTGPU_PLACEMENT_SEGMENTS(Dev))                     \
+        {                                                                   \
+            (pDesc)->Flags.CpuVisible = 0;                                  \
+            (pDesc)->BaseAddress.QuadPart = (Dev)->HighestDmaAddress.QuadPart + 1; \
+            (pDesc)->Size = (Dev)->SharedMemorySize;                        \
+            (pDesc)->CommitLimit = (pDesc)->Size;                           \
+            break;                                                          \
+        }                                                                   \
         (pDesc)->Flags.CacheCoherent = (Index) == 0 &&                      \
             (Dev)->FrameBufferCacheType == MmCached;                        \
         (pDesc)->BaseAddress = (Index) == 0 ? (Dev)->FrameBufferPhys : (Dev)->DmaWorkspacePhysical; \
@@ -1976,10 +1989,11 @@ SoftGpuDdiQueryAdapterInfo(
         Desc = (DXGK_PAGE_TABLE_LEVEL_DESC *)pQueryAdapterInfo->pOutputData;
         RtlZeroMemory(Desc, sizeof(*Desc));
         Desc->PageTableIndexBitCount = SOFTGPU_GPUVA_INDEX_BITS;
-        /* BasicRender's small local slab is for DMA allocations. Its CPU
-         * page-table walker can use system memory directly. Keep the display
-         * adapter's tables local so an adapter reset still exercises rebuild. */
-        Desc->PageTableSegmentId = Device->RenderOnly ? 0 : SOFTGPU_SEGMENT_ID;
+        /* BasicRender's small local slab is for DMA allocations, and one that
+         * the display scans out is for surfaces. The CPU page-table walker can
+         * use system memory directly. Keep the tables of the other display
+         * adapters local so an adapter reset still exercises rebuild. */
+        Desc->PageTableSegmentId = Device->RenderOnly || Device->PlatformControlVsync != NULL ? 0 : SOFTGPU_SEGMENT_ID;
         Desc->PagingProcessPageTableSegmentId = 0;
         Desc->PageTableSizeInBytes = (1u << SOFTGPU_GPUVA_INDEX_BITS) * (UINT)sizeof(DXGK_PTE);
         Desc->PageTableAlignmentInBytes = PAGE_SIZE;
@@ -2053,6 +2067,8 @@ SoftGpuDdiQueryAdapterInfo(
             ((PDXGK_DRIVERCAPS)pQueryAdapterInfo->pOutputData)
                 ->HighestAcceptableAddress = Device->HighestDmaAddress;
         }
+        if (Device->PlatformControlVsync != NULL)
+            ((PDXGK_DRIVERCAPS)pQueryAdapterInfo->pOutputData)->FlipCaps.FlipOnVSyncMmIo = 1;
         if (!Device->PlatformHardwarePointer && !Device->PlatformSwitchablePointer)
         {
             PDXGK_DRIVERCAPS Caps =
@@ -3648,6 +3664,8 @@ SoftGpuSetVsyncState(
     if (Policy.CancelTimer)
         Device->VsyncPhaseOrigin = 0;
     SoftGpuVsyncTimerUpdateLocked(Device);
+    if (Device->PlatformControlVsync != NULL)
+        Device->PlatformControlVsync(Device, Policy.NotificationEnabled);
     KeReleaseSpinLock(&Device->FenceLock, OldIrql);
 
     return STATUS_SUCCESS;

@@ -1423,7 +1423,8 @@ SoftGpuVsyncTimerUpdateLocked(
     if (!Device->VsyncTimerInitialized)
         return;
 
-    Needed = !Device->Stopped && InterlockedCompareExchange(&Device->VsyncEnabled, 0, 0) != 0;
+    Needed = !Device->Stopped && Device->PlatformControlVsync == NULL &&
+             InterlockedCompareExchange(&Device->VsyncEnabled, 0, 0) != 0;
     for (NodeOrdinal = 0; !Needed && NodeOrdinal < SOFTGPU_ENGINE_COUNT; NodeOrdinal++)
     {
         Needed = !Device->Stopped &&
@@ -1447,6 +1448,25 @@ SoftGpuVsyncTimerUpdateLocked(
     Device->VsyncTimerRunning = TRUE;
 }
 
+/* IRQL: DISPATCH_LEVEL, or the platform's interrupt */
+VOID
+SoftGpuNotifyVsync(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ PHYSICAL_ADDRESS PhysicalAddress)
+{
+    DXGKARGCB_NOTIFY_INTERRUPT_DATA NotifyData;
+
+    RtlZeroMemory(&NotifyData, sizeof(NotifyData));
+    NotifyData.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
+    NotifyData.CrtcVsync.VidPnTargetId = 0;
+    NotifyData.CrtcVsync.PhysicalAddress = PhysicalAddress;
+    NotifyData.CrtcVsync.PhysicalAdapterMask = 0;
+    Device->DxgkInterface.DxgkCbNotifyInterrupt(
+        Device->DxgkInterface.DeviceHandle,
+        &NotifyData);
+    Device->DxgkInterface.DxgkCbQueueDpc(Device->DxgkInterface.DeviceHandle);
+}
+
 VOID
 NTAPI
 SoftGpuVsyncTimerCallback(
@@ -1454,7 +1474,6 @@ SoftGpuVsyncTimerCallback(
     _In_opt_ PVOID     Context)
 {
     PSOFTGPU_DEVICE Device = (PSOFTGPU_DEVICE)Context;
-    DXGKARGCB_NOTIFY_INTERRUPT_DATA NotifyData;
     KIRQL OldIrql;
     BOOLEAN PhaseActive;
     BOOLEAN Deliver;
@@ -1470,7 +1489,7 @@ SoftGpuVsyncTimerCallback(
     PhaseActive = !Device->Stopped &&
                   InterlockedCompareExchange(
                       &Device->VsyncPhaseEnabled, 0, 0) != 0;
-    Deliver = SoftGpuVsyncCanDeliverNotification(PhaseActive, InterlockedCompareExchange(&Device->VsyncEnabled, 0, 0) != 0, Device->DxgkInterface.DxgkCbNotifyInterrupt != NULL, Device->DxgkInterface.DxgkCbQueueDpc != NULL);
+    Deliver = Device->PlatformControlVsync == NULL && SoftGpuVsyncCanDeliverNotification(PhaseActive, InterlockedCompareExchange(&Device->VsyncEnabled, 0, 0) != 0, Device->DxgkInterface.DxgkCbNotifyInterrupt != NULL, Device->DxgkInterface.DxgkCbQueueDpc != NULL);
     for (NodeOrdinal = 0; NodeOrdinal < SOFTGPU_ENGINE_COUNT; NodeOrdinal++)
     {
         Kick[NodeOrdinal] = !Device->Stopped &&
@@ -1488,18 +1507,8 @@ SoftGpuVsyncTimerCallback(
             KeInsertQueueDpc(&Device->Engines[NodeOrdinal].DpcObject, NULL, NULL);
     }
 
-    if (!Deliver)
-        return;
-
-    RtlZeroMemory(&NotifyData, sizeof(NotifyData));
-    NotifyData.InterruptType = DXGK_INTERRUPT_CRTC_VSYNC;
-    NotifyData.CrtcVsync.VidPnTargetId = 0;
-    NotifyData.CrtcVsync.PhysicalAddress = Device->FrameBufferPhys;
-    NotifyData.CrtcVsync.PhysicalAdapterMask = 0;
-    Device->DxgkInterface.DxgkCbNotifyInterrupt(
-        Device->DxgkInterface.DeviceHandle,
-        &NotifyData);
-    Device->DxgkInterface.DxgkCbQueueDpc(Device->DxgkInterface.DeviceHandle);
+    if (Deliver)
+        SoftGpuNotifyVsync(Device, Device->FrameBufferPhys);
 }
 
 
@@ -2877,7 +2886,8 @@ SoftGpuPresentSurfacePitch(
  * from the allocation metadata produced by the standard-allocation callback.
  * Destination-less blits and flips are ordered no-ops in the command stream.
  * dxgkrnl programs a flip source through SetVidPnSourceAddress only after the
- * submitted fence retires.
+ * submitted fence retires.  A platform with its own v-sync gets its flips
+ * without a DMA buffer, as they submit nothing.
  */
 NTSTATUS
 APIENTRY
@@ -2911,9 +2921,12 @@ SoftGpuDdiPresent(
         return OwnerStatus;
     if (Device->Stopped)
         return STATUS_DELETE_PENDING;
-    if (pPresent == NULL || pPresent->pDmaBuffer == NULL)
+    if (pPresent == NULL)
         return STATUS_INVALID_PARAMETER;
-    if (pPresent->DmaSize < sizeof(SOFTGPU_CMD))
+    if (pPresent->pDmaBuffer == NULL &&
+        (!pPresent->Flags.Flip || Device->PlatformControlVsync == NULL))
+        return STATUS_INVALID_PARAMETER;
+    if (pPresent->pDmaBuffer != NULL && pPresent->DmaSize < sizeof(SOFTGPU_CMD))
         return STATUS_GRAPHICS_INSUFFICIENT_DMA_BUFFER;
     if (pPresent->Flags.Flip && pPresent->FlipInterval > D3DDDI_FLIPINTERVAL_FOUR)
         return STATUS_INVALID_PARAMETER;
@@ -2947,6 +2960,8 @@ SoftGpuDdiPresent(
         if (!NT_SUCCESS(OwnerStatus))
             return OwnerStatus;
     }
+    if (pPresent->pDmaBuffer == NULL)
+        return PresentPolicy == SoftGpu2dPresentNoOp ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER;
 
     CommandCount = PatchesPerCommand != 0 ?
                        pPresent->SubRectCnt :

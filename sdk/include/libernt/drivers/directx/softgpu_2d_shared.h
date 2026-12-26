@@ -74,6 +74,9 @@ typedef struct _SOFTGPU_ALLOCATION_PRIVATE_DATA
 #define SOFTGPU_SWD3D_ALLOCATION_VERSION     1UL
 #define SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE    ((SIZE_T)512 * 1024 * 1024)
 
+/* In ResourceDimension: only the GPU driver that made the allocation knows its layout. */
+#define SOFTGPU_SWD3D_DIMENSION_PRIVATE      0x80000000UL
+
 typedef struct _SOFTGPU_SWD3D_ALLOCATION_DATA
 {
     ULONG Width;
