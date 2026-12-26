@@ -193,6 +193,17 @@ HalpFdtIsSerialController(
 }
 
 static
+BOOLEAN
+HalpFdtIsI2cController(
+    _In_ ULONG Node)
+{
+    ULONG NameLength;
+    const CHAR *Name = FdtNodeName(&HalpFdt, Node, &NameLength);
+
+    return Name && NameLength >= 4 && RtlEqualMemory(Name, "i2c@", 4);
+}
+
+static
 ULONG64
 HalpFdtSerialConnectionId(
     _In_ ULONG Node)
@@ -203,7 +214,7 @@ HalpFdtSerialConnectionId(
 
 static
 VOID
-HalpFdtWalkSerialDevices(
+HalpFdtWalkAttachedDevices(
     _In_ ULONG Controller,
     _Out_writes_(MaximumCount) PHALP_FDT_DEVICE_NODE Devices,
     _In_ ULONG MaximumCount,
@@ -211,7 +222,7 @@ HalpFdtWalkSerialDevices(
 {
     ULONG Node;
 
-    ASSERT(HalpFdtIsSerialController(Controller));
+    ASSERT(HalpFdtIsSerialController(Controller) || HalpFdtIsI2cController(Controller));
     for (Node = FdtFirstChild(&HalpFdt, Controller); Node != FDT_NO_NODE && *Count < MaximumCount;
          Node = FdtNextSibling(&HalpFdt, Node))
     {
@@ -250,8 +261,10 @@ HalpFdtWalk(
         Devices[*Count].Node = Node;
         Devices[*Count].Parent = Bus;
         ++*Count;
-        if (HalpFdtIsSerialController(Node))
-            HalpFdtWalkSerialDevices(Node, Devices, MaximumCount, Count);
+        if (HalpFdtIsSerialController(Node) || HalpFdtIsI2cController(Node))
+            HalpFdtWalkAttachedDevices(Node, Devices, MaximumCount, Count);
+        else if (HalpFdtIsCompatible(Node, "qcom,geni-se-qup") && Depth + 1 < HALP_FDT_MAX_DEPTH)
+            HalpFdtWalk(Node, Depth + 1, Devices, MaximumCount, Count);
     }
 }
 
