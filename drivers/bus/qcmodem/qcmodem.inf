@@ -1,0 +1,42 @@
+; PROJECT:     LiberNT Qualcomm Modem Subsystem Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider = %LiberNT%
+DriverVer = 12/26/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcModem.DeviceDesc% = QcModem_Inst,FDT\qcom_sdm670-mss-pil
+
+[QcModem_Inst.NT]
+CopyFiles = QcModem_CopyFiles
+
+[QcModem_CopyFiles]
+qcmodem.sys
+
+[QcModem_Inst.NT.Services]
+AddService = qcmodem,0x00000002,QcModem_Service
+
+[QcModem_Service]
+DisplayName = %QcModem.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcmodem.sys
+LoadOrderGroup = Extended Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+QcModem.DeviceDesc = "Qualcomm SDM670 modem"
+QcModem.ServiceDesc = "Qualcomm Modem Subsystem Driver"
