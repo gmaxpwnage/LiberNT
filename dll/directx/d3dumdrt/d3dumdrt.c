@@ -3351,6 +3351,7 @@ D3DUmdRtSignalLegacyFence(const D3DKMT_HANDLE *Contexts, UINT Count, D3DKMT_HAND
 }
 #endif
 
+/* The kernel refuses an operation after a while when a context is full; the GPU makes room. */
 static HRESULT
 D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, BOOL Wait)
 {
@@ -3361,6 +3362,7 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
     UINT Count = 0, Index;
     BOOL Monitored;
     HRESULT Result = S_OK;
+    NTSTATUS Status;
 
     if (Device == NULL || hSyncObject == 0)
         return E_INVALIDARG;
@@ -3397,8 +3399,10 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
             WaitData.ObjectCount = 1;
             WaitData.ObjectHandleArray = &hSyncObject;
             WaitData.MonitoredFenceValueArray = &Value;
-            Result = D3DUmdRtStatusToHresult(
-                         pfnWaitForSynchronizationObjectFromGpu(&WaitData));
+            do
+                Status = pfnWaitForSynchronizationObjectFromGpu(&WaitData);
+            while (Status == STATUS_DEVICE_BUSY);
+            Result = D3DUmdRtStatusToHresult(Status);
         }
     }
     else if (!Monitored)
@@ -3415,8 +3419,17 @@ D3DUmdRtFenceOperation(HANDLE hDevice, D3DKMT_HANDLE hSyncObject, UINT64 Value, 
         Signal.BroadcastContextCount = Count;
         Signal.BroadcastContextArray = Contexts;
         Signal.MonitoredFenceValueArray = &Value;
-        Result = pfnSignalSynchronizationObjectFromGpu2 == NULL ? E_NOTIMPL :
-            D3DUmdRtStatusToHresult(pfnSignalSynchronizationObjectFromGpu2(&Signal));
+        if (pfnSignalSynchronizationObjectFromGpu2 == NULL)
+        {
+            Result = E_NOTIMPL;
+        }
+        else
+        {
+            do
+                Status = pfnSignalSynchronizationObjectFromGpu2(&Signal);
+            while (Status == STATUS_DEVICE_BUSY);
+            Result = D3DUmdRtStatusToHresult(Status);
+        }
     }
     else
     {
