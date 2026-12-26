@@ -39,6 +39,7 @@ static ULONG64 SysReg[5];
 #define ARM64_WRITE_SYSREG(r, v) (++Cp15c14, SysReg[r] = (v))
 #define ARM64_ISB() ((void)0)
 #define HalpArchHasGenericTimer() (++IdReads, HasGenericTimer)
+static struct { BOOLEAN Present; ULONG VirtualTimerInterrupt; } HalpArm64GtdtInfo;
 static jmp_buf BugCheckJump;
 static ULONG BugCheckCode, BugCheckParameter1;
 static void KeBugCheckEx(ULONG Code, ULONG_PTR P1, ULONG_PTR P2, ULONG_PTR P3, ULONG_PTR P4)
@@ -117,6 +118,17 @@ int main(void)
     Timer = HalArm64GetTimer();
     assert(Timer != &Board && Timer->QueryFrequency() == 62500000 && Timer->ReadCounter() == 1234);
     assert(Timer->StartClock(1, &Vector) && Vector == 27);
+
+    /* The GTDT's virtual timer interrupt is used when it is a PPI: Qualcomm's SDM670 has it at 19. */
+    HalpArm64GtdtInfo.VirtualTimerInterrupt = 19;
+    assert(Timer->StartClock(1, &Vector) && Vector == 27);
+    HalpArm64GtdtInfo.Present = TRUE;
+    assert(Timer->StartClock(1, &Vector) && Vector == 19 && HalArm64GetGenericTimerVector() == 19);
+    HalpArm64GtdtInfo.VirtualTimerInterrupt = 0;
+    assert(HalArm64GetGenericTimerVector() == 27);
+    HalpArm64GtdtInfo.VirtualTimerInterrupt = 32;
+    assert(HalArm64GetGenericTimerVector() == 27);
+
     Timer->SetClockDeadline(5000);
     assert(SysReg[CNTV_CVAL_EL0] == 5000 && SysReg[CNTV_CTL_EL0] == 1 && !Timer->AcknowledgeClock());
     SysReg[CNTV_CTL_EL0] |= 4;

@@ -1377,19 +1377,9 @@ HalpReportResourceUsage(
     PCM_RESOURCE_LIST RawList, TranslatedList;
     PCM_PARTIAL_RESOURCE_DESCRIPTOR Desc;
     ULONG ListSize;
-    ULONG TimerVector = 27;
+    ULONG TimerVector = HalArm64GetGenericTimerVector();
 
     DbgPrint("%wZ initialized\n", HalName);
-
-    if (HalpArm64GtdtInfo.Present)
-    {
-        if (HalpArm64GtdtInfo.NonSecureEl1Interrupt)
-            TimerVector = HalpArm64GtdtInfo.NonSecureEl1Interrupt;
-        else if (HalpArm64GtdtInfo.VirtualTimerInterrupt)
-            TimerVector = HalpArm64GtdtInfo.VirtualTimerInterrupt;
-        else if (HalpArm64GtdtInfo.SecureEl1Interrupt)
-            TimerVector = HalpArm64GtdtInfo.SecureEl1Interrupt;
-    }
 
     ListSize = sizeof(CM_RESOURCE_LIST) + sizeof(CM_PARTIAL_RESOURCE_DESCRIPTOR);
     RawList = ExAllocatePoolWithTag(NonPagedPool, 2 * ListSize, TAG_HAL);
@@ -4217,7 +4207,7 @@ HalpGetRootInterruptVector(
      * ARM64 IRQL assignment strategy:
      *   - SGIs (0-15): Used for IPIs, assigned to IPI_LEVEL (14) or DPC_LEVEL (2)
      *   - PPIs (16-31): Per-CPU interrupts (timers, PMU), assigned high priority
-     *     * Timer PPI 27/30: CLOCK_LEVEL (13)
+     *     * Timer PPIs: CLOCK_LEVEL (13)
      *     * Other PPIs: DEVICE_LEVEL (varies based on priority)
      *   - SPIs (32+): Shared peripheral interrupts, assigned DEVICE_LEVEL (varies 3-12)
      *   - LPIs (8192+): MSI/MSI-X, assigned based on MSI priority
@@ -4251,9 +4241,9 @@ HalpGetRootInterruptVector(
     else if (IntId < 32)
     {
         /* PPIs: Private Peripheral Interrupts (per-CPU) */
-        if (IntId == 27 || IntId == 30)
+        if (IntId == HalArm64GetGenericTimerVector() || IntId == 30)
         {
-            /* Virtual timer (27) or physical timer (30) */
+            /* Virtual timer or physical timer (30) */
             Irql = CLOCK_LEVEL;
         }
         else if (IntId == 26)

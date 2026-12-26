@@ -11,12 +11,27 @@
 #define NDEBUG
 #include <debug.h>
 
-/* Generic timer (ARM ARM B8): the virtual timer, which interrupt controllers present as PPI 27. */
+/* The virtual timer's INTID where the firmware names none: the one Arm's Base System Architecture gives it. */
 #define HALP_GENERIC_TIMER_VECTOR 27
 #define HALP_CNT_CTL_ENABLE  0x1
 #define HALP_CNT_CTL_ISTATUS 0x4
 
 static const HAL_ARM64_TIMER *volatile HalpArm64Timer;
+
+/* The INTID of the virtual timer of each processor: a PPI, which the platform chooses and the GTDT reports. */
+ULONG
+NTAPI
+HalArm64GetGenericTimerVector(VOID)
+{
+    if (HalpArm64GtdtInfo.Present &&
+        HalpArm64GtdtInfo.VirtualTimerInterrupt >= 16 &&
+        HalpArm64GtdtInfo.VirtualTimerInterrupt < 32)
+    {
+        return HalpArm64GtdtInfo.VirtualTimerInterrupt;
+    }
+
+    return HALP_GENERIC_TIMER_VECTOR;
+}
 
 static
 ULONG64
@@ -41,7 +56,7 @@ HalpGenericTimerStartClock(
 {
     UNREFERENCED_PARAMETER(ProcessorNumber);
 
-    *ClockVector = HALP_GENERIC_TIMER_VECTOR;
+    *ClockVector = HalArm64GetGenericTimerVector();
     return TRUE;
 }
 

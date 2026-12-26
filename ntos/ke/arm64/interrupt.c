@@ -14,6 +14,7 @@
 #include <internal/etw.h>
 #if defined(_M_ARM64)
 #include <libernt/cpuaudit.h>
+#include <libernt/hal/halext.h>
 #endif
 #define NDEBUG
 #include <debug.h>
@@ -53,12 +54,13 @@ static KSPIN_LOCK KiArm64IpiLock;
 static BOOLEAN KiArm64UseVirtualTimer = TRUE; /* Use virtual timer - physical timer doesn't work under HVF */
 
 /*
- * Generic-timer PPI INTIDs: 27 = virtual timer (CNTV), 30 = non-secure EL1
- * physical timer (CNTP). Single decision point for every timer PPI operation.
+ * Generic-timer PPI INTIDs: the virtual timer (CNTV) has the one the HAL found,
+ * the non-secure EL1 physical timer (CNTP) 30. Single decision point for every
+ * timer PPI operation.
  */
 static __inline ULONG KiArm64ClockTimerIntId(void)
 {
-    return KiArm64UseVirtualTimer ? 27u : 30u;
+    return KiArm64UseVirtualTimer ? HalArm64GetGenericTimerVector() : 30u;
 }
 static KTRAP_FRAME KiArm64InterruptTrapFrame[MAXIMUM_PROCESSORS];
 static PKTRAP_FRAME KiArm64CurrentInterruptTrapFrame[MAXIMUM_PROCESSORS];

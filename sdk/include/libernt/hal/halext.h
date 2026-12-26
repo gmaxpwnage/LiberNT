@@ -220,6 +220,10 @@ const HAL_ARM64_TIMER *
 NTAPI
 HalArm64GetTimer(VOID);
 
+ULONG
+NTAPI
+HalArm64GetGenericTimerVector(VOID);
+
 BOOLEAN
 HalpArm64OpenDeviceTree(
     _In_opt_ PLOADER_PARAMETER_BLOCK LoaderBlock,

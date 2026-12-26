@@ -8,11 +8,12 @@
  */
 
 #include <ntoskrnl.h>
+#include <libernt/hal/halext.h>
 #include <libernt/smpdbg.h>
 #define NDEBUG
 #include <debug.h>
 
-#define SMPDBG_TIMER_PPI(_i) (((_i) == 27) || ((_i) == 30))
+#define SMPDBG_TIMER_PPI(_i) (((_i) == HalArm64GetGenericTimerVector()) || ((_i) == 30))
 
 typedef struct _SMPDBG_CPU
 {
