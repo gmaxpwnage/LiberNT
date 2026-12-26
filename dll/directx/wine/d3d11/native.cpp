@@ -4860,7 +4860,9 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
          * buffer has none, its layout being the driver's. */
         if (query.PrivateRuntimeDataSize == sizeof(composition_data)
                 && composition_data.Magic == DWM_DX_SURFACE_INFO_MAGIC
-                && composition_data.Format == DWM_DX_FORMAT_B8G8R8A8_UNORM
+                && (composition_data.Format == DWM_DX_FORMAT_B8G8R8A8_UNORM
+                    || (composition_data.Format == DWM_DX_FORMAT_R8G8B8A8_UNORM
+                        && composition_data.Version == DWM_DX_SURFACE_INFO_VERSION_GPU))
                 && composition_data.Width <= D3D11_REQ_TEXTURE2D_U_OR_V_DIMENSION
                 && ((composition_data.Version == DWM_DX_SURFACE_INFO_VERSION
                      && composition_data.Pitch >= composition_data.Width * 4)
@@ -4874,7 +4876,7 @@ HRESULT NativeDevice::OpenSharedTexture(HANDLE nt_handle, D3DKMT_HANDLE global, 
             data.desc.Width = composition_data.Width;
             data.desc.Height = composition_data.Height;
             data.desc.MipLevels = data.desc.ArraySize = data.desc.SampleDesc.Count = 1;
-            data.desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            data.desc.Format = static_cast<DXGI_FORMAT>(composition_data.Format);
             data.desc.Usage = D3D11_USAGE_DEFAULT;
             data.desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
             data.desc.MiscFlags = D3D11_RESOURCE_MISC_SHARED;

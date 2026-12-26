@@ -1618,7 +1618,8 @@ DwmpDxRetireWindowPixels(HWND Window)
  * ReactOS extension: publishes a producer-owned client buffer, retained.
  * DWM samples it in place and sets ReleaseEvent once no frame reads it.
  * The buffer's GPU writes must be complete. Flags may add
- * DWM_DX_PUBLISH_SCANOUT for a buffer the display can scan out.
+ * DWM_DX_PUBLISH_SCANOUT for a buffer the display can scan out and
+ * DWM_DX_PUBLISH_R8G8B8A8 for one with red first.
  */
 HRESULT WINAPI
 DwmpDxPublishWindowSurface(HWND Window,
@@ -1635,7 +1636,7 @@ DwmpDxPublishWindowSurface(HWND Window,
     if (!IsWindow(Window) || SharedSurface == NULL ||
         (ULONG_PTR)SharedSurface > MAXULONG || ReleaseEvent == NULL ||
         Width == 0 || Height == 0 ||
-        (Flags & ~(DWM_DX_PUBLISH_SCANOUT | DWM_DX_PUBLISH_PREMULTIPLIED)) != 0)
+        (Flags & ~(DWM_DX_PUBLISH_SCANOUT | DWM_DX_PUBLISH_PREMULTIPLIED | DWM_DX_PUBLISH_R8G8B8A8)) != 0)
     {
         return E_INVALIDARG;
     }
@@ -1650,8 +1651,8 @@ DwmpDxPublishWindowSurface(HWND Window,
     Exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
     Exchange.Info.Width = Width;
     Exchange.Info.Height = Height;
-    Exchange.Info.Format = DWM_DX_FORMAT_B8G8R8A8_UNORM;
-    Exchange.Flags = DWM_DX_PUBLISH_RETAINED | Flags;
+    Exchange.Info.Format = (Flags & DWM_DX_PUBLISH_R8G8B8A8) ? DWM_DX_FORMAT_R8G8B8A8_UNORM : DWM_DX_FORMAT_B8G8R8A8_UNORM;
+    Exchange.Flags = DWM_DX_PUBLISH_RETAINED | (Flags & ~DWM_DX_PUBLISH_R8G8B8A8);
     Exchange.ReadyEvent = (ULONGLONG)(ULONG_PTR)ReleaseEvent;
     Exchange.UpdateRect.right = (LONG)Width;
     Exchange.UpdateRect.bottom = (LONG)Height;

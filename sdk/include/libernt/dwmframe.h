@@ -767,6 +767,9 @@ DwmDxColorSpaceSupported(ULONG Format, ULONG ColorSpace)
            ColorSpace == 17 || ColorSpace == 20 || ColorSpace == 21;
 }
 
+/* DwmpDxPublishWindowSurface only: the buffer is R8G8B8A8 instead of B8G8R8A8. */
+#define DWM_DX_PUBLISH_R8G8B8A8      0x00000200u
+
 #define DWM_DX_UPDATE_PREMULTIPLIED 0x00000100u
 #define DWM_DX_UPDATE_CANCEL     0x80000000u
 
