@@ -1,0 +1,42 @@
+; PROJECT:     LiberNT Qualcomm USB Glue Driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[Version]
+Signature = "$Windows NT$"
+Class = USB
+ClassGUID = {36FC9E60-C465-11CF-8056-444553540000}
+Provider = %LiberNT%
+DriverVer = 11/06/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomDwc3.DeviceDesc% = QcomDwc3_Inst,FDT\qcom_sdm670-dwc3
+
+[QcomDwc3_Inst.NT]
+CopyFiles = QcomDwc3_CopyFiles
+
+[QcomDwc3_CopyFiles]
+qcomdwc3.sys
+
+[QcomDwc3_Inst.NT.Services]
+AddService = qcomdwc3,0x00000002,QcomDwc3_Service
+
+[QcomDwc3_Service]
+DisplayName = %QcomDwc3.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomdwc3.sys
+LoadOrderGroup = Boot Bus Extender
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard USB host controllers)"
+QcomDwc3.DeviceDesc = "Qualcomm SDM670 USB controller"
+QcomDwc3.ServiceDesc = "Qualcomm USB Glue Driver"
