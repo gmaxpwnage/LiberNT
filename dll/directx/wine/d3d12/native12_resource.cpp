@@ -8,6 +8,7 @@
 #include "native12.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include "native12_sharing.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(d3d12);
 
@@ -228,54 +229,6 @@ UINT Native12Resource::SubresourceCount() const
     d3d12_format_get_info(desc.Format, &format);
     UINT layers = desc.Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D ? 1 : desc.DepthOrArraySize;
     return desc.MipLevels * layers * (format.planes ? format.planes : 1);
-}
-
-static bool Native12NamedShareFormat(DXGI_FORMAT format)
-{
-    switch (format)
-    {
-        case DXGI_FORMAT_R16G16B16A16_FLOAT:
-        case DXGI_FORMAT_R10G10B10A2_UNORM:
-        case DXGI_FORMAT_R8G8B8A8_UNORM:
-        case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
-        case DXGI_FORMAT_B8G8R8A8_UNORM:
-        case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
-        case DXGI_FORMAT_B8G8R8X8_UNORM:
-        case DXGI_FORMAT_B8G8R8X8_UNORM_SRGB:
-        case DXGI_FORMAT_R16_UNORM:
-        case DXGI_FORMAT_R8_UNORM:
-            return true;
-        default:
-            return false;
-    }
-}
-
-static bool Native12SimultaneousShareFormat(DXGI_FORMAT format)
-{
-    if (Native12NamedShareFormat(format) || format == DXGI_FORMAT_R11G11B10_FLOAT) return true;
-    return (format >= DXGI_FORMAT_R16G16B16A16_TYPELESS && format <= DXGI_FORMAT_R16G16B16A16_SINT)
-            || (format >= DXGI_FORMAT_R10G10B10A2_TYPELESS && format <= DXGI_FORMAT_R10G10B10A2_UINT)
-            || (format >= DXGI_FORMAT_R8G8B8A8_TYPELESS && format <= DXGI_FORMAT_R32_SINT)
-            || (format >= DXGI_FORMAT_R8G8_TYPELESS && format <= DXGI_FORMAT_R8_SINT)
-            || (format >= DXGI_FORMAT_B8G8R8A8_TYPELESS && format <= DXGI_FORMAT_B8G8R8X8_UNORM_SRGB)
-            || (format >= DXGI_FORMAT_AYUV && format <= DXGI_FORMAT_Y216);
-}
-
-/* Direct3D 11 opens the single-level render targets of the formats it can share. */
-static bool Native12OpenableByD3D11(const D3D12_RESOURCE_DESC *desc)
-{
-    const UINT flags = desc->Flags, target = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    const UINT refused = D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE
-            | D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER;
-
-    if (desc->Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || desc->MipLevels != 1 || desc->SampleDesc.Count != 1)
-        return false;
-    if ((flags & (refused | target | D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS)
-            & ~static_cast<UINT>(D3D12_RESOURCE_FLAG_ALLOW_CROSS_ADAPTER)) == target
-            && Native12NamedShareFormat(desc->Format))
-        return true;
-    return (flags & target) && (flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS) && !(flags & refused)
-            && !desc->SampleDesc.Quality && Native12SimultaneousShareFormat(desc->Format);
 }
 
 HRESULT Native12Resource::Initialize(const D3D12_HEAP_PROPERTIES *properties, D3D12_HEAP_FLAGS flags,

@@ -476,3 +476,13 @@ void d3d12_runtime_copyable_footprints(const struct d3d12_runtime *runtime, cons
     }
     if (total) *total = total_bytes;
 }
+
+/* Whether the memory holds one linear picture, which every driver reads by its pitch. */
+BOOL d3d12_runtime_shared_picture(const D3D12_RESOURCE_DESC *desc)
+{
+    struct d3d12_format_info format = {0};
+
+    return desc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE2D && desc->MipLevels == 1 && desc->DepthOrArraySize == 1
+            && desc->SampleDesc.Count == 1 && !(desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL)
+            && d3d12_format_get_info(desc->Format, &format) && format.planes == 1 && format.block_width == 1;
+}

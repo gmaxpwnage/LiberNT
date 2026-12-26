@@ -239,6 +239,49 @@ BOOL d3d12_runtime_check_sampler(const struct d3d12_runtime *runtime, const D3D1
 HRESULT d3d12_runtime_root_signature_feature(const D3D12_FEATURE_DATA_ROOT_SIGNATURE *data);
 UINT d3d12_runtime_process_va_bits(UINT km_adapter, UINT resource_bits);
 BOOL d3d12_runtime_isolated_mmu(UINT km_adapter);
+BOOL d3d12_runtime_adapter_isolated_mmu(const LUID *luid);
+BOOL d3d12_runtime_developer_mode(void);
+HRESULT d3d12_runtime_set_stable_power_state(const LUID *luid, BOOL enable);
+
+/* A fence that lives in the kernel and is signalled and awaited from the CPU. A thread calls changed for every new
+ * value until the fence is destroyed, which changed may do itself. */
+struct d3d12_runtime_shared_fence;
+typedef void (*d3d12_runtime_fence_changed)(void *context);
+HRESULT d3d12_runtime_create_shared_fence(const LUID *luid, UINT64 value, d3d12_runtime_fence_changed changed,
+        void *context, struct d3d12_runtime_shared_fence **fence);
+HRESULT d3d12_runtime_open_shared_fence(const LUID *luid, HANDLE handle, d3d12_runtime_fence_changed changed,
+        void *context, struct d3d12_runtime_shared_fence **fence);
+HRESULT d3d12_runtime_watch_shared_fence(struct d3d12_runtime_shared_fence *fence);
+void d3d12_runtime_destroy_shared_fence(struct d3d12_runtime_shared_fence *fence);
+UINT64 d3d12_runtime_shared_fence_value(struct d3d12_runtime_shared_fence *fence);
+HRESULT d3d12_runtime_signal_shared_fence(struct d3d12_runtime_shared_fence *fence, UINT64 value);
+HRESULT d3d12_runtime_share_fence(struct d3d12_runtime_shared_fence *fence, const SECURITY_ATTRIBUTES *attributes,
+        DWORD access, const WCHAR *name, HANDLE *handle);
+HRESULT d3d12_runtime_open_shared_name(const WCHAR *name, DWORD access, HANDLE *handle);
+
+/* A resource or heap in kernel memory that Direct3D 11 and 12 open through an NT handle. */
+struct d3d12_runtime_shared_desc
+{
+    BOOL heap;
+    D3D12_HEAP_PROPERTIES heap_properties;
+    D3D12_HEAP_FLAGS heap_flags;
+    D3D12_RESOURCE_DESC resource;
+    UINT64 heap_size;
+    UINT64 heap_alignment;
+    UINT64 byte_size;
+    /* Of a single linear picture, zero for every other layout. */
+    UINT row_pitch;
+};
+
+struct d3d12_runtime_shared_memory;
+BOOL d3d12_runtime_shared_picture(const D3D12_RESOURCE_DESC *desc);
+HRESULT d3d12_runtime_create_shared_memory(const LUID *luid, const struct d3d12_runtime_shared_desc *desc,
+        struct d3d12_runtime_shared_memory **memory, void **pointer);
+HRESULT d3d12_runtime_open_shared_memory(const LUID *luid, HANDLE handle, struct d3d12_runtime_shared_desc *desc,
+        struct d3d12_runtime_shared_memory **memory, void **pointer);
+void d3d12_runtime_destroy_shared_memory(struct d3d12_runtime_shared_memory *memory);
+HRESULT d3d12_runtime_share_memory(struct d3d12_runtime_shared_memory *memory, const SECURITY_ATTRIBUTES *attributes,
+        DWORD access, const WCHAR *name, HANDLE *handle);
 HRESULT d3d12_runtime_session_types(const struct d3d12_runtime *runtime,
         const D3D12_FEATURE_DATA_PROTECTED_RESOURCE_SESSION_TYPES *data);
 HRESULT d3d12_runtime_queue_priority(D3D12_FEATURE_DATA_COMMAND_QUEUE_PRIORITY *data);

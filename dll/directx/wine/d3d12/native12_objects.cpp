@@ -8,6 +8,7 @@
 #include "native12.h"
 #include "native12_device.h"
 #include "native12_objects.h"
+#include "native12_sharing.h"
 #include <winternl.h>
 #include <assert.h>
 #include <float.h>
@@ -1927,70 +1928,6 @@ HRESULT Native12Device::OpenSharedFence(HANDLE handle, REFIID iid, void **out)
     if (SUCCEEDED(hr)) hr = out ? fence->QueryInterface(iid, out) : S_FALSE;
     fence->Release();
     return hr;
-}
-
-static D3D12_RESOURCE_FLAGS Native12OpenedFlags(UINT bind)
-{
-    UINT flags = 0;
-    if (bind & D3D11_BIND_RENDER_TARGET) flags |= D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-    if (bind & D3D11_BIND_DEPTH_STENCIL) flags |= D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL;
-    if (bind & D3D11_BIND_UNORDERED_ACCESS) flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-    if (!(bind & D3D11_BIND_SHADER_RESOURCE) && (bind & D3D11_BIND_DEPTH_STENCIL))
-        flags |= D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE;
-    if (!(bind & D3D11_BIND_DEPTH_STENCIL)) flags |= D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
-    return static_cast<D3D12_RESOURCE_FLAGS>(flags);
-}
-
-static bool Native12DescribeOpenedTexture(const NativeSharedTextureData &data, D3D12_RESOURCE_DESC *desc)
-{
-    if (data.signature != native_shared_texture_signature || data.version != 1) return false;
-    desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-    desc->Width = data.desc.Width;
-    desc->Height = data.desc.Height;
-    desc->DepthOrArraySize = static_cast<UINT16>(data.desc.ArraySize);
-    desc->MipLevels = static_cast<UINT16>(data.desc.MipLevels);
-    desc->Format = data.desc.Format;
-    desc->SampleDesc = data.desc.SampleDesc;
-    desc->Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    desc->Flags = Native12OpenedFlags(data.desc.BindFlags);
-    return desc->Width && desc->Height && desc->DepthOrArraySize && desc->MipLevels && desc->SampleDesc.Count;
-}
-
-static bool Native12DescribeOpenedResource(const NativeSharedResourceData &data, D3D12_RESOURCE_DESC *desc)
-{
-    if (data.signature != native_shared_resource_signature || data.version != 1) return false;
-    desc->Height = desc->DepthOrArraySize = desc->MipLevels = 1;
-    desc->SampleDesc.Count = 1;
-    desc->Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-    switch (data.dimension)
-    {
-        case D3D11_RESOURCE_DIMENSION_BUFFER:
-            desc->Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-            desc->Width = data.desc.buffer.ByteWidth;
-            desc->Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-            desc->Flags = Native12OpenedFlags(data.desc.buffer.BindFlags) & ~D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS;
-            break;
-        case D3D11_RESOURCE_DIMENSION_TEXTURE1D:
-            desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE1D;
-            desc->Width = data.desc.texture1d.Width;
-            desc->DepthOrArraySize = static_cast<UINT16>(data.desc.texture1d.ArraySize);
-            desc->MipLevels = static_cast<UINT16>(data.desc.texture1d.MipLevels);
-            desc->Format = data.desc.texture1d.Format;
-            desc->Flags = Native12OpenedFlags(data.desc.texture1d.BindFlags);
-            break;
-        case D3D11_RESOURCE_DIMENSION_TEXTURE3D:
-            desc->Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-            desc->Width = data.desc.texture3d.Width;
-            desc->Height = data.desc.texture3d.Height;
-            desc->DepthOrArraySize = static_cast<UINT16>(data.desc.texture3d.Depth);
-            desc->MipLevels = static_cast<UINT16>(data.desc.texture3d.MipLevels);
-            desc->Format = data.desc.texture3d.Format;
-            desc->Flags = Native12OpenedFlags(data.desc.texture3d.BindFlags);
-            break;
-        default:
-            return false;
-    }
-    return desc->Width && desc->Height && desc->DepthOrArraySize && desc->MipLevels;
 }
 
 HRESULT STDMETHODCALLTYPE Native12Device::OpenSharedHandle(HANDLE handle, REFIID iid, void **out)
