@@ -31,9 +31,6 @@
 #define QCM_POWER_CRYSTAL           0x30080
 #define QCM_POWER_CRYSTAL_ON        3
 #define QCM_RADIO_CLOCK             0x4c400
-#define QCM_SUPPLY_ENABLE           4
-#define QCM_SUPPLY_MODE             8
-#define QCM_SUPPLY_FULL_POWER       7
 
 /* Mailbox of the always-on processor */
 #define QCM_MAILBOX_MAGIC           0x4d41494c
@@ -81,39 +78,6 @@
 #define QCM_BOOT_PROGRAM_SIZE       0x100000
 #define QCM_HEADERS_MAXIMUM         0x10000
 
-#define QCM_ELF_MAGIC               0x464c457f
-#define QCM_ELF_LOAD                1
-#define QCM_ELF_KIND(Flags)         (((Flags) >> 24) & 7)
-#define QCM_ELF_HASHES              2
-
-typedef struct _QCM_ELF_HEADER
-{
-    UCHAR Identity[16];
-    USHORT Type;
-    USHORT Machine;
-    ULONG Version;
-    ULONG Entry;
-    ULONG Parts;
-    ULONG Sections;
-    ULONG Flags;
-    USHORT HeaderSize;
-    USHORT PartSize;
-    USHORT PartCount;
-    USHORT Reserved[3];
-} QCM_ELF_HEADER, *PQCM_ELF_HEADER;
-
-typedef struct _QCM_ELF_PART
-{
-    ULONG Type;
-    ULONG Offset;
-    ULONG Virtual;
-    ULONG Physical;
-    ULONG FileSize;
-    ULONG MemorySize;
-    ULONG Flags;
-    ULONG Alignment;
-} QCM_ELF_PART, *PQCM_ELF_PART;
-
 typedef struct _QCM_MEMORY_RANGE
 {
     ULONG64 Physical;
@@ -138,8 +102,6 @@ typedef struct _QCM_ASSIGN
     ULONG From[QCM_OWNERS_MAXIMUM];
 } QCM_ASSIGN, *PQCM_ASSIGN;
 
-C_ASSERT(sizeof(QCM_ELF_HEADER) == 52);
-C_ASSERT(sizeof(QCM_ELF_PART) == 32);
 C_ASSERT(sizeof(QCM_NEW_OWNER) == 24);
 
 static
@@ -184,7 +146,16 @@ QcmWait(
     return STATUS_IO_TIMEOUT;
 }
 
-static
+VOID
+QcmSleep(
+    _In_ ULONG Milliseconds)
+{
+    LARGE_INTEGER Pause;
+
+    Pause.QuadPart = -(LONG64)Milliseconds * 10000;
+    KeDelayExecutionThread(KernelMode, FALSE, &Pause);
+}
+
 NTSTATUS
 QcmRequestPower(
     _In_ PQCM_LINK Link,
@@ -245,17 +216,16 @@ QcmSetRadioPower(
     return Status;
 }
 
-/* Tells the always-on processor that the modem starts */
-static
+/* Tells the always-on processor that another one starts */
 NTSTATUS
-QcmAnnounceModem(
-    _In_ PQCM_LINK Link)
+QcmAnnounceImage(
+    _In_ PQCM_LINK Link,
+    _In_z_ PCSTR Name)
 {
-    static const CHAR Text[QCM_MAILBOX_MESSAGE] = "{class: image, res: load_state, name: modem, val: on}";
+    ULONG Words[QCM_MAILBOX_MESSAGE / sizeof(ULONG)] = { 0 };
     enum { Magic, Version, Features, TheirLink, TheirLinkSeen, TheirChannel, TheirChannelSeen, TheirSize, TheirOffset,
            OurLink, OurLinkSeen, OurChannel, OurChannelSeen, OurSize, OurOffset };
     PUCHAR Mailbox = Link->Hardware.PowerMailbox;
-    const ULONG *Words = (const ULONG *)Text;
     ULONG Offset, Index;
     NTSTATUS Status;
 
@@ -284,12 +254,14 @@ QcmAnnounceModem(
     }
 
     Offset = QcmRead(Mailbox, QCM_WORD(OurOffset));
-    if (QcmRead(Mailbox, QCM_WORD(OurSize)) < sizeof(ULONG) + sizeof(Text) || Offset > PAGE_SIZE - sizeof(ULONG) - sizeof(Text))
+    if (QcmRead(Mailbox, QCM_WORD(OurSize)) < sizeof(ULONG) + sizeof(Words) || Offset > PAGE_SIZE - sizeof(ULONG) - sizeof(Words))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 #undef QCM_WORD
-    for (Index = 0; Index < sizeof(Text) / sizeof(ULONG); ++Index)
+    ASSERT(strlen(Name) <= 8);
+    sprintf((PCHAR)Words, "{class: image, res: load_state, name: %s, val: on}", Name);
+    for (Index = 0; Index < sizeof(Words) / sizeof(ULONG); ++Index)
         QcmWrite(Mailbox, Offset + sizeof(ULONG) * (Index + 1), Words[Index]);
-    QcmWrite(Mailbox, Offset, sizeof(Text));
+    QcmWrite(Mailbox, Offset, sizeof(Words));
     QcmRingDoorbell(Link, QCM_RING_MAILBOX);
     return QcmWait(Mailbox, Offset, MAXULONG, 0, 100, "power message");
 }
@@ -515,6 +487,7 @@ QcmModemStart(
 
     if (Link->BootMemory.Size < QCM_BOOT_PROGRAM_SIZE + QCM_HEADERS_MAXIMUM || Link->Exchange.Size < sizeof(QCM_ASSIGN))
         return STATUS_INVALID_PARAMETER;
+    Link->Peer = &QcmModemPeer;
     Status = QcmLinkPrepare(Link);
     if (NT_SUCCESS(Status) && Link->Google)
         Status = QcmLinkDescribeGoogleBoard(Link);
@@ -522,9 +495,10 @@ QcmModemStart(
     for (Index = 0; NT_SUCCESS(Status) && Index < RTL_NUMBER_OF(Levels); ++Index)
         Status = QcmRequestPower(Link, Levels[Index][0], Levels[Index][1]);
     if (NT_SUCCESS(Status))
-        Status = QcmAnnounceModem(Link);
+        Status = QcmAnnounceImage(Link, "modem");
     if (!NT_SUCCESS(Status))
         return Status;
+    QcmEngineStart(Link);
 
     QcmWrite(Controller, QCM_CLOCK_VOTES, QcmRead(Controller, QCM_CLOCK_VOTES) | QCM_CLOCK_VOTES_MODEM);
     for (Index = 0; Index < RTL_NUMBER_OF(Clocks); ++Index)

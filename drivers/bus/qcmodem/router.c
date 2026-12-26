@@ -58,8 +58,8 @@ QcmRouterSend(
     _In_reads_bytes_(Length) const VOID *Data,
     _In_ ULONG Length)
 {
-    QCM_ROUTER_HEADER Header = { QCM_ROUTER_VERSION, Kind, QCM_NODE_LOCAL, LocalPort, 0, Length, QCM_NODE_MODEM, RemotePort };
-    NTSTATUS Status = QcmLinkQueue(Link, &Header, sizeof(Header), Data, Length);
+    QCM_ROUTER_HEADER Header = { QCM_ROUTER_VERSION, Kind, QCM_NODE_LOCAL, LocalPort, 0, Length, Link->Peer->Node, RemotePort };
+    NTSTATUS Status = QcmLinkQueue(Link, QCM_CHANNEL_ROUTER, &Header, sizeof(Header), Data, Length);
 
     if (!NT_SUCCESS(Status))
         DPRINT1("qcmodem: message of %lu bytes not sent, 0x%08lx\n", Length, Status);
@@ -152,13 +152,14 @@ QcmRouterReceive(
             Answer.Kind = QCM_PACKET_HELLO;
             Answer.Value[0] = Answer.Value[1] = 0;
             QcmRouterSend(Link, QCM_PACKET_HELLO, QCM_PORT_CONTROL, QCM_PORT_CONTROL, &Answer, sizeof(Answer));
-            QcmServicesStart(Link);
+            Link->Peer->Offer(Link);
             break;
 
         case QCM_PACKET_NEW_SERVICE:
-            DPRINT("qcmodem: service %lu, instance %lx, port %lx\n", Control->Value[0], Control->Value[1], Control->Value[3]);
-            if (Control->Value[2] == QCM_NODE_MODEM)
-                QcmServiceArrived(Link, Control->Value[0], Control->Value[1], Control->Value[3]);
+            DPRINT("qcmodem: processor %u: service %lu, instance %lx, port %lx\n",
+                   Link->Peer->Host, Control->Value[0], Control->Value[1], Control->Value[3]);
+            if (Control->Value[2] == Link->Peer->Node)
+                Link->Peer->ServiceArrived(Link, Control->Value[0], Control->Value[1], Control->Value[3]);
             break;
 
         case QCM_PACKET_SERVICE_GONE:

@@ -12,12 +12,16 @@
 #include <stdlib.h>
 #include <libernt/drivers/fdtdrv.h>
 #include <libernt/drivers/qcwlanfw.h>
+#include <libernt/drivers/qccellnet.h>
 #include "modem.h"
 #define NDEBUG
 #include <debug.h>
 
 #define QCM_TAG                     'dMcQ'
-#define QCM_INTERRUPT_COUNT         2
+/* Two each from the modem and the audio processor: messages and signals */
+#define QCM_INTERRUPT_COUNT         4
+#define QCM_AUDIO_INTERRUPTS        2
+#define QCM_CELL_MESSAGE_COUNT      32
 
 typedef struct _QCM_CACHED_FILE
 {
@@ -27,26 +31,42 @@ typedef struct _QCM_CACHED_FILE
     UCHAR Data[ANYSIZE_ARRAY];
 } QCM_CACHED_FILE, *PQCM_CACHED_FILE;
 
+typedef struct _QCM_CLIENT_REQUEST
+{
+    BOOLEAN Waits;
+    BOOLEAN Runs;
+    ULONG Number;
+    QCCELL_REQUEST Request;
+} QCM_CLIENT_REQUEST, *PQCM_CLIENT_REQUEST;
+
 typedef struct _QCM_DEVICE
 {
     PDEVICE_OBJECT Self;
     PDEVICE_OBJECT Pdo;
     PDEVICE_OBJECT Lower;
     UNICODE_STRING InterfaceName;
+    UNICODE_STRING NetworkName;
 
     ULONG InterruptLine[QCM_INTERRUPT_COUNT];
     BOOLEAN InterruptEdge[QCM_INTERRUPT_COUNT];
     PKINTERRUPT Interrupt[QCM_INTERRUPT_COUNT];
     KDPC Dpc;
+    ULONG EngineLine;
+    BOOLEAN EngineEdge;
+    PKINTERRUPT EngineInterrupt;
 
     PETHREAD Thread;
     KEVENT WorkEvent;
     BOOLEAN Stopping;
     BOOLEAN Failed;
+    /* The modem crashes when a call comes before the audio processor runs */
+    BOOLEAN AudioReady;
 
     /* Only the thread uses these */
     QCM_LINK Link;
     LIST_ENTRY Files;
+    PQCM_LINK Audio;
+    BOOLEAN AudioOpen;
 
     /* The Wi-Fi driver. The lock is held while its routine runs. */
     KMUTEX ClientLock;
@@ -55,12 +75,37 @@ typedef struct _QCM_DEVICE
     const QCWLAN_SETUP *ClientSetup;
     BOOLEAN ClientIsNew;
     BOOLEAN ClientDisables;
+
+    /* The cellular network adapter. The lock is held while its routines run. */
+    KMUTEX NetworkLock;
+    PQCCELL_STATE_ROUTINE NetworkState;
+    PQCCELL_PACKET_ROUTINE NetworkPacket;
+    PVOID NetworkContext;
+    BOOLEAN NetworkIsNew;
+
+    /* What user mode sees of the cellular radio */
+    KSPIN_LOCK CellLock;
+    BOOLEAN CellLink;
+    QCCELL_STATUS CellStatus;
+    ULONG CellRequestNumber;
+    QCM_CLIENT_REQUEST CellRequests[QCCELL_REQUEST_CLASSES];
+    ULONG FirstMessage;
+    QCCELL_MESSAGE Messages[QCM_CELL_MESSAGE_COUNT];
 } QCM_DEVICE, *PQCM_DEVICE;
 
 /* hardware.c */
 
 NTSTATUS
 QcmFindHardware(
+    _Inout_ PQCM_DEVICE Device);
+
+/* Finds the audio processor and the sound chips, and starts the processor. Calls need it, all else works without. */
+NTSTATUS
+QcmStartAudio(
+    _Inout_ PQCM_DEVICE Device);
+
+VOID
+QcmUnmapAudio(
     _Inout_ PQCM_DEVICE Device);
 
 VOID
@@ -100,6 +145,50 @@ QcmStopThread(
     _Inout_ PQCM_DEVICE Device);
 
 VOID
+NTAPI
+QcmReference(
+    _In_ PVOID Context);
+
+VOID
+NTAPI
+QcmDereference(
+    _In_ PVOID Context);
+
+VOID
 QcmFillInterface(
     _In_ PQCM_DEVICE Device,
     _Out_ PQCWLAN_FIRMWARE_INTERFACE Interface);
+
+/* cellio.c */
+
+VOID
+QcmCellInitialize(
+    _Inout_ PQCM_DEVICE Device);
+
+VOID
+QcmCellSetReceiver(
+    _Inout_ PQCM_DEVICE Device);
+
+VOID
+QcmCellHandleClients(
+    _Inout_ PQCM_DEVICE Device);
+
+/* Returns TRUE if there may be more packets */
+BOOLEAN
+QcmCellPollPackets(
+    _Inout_ PQCM_DEVICE Device);
+
+VOID
+QcmCellSetLink(
+    _Inout_ PQCM_DEVICE Device,
+    _In_ BOOLEAN Create);
+
+NTSTATUS
+QcmCellControl(
+    _Inout_ PQCM_DEVICE Device,
+    _Inout_ PIRP Irp);
+
+VOID
+QcmFillNetworkInterface(
+    _In_ PQCM_DEVICE Device,
+    _Out_ PQCCELL_NETWORK_INTERFACE Interface);

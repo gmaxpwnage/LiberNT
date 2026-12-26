@@ -175,6 +175,41 @@ QcmOpen(
     return Status;
 }
 
+/* Returns TRUE if there may be more to do */
+static
+BOOLEAN
+QcmPollAudio(
+    _Inout_ PQCM_DEVICE Device,
+    _In_ ULONG Milliseconds)
+{
+    PQCM_LINK Link = Device->Audio;
+    BOOLEAN Call = FALSE, More;
+    NTSTATUS Status;
+    ULONG Index;
+
+    if (!Link)
+        return FALSE;
+    if (!Device->AudioOpen)
+    {
+        Status = QcmLinkOpen(Link);
+        if (Status == STATUS_DEVICE_NOT_READY)
+            return FALSE;
+        if (!NT_SUCCESS(Status))
+        {
+            DPRINT1("qcmodem: no link to the audio processor: %lx\n", Status);
+            QcmUnmapAudio(Device);
+            return FALSE;
+        }
+        Device->AudioOpen = TRUE;
+    }
+    More = QcmLinkPoll(Link);
+    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+        Call |= Device->Link.Cell.Status.Calls[Index].State != 0;
+    QcmAudioPoll(Link, Call, Milliseconds);
+    Device->AudioReady = Link->Channels[QCM_CHANNEL_AUDIO].Remote != 0;
+    return More;
+}
+
 static
 VOID
 NTAPI
@@ -184,27 +219,44 @@ QcmThread(
     PQCM_DEVICE Device = Context;
     LARGE_INTEGER Timeout;
     NTSTATUS Status;
+    BOOLEAN More;
+    ULONG Now;
 
     Status = QcmOpen(Device);
     DPRINT1("qcmodem: start finished with %lx\n", Status);
+    if (NT_SUCCESS(Status) && Device->Link.Cell.Enabled && !NT_SUCCESS(QcmStartAudio(Device)))
+        DPRINT1("qcmodem: no calls, the audio processor does not start\n");
     if (NT_SUCCESS(Status))
         QcmConnectInterrupts(Device);
     else
         Device->Failed = TRUE;
 
+    /* All packets of the cellular network pass this thread */
+    KeSetPriorityThread(KeGetCurrentThread(), LOW_REALTIME_PRIORITY);
     Timeout.QuadPart = -10000LL * QCM_IDLE_MILLISECONDS;
     while (!Device->Stopping && !Device->Failed)
     {
         QcmHandleClient(Device);
-        if (!QcmLinkPoll(&Device->Link))
+        QcmCellHandleClients(Device);
+        Now = (ULONG)(KeQueryInterruptTime() / 10000);
+        QcmCellPoll(&Device->Link, Now);
+        More = QcmLinkPoll(&Device->Link);
+        More |= QcmPollAudio(Device, Now);
+        if (!QcmCellPollPackets(Device) && !More)
             KeWaitForSingleObject(&Device->WorkEvent, Executive, KernelMode, FALSE, &Timeout);
     }
 
     QcmDisconnectInterrupts(Device);
     QcmLinkClose(&Device->Link);
+    if (Device->Audio)
+    {
+        QcmLinkClose(Device->Audio);
+        QcmUnmapAudio(Device);
+    }
     while (!Device->Stopping)
     {
         QcmNotifyClient(Device);
+        QcmCellHandleClients(Device);
         KeWaitForSingleObject(&Device->WorkEvent, Executive, KernelMode, FALSE, NULL);
     }
     PsTerminateSystemThread(Status);
@@ -260,7 +312,6 @@ QcmStopThread(
     ObDereferenceObject(Device->Thread);
 }
 
-static
 VOID
 NTAPI
 QcmReference(
@@ -271,7 +322,6 @@ QcmReference(
     ObReferenceObject(Device->Self);
 }
 
-static
 VOID
 NTAPI
 QcmDereference(

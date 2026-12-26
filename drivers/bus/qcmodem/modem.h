@@ -8,16 +8,20 @@
 #pragma once
 
 #include <libernt/drivers/qcwlanif.h>
+#include "ipa.h"
+#include "cell.h"
 
 /* One thread owns a QCM_LINK. Everything in link.c, router.c, services.c and wlanfw.c runs on it. */
 
 #define QCM_NODE_LOCAL              1
 #define QCM_NODE_MODEM              0
+#define QCM_NODE_AUDIO              5
 #define QCM_PORT_CONTROL            0xfffffffeUL
 #define QCM_PORT_FIRST              0x4000
-#define QCM_PORT_COUNT              16
+#define QCM_PORT_COUNT              48
 #define QCM_MESSAGE_MAXIMUM         0x2100
-#define QCM_BUFFER_COUNT            64
+/* The audio processor announces 116 */
+#define QCM_BUFFER_COUNT            128
 #define QCM_STORAGE_COUNT           4
 #define QCM_WRITTEN_COUNT           16
 #define QCM_WRITTEN_SIZE            0x40000
@@ -38,6 +42,8 @@
 
 #define QCM_TAG_RESULT              2
 
+#define QCM_SERVICE_ENGINE          49
+
 typedef struct _QCM_LINK QCM_LINK, *PQCM_LINK;
 
 typedef
@@ -56,7 +62,7 @@ typedef struct _QCM_PORT
     PVOID Context;
 } QCM_PORT, *PQCM_PORT;
 
-/* A receive buffer the modem has announced for the router channel */
+/* A receive buffer the other side has announced for a channel */
 typedef struct _QCM_BUFFER
 {
     ULONG Id;
@@ -113,6 +119,21 @@ typedef struct _QCM_HARDWARE
     PUCHAR PowerMailbox;
 } QCM_HARDWARE, *PQCM_HARDWARE;
 
+/* What the sound chips are reached with. Without them, calls stay silent. */
+typedef struct _QCM_SOUND
+{
+    PUCHAR Bus;
+    /* Two tiles of the pin controller, and the one of the audio processor */
+    PUCHAR PinsNorth;
+    PUCHAR PinsWest;
+    PUCHAR AudioPins;
+    /* Microphone supply in the power chip */
+    PUCHAR BiasRead;
+    PUCHAR BiasWrite;
+    BOOLEAN Tried;
+    BOOLEAN Ready;
+} QCM_SOUND, *PQCM_SOUND;
+
 /* Memory that changes its owner. Mapped uncached. */
 typedef struct _QCM_MEMORY
 {
@@ -120,6 +141,42 @@ typedef struct _QCM_MEMORY
     ULONG64 Physical;
     ULONG Size;
 } QCM_MEMORY, *PQCM_MEMORY;
+
+#define QCM_ELF_MAGIC               0x464c457f
+#define QCM_ELF_LOAD                1
+#define QCM_ELF_KIND(Flags)         (((Flags) >> 24) & 7)
+#define QCM_ELF_HASHES              2
+
+typedef struct _QCM_ELF_HEADER
+{
+    UCHAR Identity[16];
+    USHORT Type;
+    USHORT Machine;
+    ULONG Version;
+    ULONG Entry;
+    ULONG Parts;
+    ULONG Sections;
+    ULONG Flags;
+    USHORT HeaderSize;
+    USHORT PartSize;
+    USHORT PartCount;
+    USHORT Reserved[3];
+} QCM_ELF_HEADER, *PQCM_ELF_HEADER;
+
+typedef struct _QCM_ELF_PART
+{
+    ULONG Type;
+    ULONG Offset;
+    ULONG Virtual;
+    ULONG Physical;
+    ULONG FileSize;
+    ULONG MemorySize;
+    ULONG Flags;
+    ULONG Alignment;
+} QCM_ELF_PART, *PQCM_ELF_PART;
+
+C_ASSERT(sizeof(QCM_ELF_HEADER) == 52);
+C_ASSERT(sizeof(QCM_ELF_PART) == 32);
 
 /* Who may use a piece of memory, as the secure firmware numbers them */
 #define QCM_OWNER_LOCAL             0x0008      /* 3 */
@@ -154,8 +211,105 @@ typedef struct _QCM_WIFI_INFO
     CHAR Build[64];
 } QCM_WIFI_INFO, *PQCM_WIFI_INFO;
 
+#define QCM_CHANNEL_COUNT           2
+#define QCM_CHANNEL_ROUTER          0
+#define QCM_CHANNEL_AUDIO           1
+#define QCM_ROUTER_NAME             "IPCRTR"
+
+typedef struct _QCM_CHANNEL
+{
+    ULONG Remote;
+    ULONG Local;
+    ULONG NextBuffer;
+    BOOLEAN BufferAsked;
+    QCM_BUFFER Buffers[QCM_BUFFER_COUNT];
+    PQCM_PACKET FirstPacket;
+    PQCM_PACKET LastPacket;
+    ULONG PartLength;
+    ULONG Part[QCM_MESSAGE_MAXIMUM / sizeof(ULONG)];
+} QCM_CHANNEL, *PQCM_CHANNEL;
+
+/* What a call needs from the audio processor, in this order. Up to "running" it is set up, after it everything is undone. */
+typedef enum _QCM_AUDIO_STEP
+{
+    QcmAudioIdle,
+    QcmAudioSpeakerClock,
+    QcmAudioMicrophoneClock,
+    QcmAudioGroup,
+    QcmAudioGroupOn,
+    QcmAudioSpeaker,
+    QcmAudioSpeakerSlots,
+    QcmAudioMicrophone,
+    QcmAudioMicrophoneSlots,
+    QcmAudioSpeakerOn,
+    QcmAudioMicrophoneOn,
+    QcmAudioVoiceCreate,
+    QcmAudioStreamCreate,
+    QcmAudioShareControl,
+    QcmAudioDeviceCreate,
+    QcmAudioDeviceSpeakers,
+    QcmAudioDeviceMicrophones,
+    QcmAudioDeviceSpeaker,
+    QcmAudioDeviceMicrophone,
+    QcmAudioDeviceCommit,
+    QcmAudioDeviceEnable,
+    QcmAudioDeviceAttach,
+    QcmAudioUnmute,
+    QcmAudioVoiceStart,
+    QcmAudioRunning,
+    QcmAudioVoiceStop,
+    QcmAudioDeviceDetach,
+    QcmAudioDeviceDestroy,
+    QcmAudioStreamDestroy,
+    QcmAudioVoiceDestroy,
+    QcmAudioMicrophoneOff,
+    QcmAudioSpeakerOff,
+    QcmAudioGroupOff,
+    QcmAudioMicrophoneClockOff,
+    QcmAudioSpeakerClockOff,
+    QcmAudioStepCount
+} QCM_AUDIO_STEP;
+
+typedef struct _QCM_AUDIO
+{
+    QCM_AUDIO_STEP Step;
+    BOOLEAN Waiting;
+    ULONG Since;
+    /* The audio processor's numbers for the parts of the call */
+    USHORT Voice;
+    USHORT Stream;
+    USHORT Device;
+} QCM_AUDIO, *PQCM_AUDIO;
+
+/* The processor at the other end of a link: its numbers in the shared memory, its doorbell bits, and who handles what it sends */
+typedef struct _QCM_PEER
+{
+    USHORT Host;
+    USHORT Node;
+    USHORT CrashItem;
+    USHORT SignalsOutItem;
+    USHORT SignalsInItem;
+    ULONG RingChannels;
+    ULONG RingSignals;
+    /* Name of the signals besides those about a crash */
+    PCSTR Signals;
+    /* The first one is the router's */
+    struct
+    {
+        PCSTR Name;
+        VOID (*Receive)(_Inout_ PQCM_LINK Link, _In_reads_bytes_(Length) const ULONG *Message, _In_ ULONG Length);
+    } Channels[QCM_CHANNEL_COUNT];
+    /* The router is there and wants to know what this side offers */
+    VOID (*Offer)(_Inout_ PQCM_LINK Link);
+    VOID (*ServiceArrived)(_Inout_ PQCM_LINK Link, _In_ ULONG Service, _In_ ULONG Instance, _In_ ULONG Port);
+    VOID (*SignalsChanged)(_Inout_ PQCM_LINK Link, _In_ ULONG Signals);
+    VOID (*Failed)(_Inout_ PQCM_LINK Link, _In_z_ PCSTR Reason);
+} QCM_PEER;
+
 struct _QCM_LINK
 {
+    const QCM_PEER *Peer;
+
     /* Set by the owner before QcmModemStart */
     QCM_HARDWARE Hardware;
     QCM_MEMORY BootMemory;
@@ -187,17 +341,13 @@ struct _QCM_LINK
     volatile ULONG *SignalsOut;
     ULONG Head;
     ULONG LastSignals;
+    ULONG LastOwnSignals;
 
-    /* The router's channel */
-    ULONG RemoteChannel;
-    ULONG LocalChannel;
-    ULONG NextBuffer;
-    BOOLEAN BufferAsked;
-    QCM_BUFFER Buffers[QCM_BUFFER_COUNT];
-    PQCM_PACKET FirstPacket;
-    PQCM_PACKET LastPacket;
-    ULONG PartLength;
-    ULONG Part[QCM_MESSAGE_MAXIMUM / sizeof(ULONG)];
+    QCM_CHANNEL Channels[QCM_CHANNEL_COUNT];
+
+    /* Sound of calls, only in the link to the audio processor */
+    QCM_AUDIO Audio;
+    QCM_SOUND Sound;
     ULONG Command[(QCM_MESSAGE_MAXIMUM + 16) / sizeof(ULONG)];
 
     /* Router and services */
@@ -205,6 +355,18 @@ struct _QCM_LINK
     USHORT Transaction;
     QCM_FILE Written[QCM_WRITTEN_COUNT];
     ULONG NotifierLocalPort;
+
+    /* The packet engine, there if its registers are set */
+    IPA_DEVICE Ipa;
+    ULONG EngineLocalPort;
+    ULONG EngineListener;
+    ULONG EngineAnswerPort;
+    ULONG EnginePort;
+    BOOLEAN EngineDescribed;
+    BOOLEAN EngineModemComplete;
+    BOOLEAN EngineReady;
+
+    QCM_CELL Cell;
 
     /* Wi-Fi firmware */
     QCM_WIFI_STATE WifiState;
@@ -267,7 +429,28 @@ QcmModemFailed(
     _Inout_ PQCM_LINK Link,
     _In_z_ PCSTR Reason);
 
+/* The cellular state is different. Called often, so keep it short. */
+VOID
+QcmCellChanged(
+    _Inout_ PQCM_LINK Link);
+
+/* A text message as 3GPP TS 23.040 describes it, without the service center. Returns FALSE if there is no room for it. */
+BOOLEAN
+QcmCellMessage(
+    _Inout_ PQCM_LINK Link,
+    _In_reads_bytes_(Length) const UCHAR *Pdu,
+    _In_ ULONG Length);
+
+/* The modem has answered the request of a client: 0 = success */
+VOID
+QcmCellRequestDone(
+    _Inout_ PQCM_LINK Link,
+    ULONG Class,
+    _In_ ULONG Error);
+
 /* link.c */
+
+extern const QCM_PEER QcmModemPeer;
 
 /* Copies and clears with aligned accesses only, as device memory needs it */
 VOID
@@ -302,9 +485,16 @@ BOOLEAN
 QcmLinkPoll(
     _Inout_ PQCM_LINK Link);
 
+/* Sets the signals about the packet engine */
+VOID
+QcmLinkSignal(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Signals);
+
 NTSTATUS
 QcmLinkQueue(
     _Inout_ PQCM_LINK Link,
+    _In_ ULONG Channel,
     _In_reads_bytes_(HeaderLength) const VOID *Header,
     _In_ ULONG HeaderLength,
     _In_reads_bytes_(Length) const VOID *Data,
@@ -389,6 +579,18 @@ QcmQmiFind(
 
 /* services.c */
 
+/* Offers the list of the parts of the other processors */
+VOID
+QcmRegistryOffer(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmModemServiceArrived(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Service,
+    _In_ ULONG Instance,
+    _In_ ULONG Port);
+
 VOID
 QcmServicesStart(
     _Inout_ PQCM_LINK Link);
@@ -416,6 +618,26 @@ QcmSetOwners(
     _In_ ULONG From,
     _In_ ULONG To);
 
+/* Registers of a power supply, from its address */
+#define QCM_SUPPLY_ENABLE           4
+#define QCM_SUPPLY_MODE             8
+#define QCM_SUPPLY_FULL_POWER       7
+
+VOID
+QcmSleep(
+    _In_ ULONG Milliseconds);
+
+NTSTATUS
+QcmRequestPower(
+    _In_ PQCM_LINK Link,
+    _In_ ULONG Resource,
+    _In_ ULONG Value);
+
+NTSTATUS
+QcmAnnounceImage(
+    _In_ PQCM_LINK Link,
+    _In_z_ PCSTR Name);
+
 NTSTATUS
 QcmSetRadioPower(
     _In_ PQCM_LINK Link,
@@ -442,3 +664,148 @@ NTSTATUS
 QcmWifiSend(
     _Inout_ PQCM_LINK Link,
     _In_ const QCM_QMI *Message);
+
+/* image.c */
+
+NTSTATUS
+QcmStartImage(
+    _In_ PQCM_LINK Link,
+    _In_ ULONG Image,
+    _In_z_ PCSTR Name,
+    _In_ const QCM_MEMORY *Memory,
+    _In_ const QCM_MEMORY *Scratch);
+
+/* ipalink.c */
+
+NTSTATUS
+QcmEngineStart(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmEngineSignals(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Signals);
+
+VOID
+QcmEngineOffer(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmEngineArrived(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Port);
+
+/* cell.c */
+
+VOID
+QcmCellOffer(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmCellArrived(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Number,
+    _In_ ULONG Port);
+
+VOID
+QcmCellPoll(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Milliseconds);
+
+VOID
+QcmCellStop(
+    _Inout_ PQCM_LINK Link);
+
+NTSTATUS
+QcmCellDial(
+    _Inout_ PQCM_LINK Link,
+    _In_z_ PCSTR Number);
+
+NTSTATUS
+QcmCellAnswer(
+    _Inout_ PQCM_LINK Link,
+    _In_ UCHAR Call);
+
+NTSTATUS
+QcmCellEnd(
+    _Inout_ PQCM_LINK Link,
+    _In_ UCHAR Call);
+
+NTSTATUS
+QcmCellSendMessage(
+    _Inout_ PQCM_LINK Link,
+    _In_reads_bytes_(Length) const UCHAR *Pdu,
+    _In_ ULONG Length);
+
+/* audio.c */
+
+/* Starts the audio processor. Its link has the hardware, the shared memory, the lock and the doorbell of the modem's. */
+NTSTATUS
+QcmAudioStart(
+    _Inout_ PQCM_LINK Link,
+    _In_ const QCM_MEMORY *Firmware,
+    _In_ const QCM_MEMORY *Scratch);
+
+VOID
+QcmAudioPoll(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN Call,
+    _In_ ULONG Milliseconds);
+
+/* i2c.c */
+
+NTSTATUS
+QcmBusOpen(
+    _In_ PUCHAR Bus);
+
+NTSTATUS
+QcmChipRead(
+    _In_ PUCHAR Bus,
+    _In_ UCHAR Chip,
+    _In_ ULONG Register,
+    _Out_ PULONG Value);
+
+NTSTATUS
+QcmChipWrite(
+    _In_ PUCHAR Bus,
+    _In_ UCHAR Chip,
+    _In_ ULONG Register,
+    _In_ ULONG Value);
+
+/* powerchip.c */
+
+#define QCM_POWER_CHANNELS          512
+#define QCM_POWER_READ_SPACING      0x80
+#define QCM_POWER_WRITE_SPACING     0x10000
+#define QCM_POWER_BLOCK_BIAS        0x3f1
+
+ULONG
+QcmFindPowerChannel(
+    _In_ PUCHAR Core,
+    _In_ PUCHAR Settings,
+    _In_ ULONG Block);
+
+NTSTATUS
+QcmPowerChange(
+    _In_ PUCHAR ReadChannel,
+    _In_ PUCHAR WriteChannel,
+    _In_ UCHAR Register,
+    _In_ UCHAR Mask,
+    _In_ UCHAR Value);
+
+/* sound.c */
+
+#define QCM_PINS_NORTH              0x500000
+#define QCM_PINS_NORTH_SPAN         0x45000
+#define QCM_PINS_WEST               0x100000
+#define QCM_PINS_WEST_SPAN          0x11000
+#define QCM_AUDIO_PINS_SPAN         0xc000
+
+NTSTATUS
+QcmSoundPrepare(
+    _Inout_ PQCM_LINK Link);
+
+VOID
+QcmSoundSwitch(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN On);

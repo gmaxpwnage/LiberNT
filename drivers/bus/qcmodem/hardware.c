@@ -21,7 +21,17 @@
 #define QCM_FIRMWARE_LIMIT          0x10000000
 #define QCM_AREA_SIZE               0x200000
 #define QCM_MODEM_PROCESSOR         1
+#define QCM_AUDIO_PROCESSOR         2
+#define QCM_AUDIO_COMPATIBLE        "qcom,sdm670-adsp-pas"
+#define QCM_AUDIO_HEADERS_SIZE      0x10000
+#define QCM_SOUND_BUS_ADDRESS       0xa88000
+#define QCM_SOUND_BUS_SPAN          0x1000
+#define QCM_POWER_CORE_SPAN         0x1100
+#define QCM_POWER_SETTINGS_SPAN     (0x700 + QCM_POWER_CHANNELS * sizeof(ULONG))
+#define QCM_POWER_CHANNEL_SPAN      0x20
 #define QCM_INTERRUPT_CELLS         4
+#define QCM_ENGINE_COMPATIBLE       "qcom,sdm670-ipa"
+#define QCM_ENGINE_RINGS_INTERRUPT  1
 
 NTSYSAPI
 BOOLEAN
@@ -95,11 +105,12 @@ QcmFindNamedChild(
     return Child;
 }
 
-/* The channel block that carries the signals between this processor and the modem */
+/* The channel block that carries the signals between this processor and another */
 static
 ULONG
 QcmFindSignals(
-    _In_ PFDT_DRIVER_TREE Tree)
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Wanted)
 {
     ULONG Child, Length, Processor;
     const VOID *Compatible;
@@ -108,7 +119,7 @@ QcmFindSignals(
     {
         Compatible = FdtGetProperty(&Tree->Fdt, Child, "compatible", &Length);
         if (Compatible && FdtStringListContains(Compatible, Length, "qcom,smp2p") &&
-            FdtReadU32(&Tree->Fdt, Child, "qcom,remote-pid", &Processor) && Processor == QCM_MODEM_PROCESSOR)
+            FdtReadU32(&Tree->Fdt, Child, "qcom,remote-pid", &Processor) && Processor == Wanted)
         {
             break;
         }
@@ -172,6 +183,7 @@ BOOLEAN
 QcmFindInterrupt(
     _In_ PFDT_DRIVER_TREE Tree,
     _In_ ULONG Node,
+    _In_ ULONG Number,
     _Out_ PULONG Line,
     _Out_ PBOOLEAN Edge)
 {
@@ -190,7 +202,7 @@ QcmFindInterrupt(
     Controller = FdtDriverFindPhandle(Tree, Phandle);
     Interrupts = FdtGetProperty(&Tree->Fdt, Node, "interrupts", &Length);
     if (Controller == FDT_NO_NODE || !Interrupts || !FdtReadU32(&Tree->Fdt, Controller, "#interrupt-cells", &CellCount) ||
-        !CellCount || CellCount > RTL_NUMBER_OF(Cells) || Length < CellCount * sizeof(ULONG))
+        !CellCount || CellCount > RTL_NUMBER_OF(Cells) || Length < (Number + 1) * CellCount * sizeof(ULONG))
     {
         return FALSE;
     }
@@ -198,7 +210,7 @@ QcmFindInterrupt(
     if (!Compatible)
         return FALSE;
     for (Index = 0; Index < CellCount; ++Index)
-        Cells[Index] = FdtReadBigEndian32(Interrupts + Index * sizeof(ULONG));
+        Cells[Index] = FdtReadBigEndian32(Interrupts + (Number * CellCount + Index) * sizeof(ULONG));
     return HalArm64TranslateDeviceTreeInterrupt(Compatible, CompatibleLength, Cells, CellCount, Line, Edge);
 }
 
@@ -280,6 +292,211 @@ QcmAllocateShared(
     return Address;
 }
 
+/* The packet engine has its own node: registers with the engine's memory behind them, then the rings */
+static
+NTSTATUS
+QcmFindEngine(
+    _Inout_ PQCM_DEVICE Device)
+{
+    PIPA_DEVICE Ipa = &Device->Link.Ipa;
+    QCM_MEMORY Firmware = { 0 };
+    FDT_DRIVER_TREE Tree;
+    NTSTATUS Status;
+
+    Status = FdtDriverOpenByCompatible(QCM_ENGINE_COMPATIBLE, &Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Ipa->Registers = QcmMapRegisters(&Tree, Tree.Node, 0, 0, IPA_REGISTERS_SPAN, &Status);
+    Ipa->Rings = QcmMapRegisters(&Tree, Tree.Node, 1, 0, IPA_RINGS_SPAN, &Status);
+    if (NT_SUCCESS(Status) && !QcmFindInterrupt(&Tree, Tree.Node, QCM_ENGINE_RINGS_INTERRUPT, &Device->EngineLine, &Device->EngineEdge))
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (NT_SUCCESS(Status))
+        Status = QcmFindMemory(&Tree, Tree.Node, TRUE, &Firmware);
+    Ipa->Firmware = Firmware.Address;
+    Ipa->FirmwarePhysical = Firmware.Physical;
+    if (NT_SUCCESS(Status) && Firmware.Size != IPA_FIRMWARE_SIZE)
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+    if (NT_SUCCESS(Status))
+        Status = FdtDriverPassStreams(&Tree, Tree.Node);
+    FdtDriverClose(&Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Ipa->Shared = QcmAllocateShared(IPA_SHARED_SIZE, &Ipa->SharedPhysical);
+    return Ipa->Shared ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+static
+VOID
+QcmReleaseEngine(
+    _Inout_ PQCM_DEVICE Device)
+{
+    PIPA_DEVICE Ipa = &Device->Link.Ipa;
+
+    QcmUnmap(Ipa->Registers, IPA_REGISTERS_SPAN);
+    QcmUnmap(Ipa->Rings, IPA_RINGS_SPAN);
+    QcmUnmap(Ipa->Firmware, IPA_FIRMWARE_SIZE);
+    /* An engine that has started can still write into this */
+    if (Ipa->Shared && !Device->Thread)
+        MmFreeContiguousMemorySpecifyCache(Ipa->Shared, IPA_SHARED_SIZE, MmWriteCombined);
+    RtlZeroMemory(Ipa, sizeof(*Ipa));
+}
+
+static
+PVOID
+QcmMapCompatible(
+    _In_z_ PCSTR Compatible,
+    _In_ ULONG Index,
+    _In_ ULONG Offset,
+    _In_ ULONG Span,
+    _Inout_ NTSTATUS *Status)
+{
+    FDT_DRIVER_TREE Tree;
+    PVOID Address;
+
+    if (NT_SUCCESS(*Status))
+        *Status = FdtDriverOpenByCompatible(Compatible, &Tree);
+    if (!NT_SUCCESS(*Status))
+        return NULL;
+    Address = QcmMapRegisters(&Tree, Tree.Node, Index, Offset, Span, Status);
+    FdtDriverClose(&Tree);
+    return Address;
+}
+
+/* The chips are only known for this phone */
+static
+NTSTATUS
+QcmFindSound(
+    _Inout_ PQCM_SOUND Sound)
+{
+    static const CHAR Pins[] = "qcom,sdm670-tlmm", Power[] = "qcom,spmi-pmic-arb";
+    ULONG Channel = MAXULONG, Length;
+    PVOID Core, Settings;
+    const VOID *Phone;
+    FDT_DRIVER_TREE Tree;
+    NTSTATUS Status;
+
+    Status = FdtDriverOpenByCompatible(Pins, &Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Phone = FdtGetProperty(&Tree.Fdt, FdtRootNode(&Tree.Fdt), "compatible", &Length);
+    if (!Phone || !FdtStringListContains(Phone, Length, "google,sargo"))
+        Status = STATUS_NOT_SUPPORTED;
+    FdtDriverClose(&Tree);
+
+    Core = QcmMapCompatible(Power, 0, 0, QCM_POWER_CORE_SPAN, &Status);
+    Settings = QcmMapCompatible(Power, 4, 0, QCM_POWER_SETTINGS_SPAN, &Status);
+    if (NT_SUCCESS(Status))
+        Channel = QcmFindPowerChannel(Core, Settings, QCM_POWER_BLOCK_BIAS);
+    QcmUnmap(Core, QCM_POWER_CORE_SPAN);
+    QcmUnmap(Settings, QCM_POWER_SETTINGS_SPAN);
+    if (NT_SUCCESS(Status) && Channel == MAXULONG)
+        Status = STATUS_NOT_FOUND;
+    Sound->BiasWrite = QcmMapCompatible(Power, 1, Channel * QCM_POWER_WRITE_SPACING, QCM_POWER_CHANNEL_SPAN, &Status);
+    Sound->BiasRead = QcmMapCompatible(Power, 2, Channel * QCM_POWER_READ_SPACING, QCM_POWER_CHANNEL_SPAN, &Status);
+    Sound->PinsNorth = QcmMapCompatible(Pins, 0, QCM_PINS_NORTH, QCM_PINS_NORTH_SPAN, &Status);
+    Sound->PinsWest = QcmMapCompatible(Pins, 0, QCM_PINS_WEST, QCM_PINS_WEST_SPAN, &Status);
+    Sound->AudioPins = QcmMapCompatible("qcom,sdm670-lpass-lpi-pinctrl", 0, 0, QCM_AUDIO_PINS_SPAN, &Status);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Sound->Bus = QcmMap(QCM_SOUND_BUS_ADDRESS, QCM_SOUND_BUS_SPAN);
+    return Sound->Bus ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
+}
+
+static
+VOID
+QcmReleaseSound(
+    _Inout_ PQCM_SOUND Sound)
+{
+    QcmUnmap(Sound->Bus, QCM_SOUND_BUS_SPAN);
+    QcmUnmap(Sound->PinsNorth, QCM_PINS_NORTH_SPAN);
+    QcmUnmap(Sound->PinsWest, QCM_PINS_WEST_SPAN);
+    QcmUnmap(Sound->AudioPins, QCM_AUDIO_PINS_SPAN);
+    QcmUnmap(Sound->BiasRead, QCM_POWER_CHANNEL_SPAN);
+    QcmUnmap(Sound->BiasWrite, QCM_POWER_CHANNEL_SPAN);
+    RtlZeroMemory(Sound, sizeof(*Sound));
+}
+
+VOID
+QcmUnmapAudio(
+    _Inout_ PQCM_DEVICE Device)
+{
+    if (!Device->Audio)
+        return;
+    Device->AudioReady = FALSE;
+    Device->AudioOpen = FALSE;
+    QcmReleaseSound(&Device->Audio->Sound);
+    ExFreePoolWithTag(Device->Audio, QCM_TAG);
+    Device->Audio = NULL;
+}
+
+/* FIXME: an audio processor that already runs, from before the device was stopped, is refused */
+NTSTATUS
+QcmStartAudio(
+    _Inout_ PQCM_DEVICE Device)
+{
+    QCM_MEMORY Firmware = { 0 }, Headers = { 0 };
+    PQCM_LINK Link;
+    FDT_DRIVER_TREE Tree;
+    ULONG Channels;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(!Device->Audio);
+    Status = FdtDriverOpenByCompatible(QCM_AUDIO_COMPATIBLE, &Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Channels = QcmFindNamedChild(&Tree, Tree.Node, "glink-edge");
+    if (!QcmFindInterrupt(&Tree, Channels, 0, &Device->InterruptLine[QCM_AUDIO_INTERRUPTS], &Device->InterruptEdge[QCM_AUDIO_INTERRUPTS]) ||
+        !QcmFindInterrupt(&Tree, QcmFindSignals(&Tree, QCM_AUDIO_PROCESSOR), 0, &Device->InterruptLine[QCM_AUDIO_INTERRUPTS + 1],
+                          &Device->InterruptEdge[QCM_AUDIO_INTERRUPTS + 1]))
+    {
+        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
+    }
+    if (NT_SUCCESS(Status))
+        Status = QcmFindMemory(&Tree, Tree.Node, TRUE, &Firmware);
+    FdtDriverClose(&Tree);
+    if (!NT_SUCCESS(Status))
+        return Status;
+
+    Link = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Link), QCM_TAG);
+    Headers.Size = QCM_AUDIO_HEADERS_SIZE;
+    Headers.Address = QcmAllocateShared(Headers.Size, &Headers.Physical);
+    if (Link && Headers.Address)
+    {
+        RtlZeroMemory(Link, sizeof(*Link));
+        Link->Owner = Device;
+        /* All of these belong to the link of the modem, which stays longer */
+        Link->Hardware = Device->Link.Hardware;
+        Link->SharedMemory = Device->Link.SharedMemory;
+        Link->SharedMemorySize = Device->Link.SharedMemorySize;
+        Link->Lock = Device->Link.Lock;
+        Link->Doorbell = Device->Link.Doorbell;
+        Status = QcmAudioStart(Link, &Firmware, &Headers);
+    }
+    else
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    /* From here on, only the audio processor may touch its memory */
+    QcmUnmap(Firmware.Address, Firmware.Size);
+    if (Headers.Address)
+        MmFreeContiguousMemorySpecifyCache(Headers.Address, Headers.Size, MmWriteCombined);
+    if (!NT_SUCCESS(Status))
+    {
+        if (Link)
+            ExFreePoolWithTag(Link, QCM_TAG);
+        return Status;
+    }
+    Device->Audio = Link;
+    Status = QcmFindSound(&Link->Sound);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("qcmodem: calls are silent, the sound chips are not usable: %lx\n", Status);
+        QcmReleaseSound(&Link->Sound);
+    }
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 QcmFindHardware(
     _Inout_ PQCM_DEVICE Device)
@@ -315,8 +532,8 @@ QcmFindHardware(
     if (NT_SUCCESS(Status))
         Status = QcmFindMemory(&Tree, QcmFindNamedChild(&Tree, Modem, "mpss"), TRUE, &Link->FirmwareMemory);
     if (NT_SUCCESS(Status) &&
-        (!QcmFindInterrupt(&Tree, Channels, &Device->InterruptLine[0], &Device->InterruptEdge[0]) ||
-         !QcmFindInterrupt(&Tree, QcmFindSignals(&Tree), &Device->InterruptLine[1], &Device->InterruptEdge[1])))
+        (!QcmFindInterrupt(&Tree, Channels, 0, &Device->InterruptLine[0], &Device->InterruptEdge[0]) ||
+         !QcmFindInterrupt(&Tree, QcmFindSignals(&Tree, QCM_MODEM_PROCESSOR), 0, &Device->InterruptLine[1], &Device->InterruptEdge[1])))
     {
         Status = STATUS_DEVICE_CONFIGURATION_ERROR;
     }
@@ -336,6 +553,16 @@ QcmFindHardware(
     if (!Link->Exchange.Address || !Link->Area)
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Link->Area, QCM_AREA_SIZE);
+
+    /* Wi-Fi works without the packet engine */
+    Status = QcmFindEngine(Device);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("qcmodem: no cellular network, the packet engine is not usable: %lx\n", Status);
+        QcmReleaseEngine(Device);
+    }
+    Link->Cell.Enabled = NT_SUCCESS(Status);
+    QcmCellSetReceiver(Device);
     return STATUS_SUCCESS;
 }
 
@@ -358,6 +585,8 @@ QcmUnmapHardware(
     PQCM_HARDWARE Hardware = &Link->Hardware;
 
     QcmUnmapFirmware(Link);
+    QcmUnmapAudio(Device);
+    QcmReleaseEngine(Device);
     QcmUnmap(Hardware->Core, QCM_CORE_SPAN);
     QcmUnmap(Hardware->Status, QCM_STATUS_SPAN);
     QcmUnmap(Hardware->Clocks, QCM_CLOCKS_SPAN);
@@ -390,30 +619,64 @@ QcmInterrupt(
     return TRUE;
 }
 
+static
+BOOLEAN
+NTAPI
+QcmEngineInterrupt(
+    _In_ PKINTERRUPT Interrupt,
+    _In_ PVOID Context)
+{
+    PQCM_DEVICE Device = Context;
+
+    UNREFERENCED_PARAMETER(Interrupt);
+    if (!IpaInterrupt(&Device->Link.Ipa))
+        return FALSE;
+    KeInsertQueueDpc(&Device->Dpc, NULL, NULL);
+    return TRUE;
+}
+
+static
+PKINTERRUPT
+QcmConnectInterrupt(
+    _In_ PQCM_DEVICE Device,
+    _In_ PKSERVICE_ROUTINE Routine,
+    _In_ ULONG Line,
+    _In_ BOOLEAN Edge)
+{
+    PKINTERRUPT Interrupt = NULL;
+    KAFFINITY Affinity = 0;
+    NTSTATUS Status;
+    ULONG Vector;
+    KIRQL Irql;
+
+    Vector = HalGetInterruptVector(Internal, 0, Line, Line, &Irql, &Affinity);
+    Status = !Affinity ? STATUS_DEVICE_CONFIGURATION_ERROR :
+             IoConnectInterrupt(&Interrupt, Routine, Device, NULL, Vector, Irql, Irql, Edge ? Latched : LevelSensitive, FALSE, Affinity, FALSE);
+    if (NT_SUCCESS(Status))
+        return Interrupt;
+    DPRINT1("qcmodem: interrupt %lu was not connected: %lx\n", Line, Status);
+    return NULL;
+}
+
 /* Without interrupts the thread still looks at the queues from time to time */
 VOID
 QcmConnectInterrupts(
     _Inout_ PQCM_DEVICE Device)
 {
-    KAFFINITY Affinity;
-    NTSTATUS Status;
-    ULONG Index, Vector;
-    KIRQL Irql;
+    ULONG Index;
 
     for (Index = 0; Index < QCM_INTERRUPT_COUNT; ++Index)
     {
         ASSERT(!Device->Interrupt[Index]);
-        Affinity = 0;
-        Vector = HalGetInterruptVector(Internal, 0, Device->InterruptLine[Index], Device->InterruptLine[Index], &Irql, &Affinity);
-        Status = !Affinity ? STATUS_DEVICE_CONFIGURATION_ERROR :
-                 IoConnectInterrupt(&Device->Interrupt[Index], QcmInterrupt, Device, NULL, Vector, Irql, Irql,
-                                    Device->InterruptEdge[Index] ? Latched : LevelSensitive, FALSE, Affinity, FALSE);
-        if (!NT_SUCCESS(Status))
-        {
-            DPRINT1("qcmodem: interrupt %lu was not connected: %lx\n", Device->InterruptLine[Index], Status);
-            Device->Interrupt[Index] = NULL;
-        }
+        if (Index >= QCM_AUDIO_INTERRUPTS && !Device->Audio)
+            break;
+        Device->Interrupt[Index] = QcmConnectInterrupt(Device, QcmInterrupt, Device->InterruptLine[Index], Device->InterruptEdge[Index]);
     }
+    ASSERT(!Device->EngineInterrupt);
+    if (Device->Link.Ipa.Running)
+        Device->EngineInterrupt = QcmConnectInterrupt(Device, QcmEngineInterrupt, Device->EngineLine, Device->EngineEdge);
+    if (Device->EngineInterrupt)
+        IpaEnableInterrupt(&Device->Link.Ipa);
 }
 
 VOID
@@ -428,5 +691,8 @@ QcmDisconnectInterrupts(
             IoDisconnectInterrupt(Device->Interrupt[Index]);
         Device->Interrupt[Index] = NULL;
     }
+    if (Device->EngineInterrupt)
+        IoDisconnectInterrupt(Device->EngineInterrupt);
+    Device->EngineInterrupt = NULL;
     KeFlushQueuedDpcs();
 }

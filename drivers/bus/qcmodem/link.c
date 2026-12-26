@@ -12,22 +12,15 @@
 #define QCM_SECTION_MAGIC           0x54525024  /* $PRT */
 #define QCM_ITEM_MAGIC              0xa5a5
 #define QCM_HOST_LOCAL              0
-#define QCM_HOST_MODEM              1
 #define QCM_HOST_COMMON             0xfffe
 #define QCM_LOCK_OWNER              1
 
 #define QCM_ITEM_GOOGLE_BOARD       134
 #define QCM_ITEM_CHIP_INFO          137
-#define QCM_ITEM_CRASH_REASON       421
-#define QCM_ITEM_SIGNALS_OUT        428
-#define QCM_ITEM_SIGNALS_IN         435
 #define QCM_ITEM_CHANNEL_POINTERS   478
 #define QCM_ITEM_TO_MODEM           479
 #define QCM_ITEM_FROM_MODEM         480
 #define QCM_QUEUE_SIZE              0x4000
-
-#define QCM_RING_CHANNELS           (1UL << 12)
-#define QCM_RING_SIGNALS            (1UL << 14)
 
 /* Words of the channel pointers */
 #define QCM_POINTER_SENT_TAIL       0
@@ -56,7 +49,6 @@
 #define QCM_FEATURE_KEEP_BUFFERS    1
 #define QCM_CHANNEL_HEADER          8
 #define QCM_DATA_HEADER             16
-#define QCM_ROUTER_CHANNEL          "IPCRTR"
 #define QCM_ROUTER_BUFFERS          8
 
 /* Words of the chip information that the boot loader leaves */
@@ -119,6 +111,12 @@ C_ASSERT(sizeof(QCM_GOOGLE_BOARD) == 32);
 C_ASSERT(sizeof(QCM_TABLE_ENTRY) == 48);
 C_ASSERT(sizeof(QCM_SECTION) == 32);
 C_ASSERT(sizeof(QCM_ITEM) == 16);
+
+const QCM_PEER QcmModemPeer =
+{
+    1, QCM_NODE_MODEM, 421, 428, 435, 1UL << 12, 1UL << 14, "ipa", { { QCM_ROUTER_NAME, QcmRouterReceive } },
+    QcmServicesStart, QcmModemServiceArrived, QcmEngineSignals, QcmModemFailed
+};
 
 VOID
 QcmCopy(
@@ -276,7 +274,7 @@ QcmSendCommand(
     Link->Head = Position * 4;
     Link->Pointers[QCM_POINTER_SENT_HEAD] = Link->Head;
     KeMemoryBarrier();
-    QcmRingDoorbell(Link, QCM_RING_CHANNELS);
+    QcmRingDoorbell(Link, Link->Peer->RingChannels);
 }
 
 static
@@ -297,12 +295,12 @@ static
 VOID
 QcmOfferBuffer(
     _Inout_ PQCM_LINK Link,
-    _In_ ULONG Size)
+    _Inout_ PQCM_CHANNEL Channel)
 {
-    ULONG Buffer[2] = { Size, Link->NextBuffer++ };
+    ULONG Buffer[2] = { QCM_MESSAGE_MAXIMUM, Channel->NextBuffer++ };
 
     /* All data goes through one assembly buffer, so the announced ones only exist as numbers */
-    QcmSendCommand(Link, QCM_COMMAND_BUFFERS, Link->LocalChannel, 1, Buffer, sizeof(Buffer), NULL, 0);
+    QcmSendCommand(Link, QCM_COMMAND_BUFFERS, Channel->Local, 1, Buffer, sizeof(Buffer), NULL, 0);
 }
 
 static
@@ -312,34 +310,40 @@ QcmChannelOpened(
     _In_ ULONG Channel,
     _In_z_ PCSTR Name)
 {
-    ULONG Padded[2] = { 0 };
-    ULONG Index;
+    PQCM_CHANNEL Ours = NULL;
+    ULONG Length = (ULONG)strlen(Name) + 1, Padded[8] = { 0 }, Index;
 
-    DPRINT("qcmodem: the modem opens channel %lu %s\n", Channel, Name);
-    if (strcmp(Name, QCM_ROUTER_CHANNEL) || Link->RemoteChannel)
+    DPRINT("qcmodem: processor %u opens channel %lu %s\n", Link->Peer->Host, Channel, Name);
+    for (Index = 0; Index < QCM_CHANNEL_COUNT && !Ours; ++Index)
+    {
+        if (Link->Peer->Channels[Index].Name && !strcmp(Name, Link->Peer->Channels[Index].Name))
+            Ours = &Link->Channels[Index];
+    }
+    if (!Ours || Ours->Remote)
         return;
 
-    Link->RemoteChannel = Channel;
-    Link->LocalChannel = 1;
-    RtlCopyMemory(Padded, QCM_ROUTER_CHANNEL, sizeof(QCM_ROUTER_CHANNEL));
+    Ours->Remote = Channel;
+    Ours->Local = (ULONG)(Ours - Link->Channels) + 1;
+    ASSERT(Length <= sizeof(Padded));
+    RtlCopyMemory(Padded, Name, Length);
     QcmSendCommand(Link, QCM_COMMAND_OPEN_OK, Channel, 0, NULL, 0, NULL, 0);
-    QcmSendCommand(Link, QCM_COMMAND_OPEN, Link->LocalChannel, sizeof(QCM_ROUTER_CHANNEL), Padded, sizeof(Padded), NULL, 0);
+    QcmSendCommand(Link, QCM_COMMAND_OPEN, Ours->Local, Length, Padded, ALIGN_UP_BY(Length, 8), NULL, 0);
     for (Index = 0; Index < QCM_ROUTER_BUFFERS; ++Index)
-        QcmOfferBuffer(Link, QCM_MESSAGE_MAXIMUM);
+        QcmOfferBuffer(Link, Ours);
 }
 
 static
 PQCM_BUFFER
 QcmFindBuffer(
-    _In_ PQCM_LINK Link,
+    _In_ PQCM_CHANNEL Channel,
     _In_ ULONG Id)
 {
     ULONG Index;
 
     for (Index = 0; Index < QCM_BUFFER_COUNT; ++Index)
     {
-        if (Link->Buffers[Index].Known && Link->Buffers[Index].Id == Id)
-            return &Link->Buffers[Index];
+        if (Channel->Buffers[Index].Known && Channel->Buffers[Index].Id == Id)
+            return &Channel->Buffers[Index];
     }
     return NULL;
 }
@@ -347,7 +351,7 @@ QcmFindBuffer(
 static
 VOID
 QcmBuffersAnnounced(
-    _Inout_ PQCM_LINK Link,
+    _Inout_ PQCM_CHANNEL Channel,
     _In_ const ULONG *Pairs,
     _In_ ULONG Count)
 {
@@ -356,11 +360,11 @@ QcmBuffersAnnounced(
 
     for (Index = 0; Index < Count; ++Index)
     {
-        Buffer = QcmFindBuffer(Link, Pairs[2 * Index + 1]);
+        Buffer = QcmFindBuffer(Channel, Pairs[2 * Index + 1]);
         for (Free = 0; !Buffer && Free < QCM_BUFFER_COUNT; ++Free)
         {
-            if (!Link->Buffers[Free].Known)
-                Buffer = &Link->Buffers[Free];
+            if (!Channel->Buffers[Free].Known)
+                Buffer = &Channel->Buffers[Free];
         }
         if (!Buffer)
         {
@@ -372,7 +376,7 @@ QcmBuffersAnnounced(
         Buffer->Known = TRUE;
         Buffer->Lent = FALSE;
     }
-    Link->BufferAsked = FALSE;
+    Channel->BufferAsked = FALSE;
 }
 
 /* Handles the command at the start of Link->Command. Returns its length, 0 = not complete yet. */
@@ -385,8 +389,15 @@ QcmReceiveCommand(
     USHORT Command = (USHORT)Link->Command[0];
     ULONG Channel = Link->Command[0] >> 16, Argument = Link->Command[1], Length = QCM_CHANNEL_HEADER;
     PULONG Data = Link->Command + 2;
-    BOOLEAN Router = Link->RemoteChannel && Channel == Link->RemoteChannel;
+    PQCM_CHANNEL Ours = NULL;
     PQCM_BUFFER Buffer;
+    ULONG Index;
+
+    for (Index = 0; Index < QCM_CHANNEL_COUNT; ++Index)
+    {
+        if (Link->Channels[Index].Remote && Link->Channels[Index].Remote == Channel)
+            Ours = &Link->Channels[Index];
+    }
 
     /* Commands that carry data */
     if (Command == QCM_COMMAND_OPEN)
@@ -420,18 +431,18 @@ QcmReceiveCommand(
 
         case QCM_COMMAND_CLOSE:
             QcmSendCommand(Link, QCM_COMMAND_CLOSE_OK, Channel, 0, NULL, 0, NULL, 0);
-            if (Router)
-                DPRINT1("qcmodem: the modem closed the router channel\n");
+            if (Ours)
+                DPRINT1("qcmodem: processor %u closed channel %s\n", Link->Peer->Host, Link->Peer->Channels[Ours - Link->Channels].Name);
             break;
 
         case QCM_COMMAND_BUFFERS:
-            if (Router)
-                QcmBuffersAnnounced(Link, Data, Argument);
+            if (Ours)
+                QcmBuffersAnnounced(Ours, Data, Argument);
             break;
 
         case QCM_COMMAND_DONE:
         case QCM_COMMAND_DONE_KEEP:
-            Buffer = Router ? QcmFindBuffer(Link, Argument) : NULL;
+            Buffer = Ours ? QcmFindBuffer(Ours, Argument) : NULL;
             if (Buffer)
             {
                 Buffer->Lent = FALSE;
@@ -440,44 +451,44 @@ QcmReceiveCommand(
             break;
 
         case QCM_COMMAND_ASK_BUFFER:
-            if (Router)
+            if (Ours)
             {
                 BOOLEAN Fits = Argument <= QCM_MESSAGE_MAXIMUM;
 
                 if (Fits)
-                    QcmOfferBuffer(Link, QCM_MESSAGE_MAXIMUM);
-                QcmSendCommand(Link, QCM_COMMAND_ASK_BUFFER_OK, Link->LocalChannel, Fits, NULL, 0, NULL, 0);
+                    QcmOfferBuffer(Link, Ours);
+                QcmSendCommand(Link, QCM_COMMAND_ASK_BUFFER_OK, Ours->Local, Fits, NULL, 0, NULL, 0);
             }
             break;
 
         case QCM_COMMAND_ASK_BUFFER_OK:
-            if (Router && !Argument)
-                Link->BufferAsked = FALSE;
+            if (Ours && !Argument)
+                Ours->BufferAsked = FALSE;
             break;
 
         case QCM_COMMAND_DATA:
         case QCM_COMMAND_DATA_MORE:
-            if (!Router)
+            if (!Ours)
                 break;
             if (Command == QCM_COMMAND_DATA)
-                Link->PartLength = 0;
-            if (Data[0] > sizeof(Link->Part) - Link->PartLength || (Link->PartLength & 3))
+                Ours->PartLength = 0;
+            if (Data[0] > sizeof(Ours->Part) - Ours->PartLength || (Ours->PartLength & 3))
             {
                 DPRINT1("qcmodem: message is too long\n");
-                Link->PartLength = 0;
+                Ours->PartLength = 0;
                 break;
             }
-            RtlCopyMemory((PUCHAR)Link->Part + Link->PartLength, Data + 2, Data[0]);
-            Link->PartLength += Data[0];
+            RtlCopyMemory((PUCHAR)Ours->Part + Ours->PartLength, Data + 2, Data[0]);
+            Ours->PartLength += Data[0];
             if (!Data[1])
             {
-                QcmSendCommand(Link, QCM_COMMAND_DONE_KEEP, Link->LocalChannel, Argument, NULL, 0, NULL, 0);
-                QcmRouterReceive(Link, Link->Part, Link->PartLength);
+                QcmSendCommand(Link, QCM_COMMAND_DONE_KEEP, Ours->Local, Argument, NULL, 0, NULL, 0);
+                Link->Peer->Channels[Ours - Link->Channels].Receive(Link, Ours->Part, Ours->PartLength);
             }
             break;
 
         case QCM_COMMAND_ASK_RING:
-            QcmRingDoorbell(Link, QCM_RING_CHANNELS);
+            QcmRingDoorbell(Link, Link->Peer->RingChannels);
             break;
 
         case QCM_COMMAND_VERSION_OK:
@@ -521,14 +532,17 @@ QcmReceive(
 NTSTATUS
 QcmLinkQueue(
     _Inout_ PQCM_LINK Link,
+    _In_ ULONG Channel,
     _In_reads_bytes_(HeaderLength) const VOID *Header,
     _In_ ULONG HeaderLength,
     _In_reads_bytes_(Length) const VOID *Data,
     _In_ ULONG Length)
 {
     ULONG Total = HeaderLength + ALIGN_UP_BY(Length, 4);
+    PQCM_CHANNEL Ours = &Link->Channels[Channel];
     PQCM_PACKET Packet;
 
+    ASSERT(Channel < QCM_CHANNEL_COUNT);
     if (Total > QCM_MESSAGE_MAXIMUM)
         return STATUS_INVALID_BUFFER_SIZE;
     Packet = ExAllocatePoolWithTag(NonPagedPool, FIELD_OFFSET(QCM_PACKET, Data) + Total, QCM_TAG);
@@ -536,52 +550,54 @@ QcmLinkQueue(
         return STATUS_INSUFFICIENT_RESOURCES;
 
     RtlZeroMemory(Packet, FIELD_OFFSET(QCM_PACKET, Data) + Total);
-    Packet->Length = Total;
+    /* The router wants its packets filled up, the audio services want the exact length */
+    Packet->Length = (Channel == QCM_CHANNEL_ROUTER) ? Total : HeaderLength + Length;
     RtlCopyMemory(Packet->Data, Header, HeaderLength);
     RtlCopyMemory((PUCHAR)Packet->Data + HeaderLength, Data, Length);
-    if (Link->LastPacket)
-        Link->LastPacket->Next = Packet;
+    if (Ours->LastPacket)
+        Ours->LastPacket->Next = Packet;
     else
-        Link->FirstPacket = Packet;
-    Link->LastPacket = Packet;
+        Ours->FirstPacket = Packet;
+    Ours->LastPacket = Packet;
     return STATUS_SUCCESS;
 }
 
 static
 VOID
 QcmSendPackets(
-    _Inout_ PQCM_LINK Link)
+    _Inout_ PQCM_LINK Link,
+    _Inout_ PQCM_CHANNEL Channel)
 {
     PQCM_BUFFER Buffer, Best;
     PQCM_PACKET Packet;
     ULONG Index, Sizes[2];
 
-    while ((Packet = Link->FirstPacket) != NULL && Link->RemoteChannel)
+    while ((Packet = Channel->FirstPacket) != NULL && Channel->Remote)
     {
         if (QcmSendSpace(Link) < QCM_DATA_HEADER + Packet->Length + 64)
             return;
 
         for (Best = NULL, Index = 0; Index < QCM_BUFFER_COUNT; ++Index)
         {
-            Buffer = &Link->Buffers[Index];
+            Buffer = &Channel->Buffers[Index];
             if (Buffer->Known && !Buffer->Lent && Buffer->Size >= Packet->Length && (!Best || Buffer->Size < Best->Size))
                 Best = Buffer;
         }
         if (!Best)
         {
-            if (!Link->BufferAsked)
-                QcmSendCommand(Link, QCM_COMMAND_ASK_BUFFER, Link->LocalChannel, Packet->Length, NULL, 0, NULL, 0);
-            Link->BufferAsked = TRUE;
+            if (!Channel->BufferAsked)
+                QcmSendCommand(Link, QCM_COMMAND_ASK_BUFFER, Channel->Local, Packet->Length, NULL, 0, NULL, 0);
+            Channel->BufferAsked = TRUE;
             return;
         }
 
         Best->Lent = TRUE;
         Sizes[0] = Packet->Length;
         Sizes[1] = 0;
-        QcmSendCommand(Link, QCM_COMMAND_DATA, Link->LocalChannel, Best->Id, Sizes, sizeof(Sizes), Packet->Data, Packet->Length);
-        Link->FirstPacket = Packet->Next;
-        if (!Link->FirstPacket)
-            Link->LastPacket = NULL;
+        QcmSendCommand(Link, QCM_COMMAND_DATA, Channel->Local, Best->Id, Sizes, sizeof(Sizes), Packet->Data, Packet->Length);
+        Channel->FirstPacket = Packet->Next;
+        if (!Channel->FirstPacket)
+            Channel->LastPacket = NULL;
         ExFreePoolWithTag(Packet, QCM_TAG);
     }
 }
@@ -597,14 +613,49 @@ QcmReportCrash(
     ULONG Size = 0, Index;
 
     if (Section)
-        Text = QcmFindItem(Section, QCM_ITEM_CRASH_REASON, &Size);
+        Text = QcmFindItem(Section, Link->Peer->CrashItem, &Size);
     if (Text && Size)
     {
         for (Index = 0; Index < min(Size, sizeof(Reason) - 1); ++Index)
             Reason[Index] = Text[Index];
         Reason[Index] = ANSI_NULL;
     }
-    QcmModemFailed(Link, Reason);
+    Link->Peer->Failed(Link, Reason);
+}
+
+/* An entry of the signal block: 16 bytes of name, then the value */
+static
+volatile ULONG *
+QcmFindSignals(
+    _In_ volatile ULONG *Block,
+    _In_z_ PCSTR Name)
+{
+    ULONG Index, Count = min(Block[3] >> 16, QCM_SIGNALS_ENTRIES), Words[4] = { 0 };
+    volatile ULONG *Entry = Block + 5;
+
+    ASSERT(strlen(Name) < sizeof(Words));
+    RtlCopyMemory(Words, Name, strlen(Name));
+    for (Index = 0; Index < Count; ++Index, Entry += 5)
+    {
+        if (Entry[0] == Words[0] && Entry[1] == Words[1] && Entry[2] == Words[2])
+            return Entry + 4;
+    }
+    return NULL;
+}
+
+VOID
+QcmLinkSignal(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Signals)
+{
+    volatile ULONG *Value = QcmFindSignals(Link->SignalsOut, Link->Peer->Signals);
+
+    ASSERT(Value);
+    if (!Value)
+        return;
+    *Value = Signals;
+    KeMemoryBarrier();
+    QcmRingDoorbell(Link, Link->Peer->RingSignals);
 }
 
 static
@@ -612,24 +663,21 @@ VOID
 QcmReadSignals(
     _Inout_ PQCM_LINK Link)
 {
-    /* The entry "slave-kernel" holds the state of the modem */
-    static const ULONG Name[4] = { 0x76616c73, 0x656b2d65, 0x6c656e72, 0 };
-    ULONG Index, Count = min(Link->SignalsIn[3] >> 16, QCM_SIGNALS_ENTRIES), Value;
-    volatile ULONG *Entry = Link->SignalsIn + 5;
+    volatile ULONG *Entry = QcmFindSignals(Link->SignalsIn, "slave-kernel");
+    ULONG Value;
 
-    for (Index = 0; Index < Count; ++Index, Entry += 5)
+    if (Entry && (Value = *Entry) != Link->LastSignals)
     {
-        if (Entry[0] != Name[0] || Entry[1] != Name[1] || Entry[2] != Name[2])
-            continue;
-        Value = Entry[4];
-        if (Value != Link->LastSignals)
-        {
-            DPRINT("qcmodem: signals %lx -> %lx\n", Link->LastSignals, Value);
-            if (Value & ~Link->LastSignals & QCM_SIGNAL_FAILED)
-                QcmReportCrash(Link);
-            Link->LastSignals = Value;
-        }
-        break;
+        DPRINT("qcmodem: signals %lx -> %lx\n", Link->LastSignals, Value);
+        if (Value & ~Link->LastSignals & QCM_SIGNAL_FAILED)
+            QcmReportCrash(Link);
+        Link->LastSignals = Value;
+    }
+    Entry = QcmFindSignals(Link->SignalsIn, Link->Peer->Signals);
+    if (Entry && (Value = *Entry) != Link->LastOwnSignals)
+    {
+        Link->LastOwnSignals = Value;
+        Link->Peer->SignalsChanged(Link, Value);
     }
 }
 
@@ -637,14 +685,15 @@ BOOLEAN
 QcmLinkPoll(
     _Inout_ PQCM_LINK Link)
 {
-    ULONG Commands;
+    ULONG Commands, Index;
 
     /* Bounded, so that a talkative modem cannot keep the packets from going out */
     for (Commands = 0; Commands < 64 && QcmSendSpace(Link) >= 256 && QcmReceive(Link); ++Commands)
         ;
     if (Commands)
-        QcmRingDoorbell(Link, QCM_RING_CHANNELS);
-    QcmSendPackets(Link);
+        QcmRingDoorbell(Link, Link->Peer->RingChannels);
+    for (Index = 0; Index < QCM_CHANNEL_COUNT; ++Index)
+        QcmSendPackets(Link, &Link->Channels[Index]);
     QcmReadSignals(Link);
     return Commands != 0;
 }
@@ -711,7 +760,7 @@ NTSTATUS
 QcmLinkPrepare(
     _Inout_ PQCM_LINK Link)
 {
-    PQCM_SECTION Section = QcmFindSection(Link, QCM_HOST_LOCAL, QCM_HOST_MODEM);
+    PQCM_SECTION Section = QcmFindSection(Link, QCM_HOST_LOCAL, Link->Peer->Host);
     ULONG Index;
 
     if (!Section)
@@ -723,7 +772,7 @@ QcmLinkPrepare(
         return STATUS_IO_TIMEOUT;
     Link->Pointers = QcmCreateItem(Section, QCM_ITEM_CHANNEL_POINTERS, 32);
     Link->ToModem = QcmCreateItem(Section, QCM_ITEM_TO_MODEM, QCM_QUEUE_SIZE);
-    Link->SignalsOut = QcmCreateItem(Section, QCM_ITEM_SIGNALS_OUT, QCM_SIGNALS_SIZE);
+    Link->SignalsOut = QcmCreateItem(Section, Link->Peer->SignalsOutItem, QCM_SIGNALS_SIZE);
     QcmUnlockItems(Link);
     if (!Link->Pointers || !Link->ToModem || !Link->SignalsOut)
     {
@@ -737,9 +786,13 @@ QcmLinkPrepare(
     Link->ToModemSize = QCM_QUEUE_SIZE;
     Link->SignalsOut[0] = 0;
     Link->SignalsOut[1] = QCM_SIGNALS_VERSION;
-    Link->SignalsOut[2] = QCM_HOST_LOCAL | (QCM_HOST_MODEM << 16);
-    Link->SignalsOut[3] = QCM_SIGNALS_ENTRIES;
+    Link->SignalsOut[2] = QCM_HOST_LOCAL | (Link->Peer->Host << 16);
+    Link->SignalsOut[3] = QCM_SIGNALS_ENTRIES | (1 << 16);
     Link->SignalsOut[4] = 0;
+    for (Index = 0; Index < 5; ++Index)
+        Link->SignalsOut[5 + Index] = 0;
+    for (Index = 0; Link->Peer->Signals[Index]; ++Index)
+        Link->SignalsOut[5 + Index / 4] |= (ULONG)Link->Peer->Signals[Index] << (8 * (Index % 4));
     KeMemoryBarrier();
     return STATUS_SUCCESS;
 }
@@ -749,13 +802,13 @@ NTSTATUS
 QcmLinkOpen(
     _Inout_ PQCM_LINK Link)
 {
-    PQCM_SECTION Section = QcmFindSection(Link, QCM_HOST_LOCAL, QCM_HOST_MODEM);
+    PQCM_SECTION Section = QcmFindSection(Link, QCM_HOST_LOCAL, Link->Peer->Host);
     ULONG SignalsSize = 0;
 
     if (!Section || !Link->Pointers)
         return STATUS_NOT_FOUND;
     Link->FromModem = QcmFindItem(Section, QCM_ITEM_FROM_MODEM, &Link->FromModemSize);
-    Link->SignalsIn = QcmFindItem(Section, QCM_ITEM_SIGNALS_IN, &SignalsSize);
+    Link->SignalsIn = QcmFindItem(Section, Link->Peer->SignalsInItem, &SignalsSize);
     if (!Link->FromModem || !Link->SignalsIn || Link->SignalsIn[0] != QCM_SIGNALS_MAGIC)
         return STATUS_DEVICE_NOT_READY;
     if (Link->FromModemSize < QCM_QUEUE_SIZE || (Link->FromModemSize & 7) || SignalsSize < QCM_SIGNALS_SIZE)
@@ -766,7 +819,7 @@ QcmLinkOpen(
 
     Link->SignalsOut[0] = QCM_SIGNALS_MAGIC;
     KeMemoryBarrier();
-    QcmRingDoorbell(Link, QCM_RING_SIGNALS);
+    QcmRingDoorbell(Link, Link->Peer->RingSignals);
     QcmSendCommand(Link, QCM_COMMAND_VERSION, QCM_CHANNEL_VERSION, QCM_FEATURE_KEEP_BUFFERS, NULL, 0, NULL, 0);
     return STATUS_SUCCESS;
 }
@@ -776,12 +829,16 @@ QcmLinkClose(
     _Inout_ PQCM_LINK Link)
 {
     PQCM_PACKET Packet;
+    ULONG Index;
 
-    while ((Packet = Link->FirstPacket) != NULL)
+    for (Index = 0; Index < QCM_CHANNEL_COUNT; ++Index)
     {
-        Link->FirstPacket = Packet->Next;
-        ExFreePoolWithTag(Packet, QCM_TAG);
+        while ((Packet = Link->Channels[Index].FirstPacket) != NULL)
+        {
+            Link->Channels[Index].FirstPacket = Packet->Next;
+            ExFreePoolWithTag(Packet, QCM_TAG);
+        }
+        Link->Channels[Index].LastPacket = NULL;
     }
-    Link->LastPacket = NULL;
     QcmServicesStop(Link);
 }

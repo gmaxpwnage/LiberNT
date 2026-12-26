@@ -31,6 +31,13 @@ QcmStartDevice(
     Status = IoSetDeviceInterfaceState(&Device->InterfaceName, TRUE);
     if (!NT_SUCCESS(Status))
         DPRINT1("qcmodem: the Wi-Fi driver cannot find this device: %lx\n", Status);
+    if (Device->Link.Cell.Enabled)
+    {
+        Status = IoSetDeviceInterfaceState(&Device->NetworkName, TRUE);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("qcmodem: the cellular adapter cannot find this device: %lx\n", Status);
+        QcmCellSetLink(Device, TRUE);
+    }
     return STATUS_SUCCESS;
 }
 
@@ -44,6 +51,9 @@ QcmStopDevice(
         return;
     if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Device->InterfaceName, FALSE)))
         DPRINT1("qcmodem: the device interface stays enabled\n");
+    if (Device->Link.Cell.Enabled && !NT_SUCCESS(IoSetDeviceInterfaceState(&Device->NetworkName, FALSE)))
+        DPRINT1("qcmodem: the network interface stays enabled\n");
+    QcmCellSetLink(Device, FALSE);
     QcmStopThread(Device);
     QcmFreeFiles(Device);
     QcmUnmapHardware(Device);
@@ -58,6 +68,18 @@ QcmQueryInterface(
 {
     PINTERFACE Interface = Stack->Parameters.QueryInterface.Interface;
 
+    if (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCCELL_NETWORK))
+    {
+        if (Stack->Parameters.QueryInterface.Version != QCCELL_NETWORK_VERSION ||
+            Stack->Parameters.QueryInterface.Size < sizeof(QCCELL_NETWORK_INTERFACE))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (!Device->Thread || !Device->Link.Cell.Enabled)
+            return STATUS_DEVICE_NOT_READY;
+        QcmFillNetworkInterface(Device, (PQCCELL_NETWORK_INTERFACE)Interface);
+        return STATUS_SUCCESS;
+    }
     if (Stack->Parameters.QueryInterface.Version != QCWLAN_FIRMWARE_VERSION ||
         Stack->Parameters.QueryInterface.Size < sizeof(QCWLAN_FIRMWARE_INTERFACE))
     {
@@ -100,8 +122,11 @@ QcmPnp(
             return QcmCompleteRequest(Irp, Status);
 
         case IRP_MN_QUERY_INTERFACE:
-            if (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCWLAN_FIRMWARE))
+            if (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCWLAN_FIRMWARE) ||
+                IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCCELL_NETWORK))
+            {
                 return QcmCompleteRequest(Irp, QcmQueryInterface(Device, Stack));
+            }
             break;
 
         /* The modem cannot be started a second time */
@@ -126,6 +151,7 @@ QcmPnp(
         case IRP_MN_REMOVE_DEVICE:
             QcmStopDevice(Device);
             RtlFreeUnicodeString(&Device->InterfaceName);
+            RtlFreeUnicodeString(&Device->NetworkName);
             Irp->IoStatus.Status = STATUS_SUCCESS;
             IoSkipCurrentIrpStackLocation(Irp);
             Status = IoCallDriver(Device->Lower, Irp);
@@ -164,7 +190,7 @@ QcmPassThrough(
     return IoCallDriver(Device->Lower, Irp);
 }
 
-/* The Wi-Fi driver opens this device to ask for the interface */
+/* The network drivers open this device to ask for their interfaces, programs to use the telephone */
 static
 NTSTATUS
 NTAPI
@@ -175,6 +201,18 @@ QcmCreateClose(
     UNREFERENCED_PARAMETER(DeviceObject);
     Irp->IoStatus.Information = 0;
     return QcmCompleteRequest(Irp, STATUS_SUCCESS);
+}
+
+static
+NTSTATUS
+NTAPI
+QcmDeviceControl(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    NTSTATUS Status = QcmCellControl(DeviceObject->DeviceExtension, Irp);
+
+    return (Status == STATUS_INVALID_DEVICE_REQUEST) ? QcmPassThrough(DeviceObject, Irp) : QcmCompleteRequest(Irp, Status);
 }
 
 static
@@ -198,9 +236,13 @@ QcmAddDevice(
     KeInitializeEvent(&Device->WorkEvent, SynchronizationEvent, FALSE);
     KeInitializeMutex(&Device->ClientLock, 0);
     InitializeListHead(&Device->Files);
+    QcmCellInitialize(Device);
     Status = IoRegisterDeviceInterface(Pdo, &GUID_QCWLAN_FIRMWARE, NULL, &Device->InterfaceName);
+    if (NT_SUCCESS(Status))
+        Status = IoRegisterDeviceInterface(Pdo, &GUID_QCCELL_NETWORK, NULL, &Device->NetworkName);
     if (!NT_SUCCESS(Status))
     {
+        RtlFreeUnicodeString(&Device->InterfaceName);
         IoDeleteDevice(Fdo);
         return Status;
     }
@@ -208,6 +250,7 @@ QcmAddDevice(
     if (!Device->Lower)
     {
         RtlFreeUnicodeString(&Device->InterfaceName);
+        RtlFreeUnicodeString(&Device->NetworkName);
         IoDeleteDevice(Fdo);
         return STATUS_NO_SUCH_DEVICE;
     }
@@ -230,6 +273,7 @@ DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_CREATE] = QcmCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = QcmCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLEANUP] = QcmCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = QcmDeviceControl;
     DriverObject->MajorFunction[IRP_MJ_PNP] = QcmPnp;
     DriverObject->MajorFunction[IRP_MJ_POWER] = QcmPower;
     DriverObject->DriverExtension->AddDevice = QcmAddDevice;

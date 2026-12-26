@@ -23,6 +23,7 @@
 
 #define QCM_REGISTRY_FIND           33
 #define QCM_MODEM_INSTANCE          180
+#define QCM_AUDIO_INSTANCE          74
 
 #define QCM_NOTIFIER_LISTEN         32
 #define QCM_NOTIFIER_STATE          34
@@ -209,16 +210,22 @@ QcmRegistryRequest(
 {
     static const struct
     {
+        USHORT Node;
+        UCHAR Instance;
         PCSTR Service;
         PCSTR Part;
     } Parts[] =
     {
-        { "tms/servreg", "msm/modem/root_pd" },
-        { "wlan/fw", QCM_WIFI_PART },
-        { "kernel/elf_loader", QCM_WIFI_PART },
+        { QCM_NODE_MODEM, QCM_MODEM_INSTANCE, "tms/servreg", "msm/modem/root_pd" },
+        { QCM_NODE_MODEM, QCM_MODEM_INSTANCE, "wlan/fw", QCM_WIFI_PART },
+        { QCM_NODE_MODEM, QCM_MODEM_INSTANCE, "kernel/elf_loader", QCM_WIFI_PART },
+        { QCM_NODE_AUDIO, QCM_AUDIO_INSTANCE, "tms/servreg", "msm/adsp/root_pd" },
+        { QCM_NODE_AUDIO, QCM_AUDIO_INSTANCE, "avs/audio", "msm/adsp/audio_pd" },
+        /* With an answer, the audio processor restarts a part that fails, and not everything */
+        { QCM_NODE_AUDIO, QCM_AUDIO_INSTANCE, "tms/pdr_enabled", "msm/adsp/root_pd" },
     };
     USHORT Transaction, Id, Found = 0, Revision = 1;
-    ULONG Index, NameSize = 0, Instance = QCM_MODEM_INSTANCE, Used;
+    ULONG Index, NameSize = 0, Instance, Used;
     UCHAR Kind, List[64];
     const UCHAR *Name;
     QCM_QMI Answer;
@@ -232,13 +239,15 @@ QcmRegistryRequest(
     Name = QcmQmiFind(Data, Length, 1, 1, &NameSize);
     if (Id == QCM_REGISTRY_FIND && Name)
     {
+        DPRINT("qcmodem: processor %u looks for %.*s\n", Link->Peer->Host, (int)NameSize, (PCSTR)Name);
         for (Index = 0; Index < RTL_NUMBER_OF(Parts) && !Found; ++Index)
         {
-            if (!QcmTagIsText(Name, NameSize, Parts[Index].Service))
+            if (Parts[Index].Node != Link->Peer->Node || !QcmTagIsText(Name, NameSize, Parts[Index].Service))
                 continue;
             /* One entry: length and name of the part, instance, and no data of its own */
             RtlZeroMemory(List, sizeof(List));
             Used = (ULONG)strlen(Parts[Index].Part);
+            Instance = Parts[Index].Instance;
             List[0] = 1;
             List[1] = (UCHAR)Used;
             RtlCopyMemory(List + 2, Parts[Index].Part, Used);
@@ -580,6 +589,27 @@ QcmFilesRequest(
 }
 
 VOID
+QcmRegistryOffer(
+    _Inout_ PQCM_LINK Link)
+{
+    QcmRouterOffer(Link, QCM_SERVICE_REGISTRY, QCM_INSTANCE_REGISTRY, QcmRouterOpenPort(Link, QcmRegistryRequest, NULL));
+}
+
+VOID
+QcmModemServiceArrived(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Service,
+    _In_ ULONG Instance,
+    _In_ ULONG Port)
+{
+    if (Service == QCM_SERVICE_ENGINE)
+        QcmEngineArrived(Link, Port);
+    QcmCellArrived(Link, Service, Port);
+    if (Service != QCM_SERVICE_ENGINE)
+        QcmServiceArrived(Link, Service, Instance, Port);
+}
+
+VOID
 QcmServicesStart(
     _Inout_ PQCM_LINK Link)
 {
@@ -588,8 +618,10 @@ QcmServicesStart(
         return;
     Link->NotifierLocalPort = QcmRouterOpenPort(Link, QcmNotifierMessage, NULL);
     QcmRouterOffer(Link, QCM_SERVICE_STORAGE, QCM_INSTANCE_STORAGE, QcmRouterOpenPort(Link, QcmStorageRequest, NULL));
-    QcmRouterOffer(Link, QCM_SERVICE_REGISTRY, QCM_INSTANCE_REGISTRY, QcmRouterOpenPort(Link, QcmRegistryRequest, NULL));
+    QcmRegistryOffer(Link);
     QcmRouterOffer(Link, QCM_SERVICE_FILES, QCM_INSTANCE_FILES, QcmRouterOpenPort(Link, QcmFilesRequest, NULL));
+    QcmEngineOffer(Link);
+    QcmCellOffer(Link);
 }
 
 VOID
@@ -611,4 +643,6 @@ QcmServicesStop(
         Link->Written[Index].Data = NULL;
     }
     Link->NotifierLocalPort = 0;
+    if (Link->Cell.Enabled)
+        QcmCellStop(Link);
 }
