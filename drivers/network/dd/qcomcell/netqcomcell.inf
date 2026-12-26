@@ -1,0 +1,52 @@
+; PROJECT:     LiberNT Qualcomm Cellular Network Adapter Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = Net
+ClassGUID = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider = %LiberNT%
+DriverVer = 12/26/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%Qualcomm% = Qualcomm,NTARM64
+
+[Qualcomm.NTARM64]
+%Cell.DeviceDesc% = Cell_Inst,FDT\qcom_sdm670-ipa
+
+[Cell_Inst.NT]
+Characteristics = 0x84
+*IfType = 6
+*MediaType = 0
+*PhysicalMediaType = 14
+AddReg = Cell_AddReg
+CopyFiles = Cell_CopyFiles
+
+[Cell_AddReg]
+HKR,Ndi,Service,0,"qcomcell"
+HKR,Ndi\Interfaces,UpperRange,0,"ndis5"
+HKR,Ndi\Interfaces,LowerRange,0,"ethernet"
+
+[Cell_CopyFiles]
+qcomcell.sys
+
+[Cell_Inst.NT.Services]
+AddService = qcomcell,0x00000002,Cell_Service
+
+[Cell_Service]
+DisplayName = %Cell.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomcell.sys
+LoadOrderGroup = NDIS
+
+[Strings]
+LiberNT = "LiberNT Project"
+Qualcomm = "Qualcomm"
+Cell.DeviceDesc = "Qualcomm Cellular Network Adapter"
+Cell.ServiceDesc = "Qualcomm Cellular Network Adapter Driver"

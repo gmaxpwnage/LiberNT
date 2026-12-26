@@ -62,6 +62,7 @@ option(HOST_TEST_APPLAUNCH "Build native application disk launcher tests" ON)
 option(HOST_TEST_NSLOOKUP "Build native nslookup tests" ON)
 option(HOST_TEST_NWIFI "Build native Wi-Fi filter tests" ON)
 option(HOST_TEST_MRVLWIFI "Build native Marvell Wi-Fi miniport tests" ON)
+option(HOST_TEST_QCOMCELL "Build native Qualcomm cellular network adapter tests" ON)
 option(HOST_TEST_QCOMWLAN "Build native Qualcomm Wi-Fi miniport tests" ON)
 option(HOST_TEST_OOBEAPPS "Build native first-boot component tests" ON)
 option(HOST_TEST_MSADO15 "Build native ADO tests" ON)
@@ -272,6 +273,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_MRVLWIFI)
     add_subdirectory(mrvlwifi)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_QCOMCELL)
+    add_subdirectory(qcomcell)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_QCOMWLAN)
