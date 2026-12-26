@@ -22,8 +22,6 @@
 
 #define QCW_RECEIVED_OFFLOADED      0x20
 
-#define QCW_DATA_RECEIVE_COUNT      1024
-#define QCW_DATA_RECEIVE_SIZE       2048
 #define QCW_ALL_RECEIVE_FLAGS       0xffff
 
 #define QCW_SEND_HAS_HEADER         0x01
@@ -168,15 +166,14 @@ typedef struct _QCW_DATA_ARRIVED_ENTRY
 } QCW_DATA_ARRIVED_ENTRY;
 #pragma pack(pop)
 
-/* All memory of this file is one block */
+/* All memory of this file but the receive buffers */
 typedef struct _QCW_DATA_MEMORY
 {
     volatile ULONG Index;
     ULONG Reserved[1023];
-    volatile ULONG64 Ring[QCW_DATA_RECEIVE_COUNT];
+    volatile ULONG64 Ring[QCW_RECEIVE_BUFFER_COUNT];
     QCW_SEND_ENTRY SendEntries[QCW_SEND_BUFFER_COUNT];
     DECLSPEC_ALIGN(2048) UCHAR SendBuffers[QCW_SEND_BUFFER_COUNT][QCW_SEND_BUFFER_SIZE];
-    UCHAR ReceiveBuffers[QCW_DATA_RECEIVE_COUNT][QCW_DATA_RECEIVE_SIZE];
 } QCW_DATA_MEMORY, *PQCW_DATA_MEMORY;
 
 /* Gives a receive buffer to the radio. One entry of the ring always stays free. */
@@ -187,12 +184,13 @@ QcwDataOfferBuffer(
     _In_ ULONG Buffer)
 {
     PQCW_DATA_MEMORY Memory = (PQCW_DATA_MEMORY)Device->DataMemory.Address;
-    ULONG Index = Memory->Index;
+    ULONG Index = Memory->Index, Offset = Buffer * QCW_RECEIVE_BUFFER_SIZE;
 
-    *(volatile ULONG *)(Memory->ReceiveBuffers[Buffer] + QCW_FRAME_ATTENTION) = 0;
-    Memory->Ring[Index] = Device->DataMemory.Physical + FIELD_OFFSET(QCW_DATA_MEMORY, ReceiveBuffers) + (ULONG64)Buffer * QCW_DATA_RECEIVE_SIZE;
+    *(volatile ULONG *)(Device->ReceiveMemory.Address + Offset + QCW_FRAME_ATTENTION) = 0;
+    QcwSyncReceived(Device, Offset, QCW_FRAME_ATTENTION + sizeof(ULONG), TRUE);
+    Memory->Ring[Index] = Device->ReceiveMemory.Physical + Offset;
     KeMemoryBarrier();
-    Memory->Index = (Index + 1) & (QCW_DATA_RECEIVE_COUNT - 1);
+    Memory->Index = (Index + 1) & (QCW_RECEIVE_BUFFER_COUNT - 1);
 }
 
 NTSTATUS
@@ -201,10 +199,11 @@ QcwDataStart(
 {
     ULONG Message = QCW_DATA_ASK_VERSION, Buffer, Entry;
 
+    ASSERT(Device->ReceiveMemory.Size >= QCW_RECEIVE_BUFFER_COUNT * QCW_RECEIVE_BUFFER_SIZE);
     if (!Device->DataMemory.Address && !QcwAllocateMemory(Device, sizeof(QCW_DATA_MEMORY), &Device->DataMemory))
         return STATUS_INSUFFICIENT_RESOURCES;
     RtlZeroMemory(Device->DataMemory.Address, FIELD_OFFSET(QCW_DATA_MEMORY, SendBuffers));
-    for (Buffer = 0; Buffer < QCW_DATA_RECEIVE_COUNT - 1; ++Buffer)
+    for (Buffer = 0; Buffer < QCW_RECEIVE_BUFFER_COUNT - 1; ++Buffer)
         QcwDataOfferBuffer(Device, Buffer);
     RtlZeroMemory(Device->SendUsed, sizeof(Device->SendUsed));
     for (Entry = 0; Entry < QCW_SEND_BUFFER_COUNT; ++Entry)
@@ -329,8 +328,8 @@ QcwDataConfigure(
     Ring.Rings = 1;
     Ring.IndexPhysical = Device->DataMemory.Physical + FIELD_OFFSET(QCW_DATA_MEMORY, Index);
     Ring.RingPhysical = Device->DataMemory.Physical + FIELD_OFFSET(QCW_DATA_MEMORY, Ring);
-    Ring.Count = QCW_DATA_RECEIVE_COUNT;
-    Ring.BufferSize = QCW_DATA_RECEIVE_SIZE;
+    Ring.Count = QCW_RECEIVE_BUFFER_COUNT;
+    Ring.BufferSize = QCW_RECEIVE_BUFFER_SIZE;
     Ring.Flags = QCW_ALL_RECEIVE_FLAGS;
     Ring.FirstIndex = (USHORT)Memory->Index;
     Ring.HeaderOffset = QCW_FRAME_HEADER / 4;
@@ -356,34 +355,36 @@ QcwDataArrived(
     _In_reads_bytes_(Length) const UCHAR *Data,
     _In_ ULONG Length)
 {
-    PQCW_DATA_MEMORY Memory = (PQCW_DATA_MEMORY)Device->DataMemory.Address;
-    ULONG64 Base = Device->DataMemory.Physical + FIELD_OFFSET(QCW_DATA_MEMORY, ReceiveBuffers);
     const QCW_DATA_ARRIVED *Message = (const QCW_DATA_ARRIVED *)Data;
     const QCW_DATA_ARRIVED_ENTRY *Entry = (const QCW_DATA_ARRIVED_ENTRY *)(Message + 1);
-    ULONG Index, Buffer, Attention;
+    ULONG Index, Attention;
+    ULONG64 Offset;
+    PUCHAR Buffer;
 
     if (Length < sizeof(*Message) || Message->Count > (Length - sizeof(*Message)) / sizeof(*Entry))
         return;
     for (Index = 0; Index < Message->Count; ++Index, ++Entry)
     {
-        if (Entry->Physical < Base || Entry->Physical - Base >= sizeof(Memory->ReceiveBuffers) || ((Entry->Physical - Base) % QCW_DATA_RECEIVE_SIZE))
+        Offset = Entry->Physical - Device->ReceiveMemory.Physical;
+        if (Offset >= QCW_RECEIVE_BUFFER_COUNT * QCW_RECEIVE_BUFFER_SIZE || Offset % QCW_RECEIVE_BUFFER_SIZE)
         {
             QcwFail(Device, "a frame arrived in unknown memory");
             return;
         }
-        Buffer = (ULONG)((Entry->Physical - Base) / QCW_DATA_RECEIVE_SIZE);
-        Attention = *(volatile ULONG *)(Memory->ReceiveBuffers[Buffer] + QCW_FRAME_ATTENTION);
+        Buffer = Device->ReceiveMemory.Address + Offset;
+        QcwSyncReceived(Device, (ULONG)Offset, min(QCW_FRAME_PAYLOAD + Entry->Length, QCW_RECEIVE_BUFFER_SIZE), FALSE);
+        Attention = *(volatile ULONG *)(Buffer + QCW_FRAME_ATTENTION);
         if ((Attention & QCW_ATTENTION_DONE) && !(Attention & QCW_ATTENTION_BAD) && !(Message->Flags & QCW_RECEIVED_OFFLOADED) &&
-            Entry->Length <= QCW_DATA_RECEIVE_SIZE - QCW_FRAME_PAYLOAD)
+            Entry->Length <= QCW_RECEIVE_BUFFER_SIZE - QCW_FRAME_PAYLOAD)
         {
-            if (*(volatile ULONG *)(Memory->ReceiveBuffers[Buffer] + QCW_MSDU_END_FLAGS) & QCW_MSDU_FIRST)
+            if (*(volatile ULONG *)(Buffer + QCW_MSDU_END_FLAGS) & QCW_MSDU_FIRST)
             {
-                Device->ReceiveEncrypted = (*(volatile ULONG *)(Memory->ReceiveBuffers[Buffer] + QCW_FRAME_MPDU_START) >> QCW_MPDU_CIPHER_SHIFT) !=
+                Device->ReceiveEncrypted = (*(volatile ULONG *)(Buffer + QCW_FRAME_MPDU_START) >> QCW_MPDU_CIPHER_SHIFT) !=
                                            QCW_MPDU_NOT_ENCRYPTED;
             }
-            QcwDataFrame(Device, Device->ReceiveEncrypted, Memory->ReceiveBuffers[Buffer] + QCW_FRAME_PAYLOAD, Entry->Length);
+            QcwDataFrame(Device, Device->ReceiveEncrypted, Buffer + QCW_FRAME_PAYLOAD, Entry->Length);
         }
-        QcwDataOfferBuffer(Device, Buffer);
+        QcwDataOfferBuffer(Device, (ULONG)(Offset / QCW_RECEIVE_BUFFER_SIZE));
     }
 }
 

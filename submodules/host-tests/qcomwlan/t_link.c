@@ -37,6 +37,8 @@ static ULONG ChangeCount, Failures, Received;
 static BOOLEAN ReceivedEncrypted;
 static QCW_DEVICE Device;
 static QCW_NETWORK TestNetwork;
+static UCHAR ReceiveMemory[QCW_RECEIVE_BUFFER_COUNT * QCW_RECEIVE_BUFFER_SIZE];
+static struct { ULONG Offset, Length; BOOLEAN ToRadio; } LastSync, SyncBefore;
 
 NTSTATUS
 QcwServiceSend(PQCW_DEVICE D, ULONG Endpoint, const VOID *Data, ULONG Length)
@@ -54,6 +56,7 @@ VOID QcwStateChanged(PQCW_DEVICE D) { }
 VOID QcwScanDone(PQCW_DEVICE D, BOOLEAN Success) { }
 VOID QcwManagementFrame(PQCW_DEVICE D, ULONG Channel, LONG Signal, const UCHAR *Frame, ULONG Length) { }
 VOID QcwDataFrame(PQCW_DEVICE D, BOOLEAN Encrypted, const UCHAR *Frame, ULONG Length) { ++Received; ReceivedEncrypted = Encrypted; }
+VOID QcwSyncReceived(PQCW_DEVICE D, ULONG Offset, ULONG Length, BOOLEAN ToRadio) { SyncBefore = LastSync; LastSync.Offset = Offset; LastSync.Length = Length; LastSync.ToRadio = ToRadio; }
 VOID QcwFreeMemory(PQCW_DEVICE D, PQCW_MEMORY Memory) { free(Memory->Address); }
 
 BOOLEAN
@@ -72,6 +75,9 @@ Start(void)
         QcwDataStop(&Device);
     memset(&Device, 0, sizeof(Device));
     Device.State = QcwReady;
+    Device.ReceiveMemory.Address = ReceiveMemory;
+    Device.ReceiveMemory.Physical = 2 * PHYSICAL;
+    Device.ReceiveMemory.Size = sizeof(ReceiveMemory);
     Device.CommandEndpoint = COMMANDS;
     Device.DataEndpoint = DATA;
     Device.Credits = 1000;
@@ -397,6 +403,54 @@ TestData(void)
     HOST_CHECK(Count == QCW_SEND_BUFFER_COUNT);
 }
 
+static void
+Arrive(ULONG64 Physical, USHORT Length)
+{
+    UCHAR Data[sizeof(QCW_DATA_ARRIVED) + sizeof(QCW_DATA_ARRIVED_ENTRY)] = { QCW_DATA_RECEIVED };
+
+    ((QCW_DATA_ARRIVED *)Data)->Count = 1;
+    ((QCW_DATA_ARRIVED_ENTRY *)(Data + sizeof(QCW_DATA_ARRIVED)))->Physical = Physical;
+    ((QCW_DATA_ARRIVED_ENTRY *)(Data + sizeof(QCW_DATA_ARRIVED)))->Length = Length;
+    QcwDataMessage(&Device, Data, sizeof(Data));
+}
+
+static void
+TestArrival(void)
+{
+    const ULONG Offset = 7 * QCW_RECEIVE_BUFFER_SIZE;
+    PQCW_DATA_MEMORY Memory;
+    ULONG Index;
+
+    Join(TRUE);
+    Memory = (PQCW_DATA_MEMORY)Device.DataMemory.Address;
+    Index = Memory->Index;
+    HOST_CHECK(Index == QCW_RECEIVE_BUFFER_COUNT - 1 && Memory->Ring[7] == 2 * PHYSICAL + Offset);
+    *(ULONG *)(ReceiveMemory + Offset + QCW_FRAME_ATTENTION) = QCW_ATTENTION_DONE;
+    *(ULONG *)(ReceiveMemory + Offset + QCW_MSDU_END_FLAGS) = QCW_MSDU_FIRST;
+    Arrive(2 * PHYSICAL + Offset, 1000);
+    HOST_CHECK(Received == 1 && ReceivedEncrypted);
+    /* All that the radio wrote is made visible first. The buffer goes back with an empty first part. */
+    HOST_CHECK(SyncBefore.Offset == Offset && SyncBefore.Length == QCW_FRAME_PAYLOAD + 1000 && !SyncBefore.ToRadio);
+    HOST_CHECK(LastSync.Offset == Offset && LastSync.Length == QCW_FRAME_ATTENTION + 4 && LastSync.ToRadio);
+    HOST_CHECK(Memory->Ring[Index] == 2 * PHYSICAL + Offset && Memory->Index == ((Index + 1) & (QCW_RECEIVE_BUFFER_COUNT - 1)));
+    HOST_CHECK(!*(ULONG *)(ReceiveMemory + Offset + QCW_FRAME_ATTENTION));
+
+    /* Not finished, and longer than a buffer */
+    Arrive(2 * PHYSICAL + Offset, 1000);
+    *(ULONG *)(ReceiveMemory + Offset + QCW_FRAME_ATTENTION) = QCW_ATTENTION_DONE;
+    Arrive(2 * PHYSICAL + Offset, 0xffff);
+    HOST_CHECK(Received == 1 && SyncBefore.Length == QCW_RECEIVE_BUFFER_SIZE && !Failures);
+
+    Arrive(2 * PHYSICAL + Offset + 1, 1000);
+    HOST_CHECK(Failures == 1);
+    Join(TRUE);
+    Arrive(2 * PHYSICAL + sizeof(ReceiveMemory), 1000);
+    HOST_CHECK(Failures == 1);
+    Join(TRUE);
+    Arrive(2 * PHYSICAL - QCW_RECEIVE_BUFFER_SIZE, 1000);
+    HOST_CHECK(Failures == 1 && !Received);
+}
+
 int
 main(void)
 {
@@ -406,5 +460,6 @@ main(void)
     TestLeave();
     TestRefusal();
     TestData();
+    TestArrival();
     return HOST_CHECK_DONE();
 }

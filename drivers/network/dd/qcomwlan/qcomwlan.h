@@ -79,6 +79,9 @@ struct _QCW_ADAPTER
     QCW_DEVICE Device;
     QCW_MEMORY Arena;
     ULONG ArenaUsed;
+    /* All of the receive memory, and the part that is being synchronized */
+    PMDL ReceiveMdl;
+    PMDL ReceivePart;
     KDPC Dpc;
     /* Number n belongs to pipe n */
     QCW_INTERRUPT Interrupts[QCW_PIPE_COUNT];

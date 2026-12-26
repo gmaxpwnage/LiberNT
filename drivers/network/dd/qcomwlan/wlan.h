@@ -16,8 +16,10 @@
 #define QCW_PIPE_COUNT              12
 #define QCW_ENDPOINT_COUNT          9
 #define QCW_FIRMWARE_MEMORY_COUNT   16
-#define QCW_SEND_BUFFER_COUNT              256
-#define QCW_SEND_BUFFER_SIZE               2048
+#define QCW_SEND_BUFFER_COUNT       256
+#define QCW_SEND_BUFFER_SIZE        2048
+#define QCW_RECEIVE_BUFFER_COUNT    1024
+#define QCW_RECEIVE_BUFFER_SIZE     2048
 #define QCW_KEY_LENGTH              16
 
 /* Services of the firmware: group, then number */
@@ -168,6 +170,8 @@ struct _QCW_DEVICE
     /* Set by the owner before QcwStart */
     PUCHAR Registers;
     QCW_MEMORY Memory;
+    /* All receive buffers. The processor reads them through its cache, see QcwSyncReceived. */
+    QCW_MEMORY ReceiveMemory;
     PVOID Owner;
 
     QCW_STATE State;
@@ -210,6 +214,14 @@ VOID
 QcwFreeMemory(
     _In_ PQCW_DEVICE Device,
     _Inout_ PQCW_MEMORY Memory);
+
+/* Makes a part of the receive memory the same for the radio and the processor: before the radio gets it, and after it has written there */
+VOID
+QcwSyncReceived(
+    _In_ PQCW_DEVICE Device,
+    _In_ ULONG Offset,
+    _In_ ULONG Length,
+    _In_ BOOLEAN ToRadio);
 
 /* The state is QcwReady or QcwFailed */
 VOID

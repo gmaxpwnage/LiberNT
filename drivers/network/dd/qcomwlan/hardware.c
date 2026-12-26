@@ -9,7 +9,8 @@
 
 /* The pipes are the last registers that this driver uses */
 #define QCW_REGISTERS_SIZE          0x24d000
-#define QCW_ARENA_SIZE              0x400000
+#define QCW_ARENA_SIZE              0x300000
+#define QCW_RECEIVE_SIZE            (QCW_RECEIVE_BUFFER_COUNT * QCW_RECEIVE_BUFFER_SIZE)
 
 static
 BOOLEAN
@@ -80,6 +81,46 @@ QcwFindAddress(
     Adapter->Address[0] = (Adapter->Address[0] & ~1) | 2;
 }
 
+static
+BOOLEAN
+QcwAllocateReceiveMemory(
+    _Inout_ PQCW_ADAPTER Adapter)
+{
+    PHYSICAL_ADDRESS Lowest = { 0 }, Highest, Boundary = { 0 };
+    PQCW_MEMORY Memory = &Adapter->Device.ReceiveMemory;
+
+    Highest.QuadPart = MAXULONG;
+    Memory->Address = MmAllocateContiguousMemorySpecifyCache(QCW_RECEIVE_SIZE, Lowest, Highest, Boundary, MmCached);
+    if (!Memory->Address)
+        return FALSE;
+    Memory->Size = QCW_RECEIVE_SIZE;
+    Memory->Physical = MmGetPhysicalAddress(Memory->Address).QuadPart;
+    Adapter->ReceiveMdl = IoAllocateMdl(Memory->Address, QCW_RECEIVE_SIZE, FALSE, FALSE, NULL);
+    Adapter->ReceivePart = IoAllocateMdl(Memory->Address, QCW_RECEIVE_BUFFER_SIZE, FALSE, FALSE, NULL);
+    if (!Adapter->ReceiveMdl || !Adapter->ReceivePart)
+        return FALSE;
+    MmBuildMdlForNonPagedPool(Adapter->ReceiveMdl);
+    /* Nothing that was written there before may reach the memory later */
+    KeFlushIoBuffers(Adapter->ReceiveMdl, TRUE, TRUE);
+    return TRUE;
+}
+
+/* The caller holds the lock, which also protects the partial MDL */
+VOID
+QcwSyncReceived(
+    _In_ PQCW_DEVICE Device,
+    _In_ ULONG Offset,
+    _In_ ULONG Length,
+    _In_ BOOLEAN ToRadio)
+{
+    PQCW_ADAPTER Adapter = Device->Owner;
+
+    ASSERT(Offset % QCW_RECEIVE_BUFFER_SIZE + Length <= QCW_RECEIVE_BUFFER_SIZE);
+    IoBuildPartialMdl(Adapter->ReceiveMdl, Adapter->ReceivePart, Device->ReceiveMemory.Address + Offset, Length);
+    KeFlushIoBuffers(Adapter->ReceivePart, !ToRadio, TRUE);
+    MmPrepareMdlForReuse(Adapter->ReceivePart);
+}
+
 NDIS_STATUS
 QcwFindHardware(
     _Inout_ PQCW_ADAPTER Adapter,
@@ -121,6 +162,8 @@ QcwFindHardware(
         return NDIS_STATUS_RESOURCES;
     Adapter->Arena.Size = QCW_ARENA_SIZE;
     Adapter->Arena.Physical = MmGetPhysicalAddress(Adapter->Arena.Address).QuadPart;
+    if (!QcwAllocateReceiveMemory(Adapter))
+        return NDIS_STATUS_RESOURCES;
     QcwFindAddress(Adapter);
     return NDIS_STATUS_SUCCESS;
 }
@@ -132,6 +175,12 @@ QcwReleaseHardware(
     /* Firmware that did not stop may still write there */
     if (Adapter->Arena.Address && !Adapter->FirmwareEnabled)
         MmFreeContiguousMemorySpecifyCache(Adapter->Arena.Address, Adapter->Arena.Size, MmWriteCombined);
+    if (Adapter->Device.ReceiveMemory.Address && !Adapter->FirmwareEnabled)
+        MmFreeContiguousMemorySpecifyCache(Adapter->Device.ReceiveMemory.Address, Adapter->Device.ReceiveMemory.Size, MmCached);
+    if (Adapter->ReceivePart)
+        IoFreeMdl(Adapter->ReceivePart);
+    if (Adapter->ReceiveMdl)
+        IoFreeMdl(Adapter->ReceiveMdl);
     if (Adapter->Device.Registers)
         MmUnmapIoSpace(Adapter->Device.Registers, QCW_REGISTERS_SIZE);
 }
