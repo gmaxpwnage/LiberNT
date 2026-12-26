@@ -755,6 +755,32 @@ SetDIBits(
     return LinesCopied;
 }
 
+/* The kernel takes the bits from where they are, only what cannot be read there needs a copy */
+static BOOL
+DIB_IsReadable(const VOID *Bits, UINT Size)
+{
+    const volatile BYTE *Byte = Bits;
+    BOOL Readable = TRUE;
+    UINT i;
+
+    if (Size == 0)
+        return FALSE;
+
+    _SEH2_TRY
+    {
+        for (i = 0; i < Size; i += min(PAGE_SIZE, Size - i))
+            (VOID)Byte[i];
+        (VOID)Byte[Size - 1];
+    }
+    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Readable = FALSE;
+    }
+    _SEH2_END;
+
+    return Readable;
+}
+
 /*
  * @implemented
  *
@@ -892,8 +918,9 @@ SetDIBitsToDevice(
 
     cjBmpScanSize = DIB_BitmapMaxBitsSize((LPBITMAPINFO) lpbmi, ScanLines);
 
-    pvSafeBits = RtlAllocateHeap(GetProcessHeap(), 0, cjBmpScanSize);
-    if (pvSafeBits)
+    if (!IS_ALIGNED(Bits, sizeof(ULONG)) || !DIB_IsReadable(Bits, cjBmpScanSize))
+        pvSafeBits = RtlAllocateHeap(GetProcessHeap(), 0, cjBmpScanSize);
+    if (pvSafeBits && pvSafeBits != Bits)
     {
         _SEH2_TRY
         {
@@ -1054,8 +1081,11 @@ StretchDIBits(
 
     if (lpBits)
     {
-        pvSafeBits = RtlAllocateHeap(GetProcessHeap(), 0, cjBmpScanSize);
-        if (pvSafeBits)
+        if (DIB_IsReadable(lpBits, cjBmpScanSize))
+            pvSafeBits = (PVOID)lpBits;
+        else
+            pvSafeBits = RtlAllocateHeap(GetProcessHeap(), 0, cjBmpScanSize);
+        if (pvSafeBits && pvSafeBits != lpBits)
         {
             _SEH2_TRY
             {
@@ -1110,7 +1140,7 @@ StretchDIBits(
                                                   NULL );
     }
 Exit:
-    if (pvSafeBits)
+    if (pvSafeBits && pvSafeBits != lpBits)
         RtlFreeHeap(RtlGetProcessHeap(), 0, pvSafeBits);
     if (lpBitsInfo != pConvertedInfo)
         RtlFreeHeap(RtlGetProcessHeap(), 0, pConvertedInfo);
