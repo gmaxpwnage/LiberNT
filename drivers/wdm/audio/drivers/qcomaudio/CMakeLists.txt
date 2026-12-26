@@ -1,0 +1,6 @@
+add_library(qcomaudio MODULE qcomaudio.cpp miniport.cpp engine.c mixer.c modem.c qcomaudio.rc)
+set_module_type(qcomaudio kernelmodedriver)
+target_link_libraries(qcomaudio libcntpr)
+add_importlibs(qcomaudio ntoskrnl hal portcls)
+add_cd_file(TARGET qcomaudio DESTINATION reactos/system32/drivers FOR all)
+add_driver_inf(qcomaudio qcomaudio.inf)
