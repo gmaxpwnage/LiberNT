@@ -168,8 +168,9 @@ HRESULT d3d12_runtime_format_support(D3D12_FEATURE_DATA_FORMAT_SUPPORT *data, BO
     assert(!(video & ~d3d12_video_support));
     first &= ~(d3d12_video_support & ~video);
 
-    /* No sRGB format allows typed unordered access, whatever the driver reports for its storage format. */
-    if (d3d12_format_is_typeless(format) || d3d12_srgb_format(format))
+    /* These formats allow no typed unordered access, whatever the driver reports for its storage format. */
+    if (d3d12_format_is_typeless(format) || d3d12_srgb_format(format)
+            || format == DXGI_FORMAT_R10G10B10_XR_BIAS_A2_UNORM)
         first &= ~D3D12_FORMAT_SUPPORT1_TYPED_UNORDERED_ACCESS_VIEW;
     if (d3d12_display_format(format) && (first & D3D12_FORMAT_SUPPORT1_RENDER_TARGET))
         first |= D3D12_FORMAT_SUPPORT1_DISPLAY;
