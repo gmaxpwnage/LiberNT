@@ -1,0 +1,44 @@
+; PROJECT:     LiberNT Qualcomm I2C Touch Screen Driver
+; LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
+; COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
+
+[Version]
+Signature = "$Windows NT$"
+Class = HIDClass
+ClassGUID = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider = %LiberNT%
+DriverVer = 11/06/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomTouch.DeviceDesc% = QcomTouch_Inst,FDT\syna_rmi4-i2c
+
+[QcomTouch_Inst.NT]
+CopyFiles = QcomTouch_CopyFiles
+
+[QcomTouch_CopyFiles]
+qcomtouch.sys
+hidclass.sys
+hidparse.sys
+
+[QcomTouch_Inst.NT.Services]
+AddService = qcomtouch,0x00000002,QcomTouch_Service
+
+[QcomTouch_Service]
+DisplayName = %QcomTouch.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomtouch.sys
+LoadOrderGroup = Extended Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+QcomTouch.DeviceDesc = "Synaptics RMI4 I2C touch screen"
+QcomTouch.ServiceDesc = "Qualcomm I2C Touch Screen Driver"
