@@ -4609,8 +4609,11 @@ static void tpf_write_section(struct tpf_compiler *tpf, uint32_t tag, const stru
 static void tpf_track_input_read(struct shader_signature *signature, const struct vkd3d_shader_instruction *ins,
         const struct vsir_src_operand *src, bool masked)
 {
-    uint32_t read = 0;
+    uint32_t read = 0, written = 0;
     unsigned int i;
+
+    for (i = 0; i < ins->dst_count; ++i)
+        written |= ins->dst[i].write_mask;
 
     for (i = 0; i < src->reg.idx_count; ++i)
     {
@@ -4625,7 +4628,7 @@ static void tpf_track_input_read(struct shader_signature *signature, const struc
     {
         if (src->reg.dimension != VSIR_DIMENSION_VEC4)
             read |= 1u << i;
-        else if (!masked || (ins->dst[0].write_mask & (1u << i)))
+        else if (!masked || (written & (1u << i)))
             read |= 1u << vsir_swizzle_get_component(src->swizzle, i);
     }
 
