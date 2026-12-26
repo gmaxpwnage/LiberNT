@@ -30,6 +30,7 @@ static CRITICAL_SECTION IcdListLock = { NULL, -1, 0, 0, 0, 0 };
 static struct ICD_Data *IcdList;
 static DWORD IcdLoadingThreadId;
 static const WCHAR OpenGLDriversKey[] = L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\OpenGLDrivers";
+static const WCHAR RenderNodeKey[] = L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\RenderNode";
 static const ICD_DRIVER_NAME SoftwareIcdName = { 2, 1, L"MSOGL" };
 
 /* DXGI adapter enumeration can be called by an ICD from DrvValidateVersion.
@@ -1169,14 +1170,39 @@ IntFindSoftwareIcd(
 
 /* The software adapter names its ICD whether or not the image has it, and display-only adapters repeat the name. */
 static BOOL
-IntIsMissingSoftwareIcd(
+IntIsSoftwareIcd(
     const WCHAR *DllName)
 {
     D3DKMT_OPENGLINFO OpenGlInfo;
 
-    return !SearchPathW(NULL, DllName, NULL, 0, NULL, NULL) &&
-           IntFindSoftwareIcd(&OpenGlInfo, NULL) &&
+    return IntFindSoftwareIcd(&OpenGlInfo, NULL) &&
            !_wcsicmp(OpenGlInfo.UmdOpenGlIcdFileName, DllName);
+}
+
+static BOOL
+IntIsMissingSoftwareIcd(
+    const WCHAR *DllName)
+{
+    return !SearchPathW(NULL, DllName, NULL, 0, NULL, NULL) && IntIsSoftwareIcd(DllName);
+}
+
+/* A GPU driver without a display adapter names its ICD once the GPU runs. It replaces software rendering only. */
+static BOOL
+IntGetRenderNodeIcd(
+    const WCHAR *WddmDllName,
+    ICD_DRIVER_NAME *Driver)
+{
+    WCHAR DllName[MAX_PATH];
+    DWORD Size = sizeof(DllName);
+
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, RenderNodeKey, L"OpenGLDriverName", RRF_RT_REG_SZ, NULL,
+                     DllName, &Size) != ERROR_SUCCESS ||
+        !IntIsSoftwareIcd(WddmDllName))
+    {
+        return FALSE;
+    }
+    lstrcpynW(Driver->DriverName, DllName, ARRAYSIZE(Driver->DriverName));
+    return TRUE;
 }
 
 /*
@@ -1535,7 +1561,7 @@ IntGetIcdData(
     LUID *AdapterLuid,
     BOOL *AdapterLuidValid)
 {
-    ICD_DRIVER_NAME Driver;
+    ICD_DRIVER_NAME Driver, NodeDriver;
     WCHAR WddmDllName[MAX_PATH];
     LUID WddmLuid = { 0, 0 };
     struct ICD_Data *Data;
@@ -1555,6 +1581,17 @@ IntGetIcdData(
             *AdapterLuid = WddmLuid;
         if (AdapterLuidValid != NULL)
             *AdapterLuidValid = TRUE;
+    }
+
+    if (Wddm)
+    {
+        NodeDriver = Driver;
+        if (IntGetRenderNodeIcd(WddmDllName, &NodeDriver))
+        {
+            Data = IntAcquireIcd(hdc, &NodeDriver, NodeDriver.DriverName, &LoadError);
+            if (Data != NULL)
+                return Data;
+        }
     }
 
     Data = IntAcquireIcd(hdc, &Driver, Wddm ? WddmDllName : NULL, &LoadError);

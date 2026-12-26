@@ -19,6 +19,8 @@
 
 static const WCHAR *EscapeName;
 static const WCHAR *RegisteredDll;
+static const WCHAR *RenderNodeDll, *MissingDll;
+static BOOL SoftwareAdapter;
 static const char *MissingEntryPoint;
 static BOOL LoadFails;
 static LONG LockDepth, MaxLockDepth;
@@ -169,6 +171,17 @@ RegGetValueW(HKEY Key, LPCWSTR SubKey, LPCWSTR Name, DWORD Flags, LPDWORD Type, 
     DWORD ValueType;
     LSTATUS Error;
 
+    if (Key == HKEY_LOCAL_MACHINE && RenderNodeDll != NULL && _wcsicmp(Name, L"OpenGLDriverName") == 0 &&
+        _wcsicmp(SubKey, L"SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers\\RenderNode") == 0)
+    {
+        DWORD Needed = (DWORD)((wcslen(RenderNodeDll) + 1) * sizeof(WCHAR));
+
+        if (*Size < Needed)
+            return ERROR_MORE_DATA;
+        memcpy(Data, RenderNodeDll, Needed);
+        *Size = Needed;
+        return ERROR_SUCCESS;
+    }
     if (Key != DRIVERS_KEY || SubKey == NULL)
         return ERROR_FILE_NOT_FOUND;
     Error = ReadValue(Name, &ValueType, Data, Size);
@@ -209,7 +222,7 @@ LoadLibraryW(LPCWSTR Name)
 {
     ++LoadCalls;
     lstrcpynW(LoadedDll, Name, ARRAYSIZE(LoadedDll));
-    return LoadFails ? NULL : ICD_MODULE;
+    return LoadFails || (MissingDll != NULL && _wcsicmp(Name, MissingDll) == 0) ? NULL : ICD_MODULE;
 }
 
 DWORD WINAPI
@@ -258,6 +271,14 @@ D3DKMTQueryAdapterInfo(const D3DKMT_QUERYADAPTERINFO *QueryInfo)
 {
     D3DKMT_OPENGLINFO *OpenGlInfo = QueryInfo->pPrivateDriverData;
 
+    if (QueryInfo->hAdapter == WDDM_ADAPTER && QueryInfo->Type == KMTQAITYPE_ADAPTERTYPE)
+    {
+        D3DKMT_ADAPTERTYPE *AdapterType = QueryInfo->pPrivateDriverData;
+
+        AdapterType->SoftwareDevice = 1;
+        AdapterType->RenderSupported = 1;
+        return STATUS_SUCCESS;
+    }
     if (QueryInfo->hAdapter != WDDM_ADAPTER || QueryInfo->Type != KMTQAITYPE_UMOPENGLINFO ||
         QueryInfo->PrivateDriverDataSize < sizeof(*OpenGlInfo))
     {
@@ -280,7 +301,11 @@ D3DKMTCloseAdapter(const D3DKMT_CLOSEADAPTER *CloseAdapter)
 NTSTATUS APIENTRY
 D3DKMTEnumAdapters2(const D3DKMT_ENUMADAPTERS2 *EnumAdapters)
 {
-    return STATUS_NOT_SUPPORTED;
+    if (!SoftwareAdapter)
+        return STATUS_NOT_SUPPORTED;
+    ((D3DKMT_ENUMADAPTERS2 *)EnumAdapters)->NumAdapters = 1;
+    EnumAdapters->pAdapters[0].hAdapter = WDDM_ADAPTER;
+    return STATUS_SUCCESS;
 }
 
 static BOOL
@@ -403,6 +428,39 @@ TestWddmDriver(VOID)
 }
 
 static VOID
+TestRenderNodeDriver(VOID)
+{
+    struct ICD_Data *Data;
+    LUID Luid = { 0, 0 };
+    BOOL LuidValid = FALSE;
+
+    /* A display adapter with a hardware ICD keeps it */
+    RenderNodeDll = L"nodeicd.dll";
+    Data = IntGetIcdData(WDDM_DC, NULL, NULL);
+    CHECK(Data != NULL && _wcsicmp(Data->DriverName, L"wddmicd.dll") == 0);
+
+    /* A node whose ICD does not load leaves software rendering in place */
+    SoftwareAdapter = TRUE;
+    MissingDll = RenderNodeDll;
+    Data = IntGetIcdData(WDDM_DC, NULL, NULL);
+    CHECK(Data != NULL && _wcsicmp(Data->DriverName, L"wddmicd.dll") == 0);
+    CHECK(LockDepth == 0);
+    MissingDll = NULL;
+
+    Data = IntGetIcdData(WDDM_DC, &Luid, &LuidValid);
+    CHECK(Data != NULL && _wcsicmp(Data->DriverName, L"nodeicd.dll") == 0);
+    CHECK(LuidValid && Luid.LowPart == 0x77);
+    CHECK(ValidatedVersion == 2);
+
+    /* Without a running GPU nothing is published */
+    RenderNodeDll = NULL;
+    Data = IntGetIcdData(WDDM_DC, NULL, NULL);
+    CHECK(Data != NULL && _wcsicmp(Data->DriverName, L"wddmicd.dll") == 0);
+    SoftwareAdapter = FALSE;
+    CHECK(LockDepth == 0);
+}
+
+static VOID
 TestDeleteAll(VOID)
 {
     ULONG Loads, Frees = FreeCalls;
@@ -427,6 +485,7 @@ int main(void)
     TestLongDriverName();
     TestRefusedDrivers();
     TestWddmDriver();
+    TestRenderNodeDriver();
     TestDeleteAll();
     CHECK(MaxLockDepth == 1);
 
