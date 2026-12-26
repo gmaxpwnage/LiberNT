@@ -39,6 +39,7 @@ static struct list *current_textservices(UINT **ppActivated)
     return tm ? ThreadMgr_GetTextServices(tm, ppActivated) : NULL;
 }
 
+static SRWLOCK s_cookieLock = SRWLOCK_INIT;
 static CookieInternal *cookies;
 static UINT id_last;
 static UINT array_size;
@@ -159,7 +160,10 @@ static HRESULT ClassFactory_Constructor(LPFNCONSTRUCTOR ctor, LPVOID *ppvOut)
 EXTERN_C
 DWORD generate_Cookie(DWORD magic, LPVOID data)
 {
+    DWORD id = 0;
     UINT i;
+
+    AcquireSRWLockExclusive(&s_cookieLock);
 
     /* try to reuse IDs if possible */
     for (i = 0; i < id_last; i++)
@@ -173,7 +177,7 @@ DWORD generate_Cookie(DWORD magic, LPVOID data)
             if (!cookies)
             {
                 ERR("Out of memory, Unable to alloc cookies array\n");
-                return 0;
+                goto Quit;
             }
             array_size = 10;
         }
@@ -185,77 +189,88 @@ DWORD generate_Cookie(DWORD magic, LPVOID data)
             if (!new_cookies)
             {
                 ERR("Out of memory, Unable to realloc cookies array\n");
-                return 0;
+                goto Quit;
             }
             cookies = new_cookies;
             array_size *= 2;
         }
     }
 
-    cookies[i].id = i + 1; /* a return of 0 is used for failure */
+    id = i + 1; /* a return of 0 is used for failure */
+    cookies[i].id = id;
     cookies[i].magic = magic;
     cookies[i].data = data;
 
     if (i == id_last)
         id_last++;
 
-    return cookies[i].id;
+Quit:
+    ReleaseSRWLockExclusive(&s_cookieLock);
+    return id;
 }
 
 EXTERN_C
 DWORD get_Cookie_magic(DWORD id)
 {
     UINT index = id - 1;
+    DWORD magic = 0;
 
-    if (index >= id_last)
-        return 0;
+    AcquireSRWLockShared(&s_cookieLock);
+    if (index < id_last && cookies[index].id != 0)
+        magic = cookies[index].magic;
+    ReleaseSRWLockShared(&s_cookieLock);
 
-    if (cookies[index].id == 0)
-        return 0;
-
-    return cookies[index].magic;
+    return magic;
 }
 
 EXTERN_C
 LPVOID get_Cookie_data(DWORD id)
 {
     UINT index = id - 1;
+    LPVOID data = NULL;
 
-    if (index >= id_last)
-        return NULL;
+    AcquireSRWLockShared(&s_cookieLock);
+    if (index < id_last && cookies[index].id != 0)
+        data = cookies[index].data;
+    ReleaseSRWLockShared(&s_cookieLock);
 
-    if (cookies[index].id == 0)
-        return NULL;
-
-    return cookies[index].data;
+    return data;
 }
 
 EXTERN_C
 LPVOID remove_Cookie(DWORD id)
 {
     UINT index = id - 1;
+    LPVOID data = NULL;
 
-    if (index >= id_last)
-        return NULL;
+    AcquireSRWLockExclusive(&s_cookieLock);
+    if (index < id_last && cookies[index].id != 0)
+    {
+        cookies[index].id = 0;
+        data = cookies[index].data;
+    }
+    ReleaseSRWLockExclusive(&s_cookieLock);
 
-    if (cookies[index].id == 0)
-        return NULL;
-
-    cookies[index].id = 0;
-    return cookies[index].data;
+    return data;
 }
 
 EXTERN_C
 DWORD enumerate_Cookie(DWORD magic, DWORD *index)
 {
+    DWORD id = 0;
     unsigned int i;
+
+    AcquireSRWLockShared(&s_cookieLock);
     for (i = *index; i < id_last; i++)
         if (cookies[i].id != 0 && cookies[i].magic == magic)
         {
             *index = (i+1);
-            return cookies[i].id;
+            id = cookies[i].id;
+            break;
         }
-    return 0x0;
+    ReleaseSRWLockShared(&s_cookieLock);
+
+    return id;
 }
 
 EXTERN_C
