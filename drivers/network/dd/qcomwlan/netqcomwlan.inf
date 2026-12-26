@@ -1,0 +1,55 @@
+; PROJECT:     LiberNT Qualcomm Integrated Wi-Fi Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = Net
+ClassGUID = {4d36e972-e325-11ce-bfc1-08002be10318}
+Provider = %LiberNT%
+DriverVer = 12/26/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%Qualcomm% = Qualcomm,NTARM64
+
+[Qualcomm.NTARM64]
+%Wcn3990.DeviceDesc% = Wcn3990_Inst,FDT\qcom_wcn3990-wifi
+
+[Wcn3990_Inst.NT]
+Characteristics = 0x84
+*IfType = 71
+*MediaType = 16
+*PhysicalMediaType = 9
+AddReg = Wcn3990_AddReg
+CopyFiles = Wcn3990_CopyFiles
+
+[Wcn3990_AddReg]
+HKR,,*IfType,0x00010001,71
+HKR,,*MediaType,0x00010001,16
+HKR,,*PhysicalMediaType,0x00010001,9
+HKR,Ndi,Service,0,"qcomwlan"
+HKR,Ndi\Interfaces,UpperRange,0,"ndis5"
+HKR,Ndi\Interfaces,LowerRange,0,"nativewifi"
+
+[Wcn3990_CopyFiles]
+qcomwlan.sys
+
+[Wcn3990_Inst.NT.Services]
+AddService = qcomwlan,0x00000002,Wcn3990_Service
+
+[Wcn3990_Service]
+DisplayName = %Wcn3990.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomwlan.sys
+LoadOrderGroup = NDIS
+
+[Strings]
+LiberNT = "LiberNT Project"
+Qualcomm = "Qualcomm"
+Wcn3990.DeviceDesc = "Qualcomm WCN3990 Wi-Fi Adapter"
+Wcn3990.ServiceDesc = "Qualcomm Integrated Wi-Fi Driver"
