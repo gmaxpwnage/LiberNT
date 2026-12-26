@@ -1719,6 +1719,21 @@ static uint32_t vkd3d_spirv_get_op_type_runtime_array(struct vkd3d_spirv_builder
             element_type, vkd3d_spirv_build_op_type_runtime_array);
 }
 
+static uint32_t vkd3d_spirv_build_op_type_storage_array(struct vkd3d_spirv_builder *builder, uint32_t element_type)
+{
+    uint32_t array_type_id = vkd3d_spirv_build_op_type_runtime_array(builder, element_type);
+
+    vkd3d_spirv_build_op_decorate1(builder, array_type_id, SpvDecorationArrayStride, sizeof(uint32_t));
+    return array_type_id;
+}
+
+/* Runtime arrays of descriptors have other element types. */
+static uint32_t vkd3d_spirv_get_op_type_storage_array(struct vkd3d_spirv_builder *builder, uint32_t element_type)
+{
+    return vkd3d_spirv_build_once1(builder, SpvOpTypeRuntimeArray,
+            element_type, vkd3d_spirv_build_op_type_storage_array);
+}
+
 static uint32_t vkd3d_spirv_build_op_type_struct(struct vkd3d_spirv_builder *builder,
         uint32_t *members, unsigned int member_count)
 {
@@ -2011,6 +2026,28 @@ static void vkd3d_spirv_build_op_store(struct vkd3d_spirv_builder *builder,
     else
         return vkd3d_spirv_build_op3(&builder->function_stream, SpvOpStore,
                 pointer_id, object_id, memory_access);
+}
+
+/* Pointers which are made from addresses are aligned to the 32-bit components. */
+static uint32_t vkd3d_spirv_build_op_load_class(struct vkd3d_spirv_builder *builder,
+        uint32_t result_type, uint32_t pointer_id, SpvStorageClass storage_class)
+{
+    if (storage_class != SpvStorageClassPhysicalStorageBuffer)
+        return vkd3d_spirv_build_op_load(builder, result_type, pointer_id, SpvMemoryAccessMaskNone);
+    return vkd3d_spirv_build_op_tr3(builder, &builder->function_stream, SpvOpLoad,
+            result_type, pointer_id, SpvMemoryAccessAlignedMask, sizeof(uint32_t));
+}
+
+static void vkd3d_spirv_build_op_store_class(struct vkd3d_spirv_builder *builder,
+        uint32_t pointer_id, uint32_t object_id, SpvStorageClass storage_class)
+{
+    const uint32_t operands[] = {SpvMemoryAccessAlignedMask, sizeof(uint32_t)};
+
+    if (storage_class != SpvStorageClassPhysicalStorageBuffer)
+        vkd3d_spirv_build_op_store(builder, pointer_id, object_id, SpvMemoryAccessMaskNone);
+    else
+        vkd3d_spirv_build_op2v(&builder->function_stream, SpvOpStore,
+                pointer_id, object_id, operands, ARRAY_SIZE(operands));
 }
 
 static void vkd3d_spirv_build_op_copy_memory(struct vkd3d_spirv_builder *builder,
@@ -2607,12 +2644,16 @@ static bool vkd3d_spirv_compile_module(struct vkd3d_spirv_builder *builder,
     if (vkd3d_spirv_capability_is_enabled(builder, SpvCapabilityDenormPreserve)
             || vkd3d_spirv_capability_is_enabled(builder, SpvCapabilityDenormFlushToZero))
         vkd3d_spirv_build_op_extension(&stream, "SPV_KHR_float_controls");
+    if (vkd3d_spirv_capability_is_enabled(builder, SpvCapabilityPhysicalStorageBufferAddresses))
+        vkd3d_spirv_build_op_extension(&stream, "SPV_KHR_physical_storage_buffer");
 
     if (builder->ext_instr_set_glsl_450)
         vkd3d_spirv_build_op_ext_inst_import(&stream, builder->ext_instr_set_glsl_450, "GLSL.std.450");
 
     /* entry point declarations */
-    vkd3d_spirv_build_op_memory_model(&stream, SpvAddressingModelLogical, SpvMemoryModelGLSL450);
+    vkd3d_spirv_build_op_memory_model(&stream,
+            vkd3d_spirv_capability_is_enabled(builder, SpvCapabilityPhysicalStorageBufferAddresses)
+            ? SpvAddressingModelPhysicalStorageBuffer64 : SpvAddressingModelLogical, SpvMemoryModelGLSL450);
     vkd3d_spirv_build_op_entry_point(&stream, builder->execution_model, builder->main_function_id,
             entry_point, builder->iface, builder->iface_element_count);
 
@@ -2719,8 +2760,16 @@ struct vkd3d_symbol_descriptor_array
     bool coherent;
 };
 
+struct vkd3d_root_address_binding
+{
+    struct vkd3d_shader_root_address address;
+    uint32_t ptr_type_id;
+    unsigned int member_idx;
+};
+
 struct vkd3d_symbol_register_data
 {
+    const struct vkd3d_root_address_binding *address;
     SpvStorageClass storage_class;
     uint32_t member_idx;
     enum vsir_data_type data_type;
@@ -2732,6 +2781,7 @@ struct vkd3d_symbol_register_data
 
 struct vkd3d_symbol_resource_data
 {
+    const struct vkd3d_root_address_binding *address;
     struct vsir_register_range range;
     enum vsir_data_type sampled_type;
     uint32_t type_id;
@@ -2852,6 +2902,7 @@ static void vkd3d_symbol_set_register_info(struct vkd3d_symbol *symbol, uint32_t
 {
     symbol->id = val_id;
     symbol->descriptor_array = NULL;
+    symbol->info.reg.address = NULL;
     symbol->info.reg.storage_class = storage_class;
     symbol->info.reg.member_idx = 0;
     symbol->info.reg.data_type = data_type;
@@ -2976,6 +3027,8 @@ struct spirv_compiler
     uint32_t push_constants_var_id;
     uint32_t *descriptor_offset_ids;
     struct vkd3d_push_constant_buffer_binding *push_constants;
+    struct vkd3d_root_address_binding *root_addresses;
+    unsigned int root_address_count;
     const struct vkd3d_shader_spirv_target_info *spirv_target_info;
 
     struct
@@ -3053,6 +3106,7 @@ static void spirv_compiler_destroy(struct spirv_compiler *compiler)
     vkd3d_free(compiler->output_info);
 
     vkd3d_free(compiler->push_constants);
+    vkd3d_free(compiler->root_addresses);
     vkd3d_free(compiler->descriptor_offset_ids);
 
     vkd3d_free(compiler->spirv_parameter_info);
@@ -3077,6 +3131,7 @@ static struct spirv_compiler *spirv_compiler_create(struct vsir_program *program
 {
     const struct vkd3d_shader_interface_info *shader_interface;
     const struct vkd3d_shader_descriptor_offset_info *offset_info;
+    const struct vkd3d_shader_root_address_info *address_info;
     const struct vkd3d_shader_spirv_target_info *target_info;
     struct spirv_compiler *compiler;
     unsigned int i;
@@ -3212,6 +3267,20 @@ static struct spirv_compiler *spirv_compiler_create(struct vsir_program *program
                 compiler->push_constants[i].pc = shader_interface->push_constant_buffers[i];
         }
 
+        if ((address_info = vkd3d_find_struct(shader_interface->next, ROOT_ADDRESS_INFO))
+                && address_info->address_count)
+        {
+            if (!(compiler->root_addresses = vkd3d_calloc(address_info->address_count,
+                    sizeof(*compiler->root_addresses))))
+            {
+                spirv_compiler_destroy(compiler);
+                return NULL;
+            }
+            compiler->root_address_count = address_info->address_count;
+            for (i = 0; i < address_info->address_count; ++i)
+                compiler->root_addresses[i].address = address_info->addresses[i];
+        }
+
         if ((offset_info = vkd3d_find_struct(shader_interface->next, DESCRIPTOR_OFFSET_INFO)))
         {
             compiler->offset_info = *offset_info;
@@ -3241,6 +3310,8 @@ static struct spirv_compiler *spirv_compiler_create(struct vsir_program *program
 static bool spirv_compiler_use_storage_buffer(const struct spirv_compiler *compiler,
         const struct vkd3d_symbol_resource_data *resource)
 {
+    if (resource->address)
+        return true;
     return compiler->ssbo_uavs && resource->resource_type_info->resource_type == VKD3D_SHADER_RESOURCE_BUFFER;
 }
 
@@ -3320,6 +3391,27 @@ static struct vkd3d_push_constant_buffer_binding *spirv_compiler_find_push_const
             continue;
 
         if (current->pc.register_space == register_space && current->pc.register_index == reg_idx)
+            return current;
+    }
+
+    return NULL;
+}
+
+static struct vkd3d_root_address_binding *spirv_compiler_find_root_address(const struct spirv_compiler *compiler,
+        enum vkd3d_shader_descriptor_type type, const struct vsir_register_range *range)
+{
+    unsigned int i;
+
+    if (range->first != range->last)
+        return NULL;
+
+    for (i = 0; i < compiler->root_address_count; ++i)
+    {
+        struct vkd3d_root_address_binding *current = &compiler->root_addresses[i];
+
+        if (current->address.type == type && current->address.register_space == range->space
+                && current->address.register_index == range->first
+                && spirv_compiler_check_shader_visibility(compiler, current->address.shader_visibility))
             return current;
     }
 
@@ -4149,6 +4241,7 @@ static uint32_t spirv_compiler_emit_register_addressing(struct spirv_compiler *c
 struct vkd3d_shader_register_info
 {
     uint32_t id;
+    const struct vkd3d_root_address_binding *address;
     const struct vkd3d_symbol *descriptor_array;
     SpvStorageClass storage_class;
     enum vsir_data_type data_type;
@@ -4211,6 +4304,7 @@ static bool spirv_compiler_get_register_info(struct spirv_compiler *compiler,
 
     symbol = RB_ENTRY_VALUE(entry, struct vkd3d_symbol, entry);
     register_info->id = symbol->id;
+    register_info->address = symbol->info.reg.address;
     register_info->descriptor_array = symbol->descriptor_array;
     register_info->storage_class = symbol->info.reg.storage_class;
     register_info->member_idx = symbol->info.reg.member_idx;
@@ -4303,6 +4397,34 @@ static uint32_t spirv_compiler_get_descriptor_index(struct spirv_compiler *compi
    return index_id;
 }
 
+static uint32_t spirv_compiler_emit_root_address(struct spirv_compiler *compiler,
+        const struct vkd3d_root_address_binding *address)
+{
+    struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
+    uint32_t type_id, ptr_type_id, ptr_id, val_id;
+
+    type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, 2);
+    ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder, SpvStorageClassPushConstant, type_id);
+    ptr_id = vkd3d_spirv_build_op_access_chain1(builder, ptr_type_id, compiler->push_constants_var_id,
+            spirv_compiler_get_constant_uint(compiler, address->member_idx));
+    val_id = vkd3d_spirv_build_op_load(builder, type_id, ptr_id, SpvMemoryAccessMaskNone);
+
+    return vkd3d_spirv_build_op_bitcast(builder, address->ptr_type_id, val_id);
+}
+
+static uint32_t spirv_compiler_get_storage_buffer_id(struct spirv_compiler *compiler,
+        const struct vkd3d_symbol *symbol)
+{
+    if (symbol->info.resource.address)
+        return spirv_compiler_emit_root_address(compiler, symbol->info.resource.address);
+    return symbol->id;
+}
+
+static SpvStorageClass spirv_compiler_get_storage_buffer_class(const struct vkd3d_symbol *symbol)
+{
+    return symbol->info.resource.address ? SpvStorageClassPhysicalStorageBuffer : SpvStorageClassUniform;
+}
+
 static void spirv_compiler_emit_dereference_register(struct spirv_compiler *compiler,
         const struct vsir_operand *reg, struct vkd3d_shader_register_info *register_info)
 {
@@ -4314,6 +4436,8 @@ static void spirv_compiler_emit_dereference_register(struct spirv_compiler *comp
     if (reg->type == VKD3DSPR_CONSTBUFFER)
     {
         VKD3D_ASSERT(!reg->idx[0].rel_addr);
+        if (register_info->address)
+            register_info->id = spirv_compiler_emit_root_address(compiler, register_info->address);
         if (register_info->descriptor_array)
             indexes[index_count++] = spirv_compiler_get_descriptor_index(compiler, reg,
                     register_info->descriptor_array, register_info->binding_base_idx, VKD3D_SHADER_RESOURCE_BUFFER);
@@ -4642,7 +4766,7 @@ static uint32_t spirv_compiler_emit_load_scalar(struct spirv_compiler *compiler,
         reg_id = vkd3d_spirv_build_op_in_bounds_access_chain1(builder, ptr_type_id, reg_id, index);
     }
 
-    val_id = vkd3d_spirv_build_op_load(builder, type_id, reg_id, SpvMemoryAccessMaskNone);
+    val_id = vkd3d_spirv_build_op_load_class(builder, type_id, reg_id, reg_info->storage_class);
     if (reg->data_type == reg_info->data_type)
         return val_id;
 
@@ -4786,7 +4910,7 @@ static uint32_t spirv_compiler_emit_load_reg(struct spirv_compiler *compiler,
     {
         type_id = spirv_get_type_id(compiler, reg_info.data_type,
                 vsir_write_mask_component_count(reg_info.write_mask));
-        val_id = vkd3d_spirv_build_op_load(builder, type_id, reg_info.id, SpvMemoryAccessMaskNone);
+        val_id = vkd3d_spirv_build_op_load_class(builder, type_id, reg_info.id, reg_info.storage_class);
         swizzle = data_type_is_64_bit(reg->data_type) ? vsir_swizzle_32_from_64(swizzle) : swizzle;
     }
 
@@ -6345,6 +6469,11 @@ static void spirv_compiler_emit_push_constant_buffers(struct spirv_compiler *com
         if (cb->reg.type)
             ++count;
     }
+    for (i = 0; i < compiler->root_address_count; ++i)
+    {
+        if (compiler->root_addresses[i].ptr_type_id)
+            ++count;
+    }
     if (!count)
         return;
 
@@ -6364,6 +6493,14 @@ static void spirv_compiler_emit_push_constant_buffers(struct spirv_compiler *com
         vkd3d_spirv_build_op_decorate1(builder, member_ids[j], SpvDecorationArrayStride, 16);
 
         ++j;
+    }
+
+    for (i = 0; i < compiler->root_address_count; ++i)
+    {
+        if (!compiler->root_addresses[i].ptr_type_id)
+            continue;
+        member_ids[j] = spirv_get_type_id(compiler, VSIR_DATA_U32, 2);
+        compiler->root_addresses[i].member_idx = j++;
     }
 
     if (compiler->offset_info.descriptor_table_count)
@@ -6405,6 +6542,12 @@ static void spirv_compiler_emit_push_constant_buffers(struct spirv_compiler *com
         spirv_compiler_put_symbol(compiler, &reg_symbol);
 
         ++j;
+    }
+    for (i = 0; i < compiler->root_address_count; ++i)
+    {
+        if (compiler->root_addresses[i].ptr_type_id)
+            vkd3d_spirv_build_op_member_decorate1(builder, struct_id, compiler->root_addresses[i].member_idx,
+                    SpvDecorationOffset, compiler->root_addresses[i].address.offset);
     }
     if (compiler->offset_info.descriptor_table_count)
     {
@@ -6533,6 +6676,7 @@ static void spirv_compiler_emit_cbv_declaration(struct spirv_compiler *compiler,
     const SpvStorageClass storage_class = SpvStorageClassUniform;
     unsigned int size_in_bytes = descriptor->buffer_size;
     struct vkd3d_push_constant_buffer_binding *push_cb;
+    struct vkd3d_root_address_binding *address;
     struct vkd3d_descriptor_variable_info var_info;
     struct vkd3d_symbol reg_symbol;
     struct vsir_operand reg;
@@ -6575,6 +6719,20 @@ static void spirv_compiler_emit_cbv_declaration(struct spirv_compiler *compiler,
     vkd3d_spirv_build_op_decorate(builder, struct_id, SpvDecorationBlock, NULL, 0);
     vkd3d_spirv_build_op_member_decorate1(builder, struct_id, 0, SpvDecorationOffset, 0);
     vkd3d_spirv_build_op_name(builder, struct_id, "cb%u_struct", size);
+
+    if ((address = spirv_compiler_find_root_address(compiler, VKD3D_SHADER_DESCRIPTOR_TYPE_CBV, range)))
+    {
+        vkd3d_spirv_enable_capability(builder, SpvCapabilityPhysicalStorageBufferAddresses);
+        address->ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder,
+                SpvStorageClassPhysicalStorageBuffer, struct_id);
+
+        vkd3d_symbol_make_register(&reg_symbol, &reg);
+        vkd3d_symbol_set_register_info(&reg_symbol, 0, SpvStorageClassPhysicalStorageBuffer,
+                VSIR_DATA_F32, VKD3DSP_WRITEMASK_ALL);
+        reg_symbol.info.reg.address = address;
+        spirv_compiler_put_symbol(compiler, &reg_symbol);
+        return;
+    }
 
     var_id = spirv_compiler_build_descriptor_variable(compiler, storage_class, struct_id,
             &reg, range, VKD3D_SHADER_RESOURCE_BUFFER, descriptor, false, &var_info);
@@ -6770,6 +6928,7 @@ static void spirv_compiler_emit_resource_declaration(struct spirv_compiler *comp
     uint32_t counter_type_id, type_id, var_id, counter_var_id = 0;
     const struct vkd3d_spirv_resource_type *resource_type_info;
     unsigned int sample_count = descriptor->sample_count;
+    struct vkd3d_root_address_binding *address;
     struct vkd3d_symbol resource_symbol;
     enum vsir_data_type sampled_type;
     struct vsir_operand reg;
@@ -6798,17 +6957,19 @@ static void spirv_compiler_emit_resource_declaration(struct spirv_compiler *comp
         return;
     }
 
-    if (compiler->ssbo_uavs && is_uav && resource_type == VKD3D_SHADER_RESOURCE_BUFFER)
+    address = structure_stride || raw ? spirv_compiler_find_root_address(compiler, descriptor->type, range) : NULL;
+
+    if (address || (compiler->ssbo_uavs && is_uav && resource_type == VKD3D_SHADER_RESOURCE_BUFFER))
     {
         uint32_t array_type_id, struct_id;
 
         type_id = spirv_get_type_id(compiler, sampled_type, 1);
 
-        array_type_id = vkd3d_spirv_get_op_type_runtime_array(builder, type_id);
-        vkd3d_spirv_build_op_decorate1(builder, array_type_id, SpvDecorationArrayStride, 4);
+        array_type_id = vkd3d_spirv_get_op_type_storage_array(builder, type_id);
 
         struct_id = vkd3d_spirv_build_op_type_struct(builder, &array_type_id, 1);
-        vkd3d_spirv_build_op_decorate(builder, struct_id, SpvDecorationBufferBlock, NULL, 0);
+        vkd3d_spirv_build_op_decorate(builder, struct_id,
+                address ? SpvDecorationBlock : SpvDecorationBufferBlock, NULL, 0);
         vkd3d_spirv_build_op_member_decorate1(builder, struct_id, 0, SpvDecorationOffset, 0);
 
         type_id = struct_id;
@@ -6820,8 +6981,19 @@ static void spirv_compiler_emit_resource_declaration(struct spirv_compiler *comp
                 resource_type_info, sampled_type, structure_stride || raw);
     }
 
-    var_id = spirv_compiler_build_descriptor_variable(compiler, storage_class,
-            type_id, &reg, range, resource_type, descriptor, false, &var_info);
+    if (address)
+    {
+        vkd3d_spirv_enable_capability(builder, SpvCapabilityPhysicalStorageBufferAddresses);
+        address->ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder,
+                SpvStorageClassPhysicalStorageBuffer, type_id);
+        memset(&var_info, 0, sizeof(var_info));
+        var_id = 0;
+    }
+    else
+    {
+        var_id = spirv_compiler_build_descriptor_variable(compiler, storage_class,
+                type_id, &reg, range, resource_type, descriptor, false, &var_info);
+    }
 
     if (is_uav)
     {
@@ -6874,6 +7046,7 @@ static void spirv_compiler_emit_resource_declaration(struct spirv_compiler *comp
     vkd3d_symbol_make_resource(&resource_symbol, &reg);
     resource_symbol.id = var_id;
     resource_symbol.descriptor_array = var_info.array_symbol;
+    resource_symbol.info.resource.address = address;
     resource_symbol.info.resource.range = *range;
     resource_symbol.info.resource.sampled_type = sampled_type;
     resource_symbol.info.resource.type_id = type_id;
@@ -9096,12 +9269,13 @@ static void spirv_compiler_emit_ld_raw_structured_srv_uav(struct spirv_compiler 
     struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
     const struct vsir_src_operand *src = instruction->src;
     const struct vsir_dst_operand *dst = instruction->dst;
-    const struct vkd3d_symbol *resource_symbol;
-    uint32_t base_coordinate_id, component_idx;
+    uint32_t base_coordinate_id, component_idx, buffer_id;
+    const struct vkd3d_symbol *resource_symbol = NULL;
     const struct vsir_src_operand *resource;
     uint32_t constituents[VKD3D_VEC4_SIZE];
     struct vkd3d_shader_image image;
-    bool storage_buffer_uav = false;
+    bool storage_buffer = false;
+    SpvStorageClass storage_class;
     uint32_t indices[2];
     unsigned int i, j;
     SpvOp op;
@@ -9111,13 +9285,20 @@ static void spirv_compiler_emit_ld_raw_structured_srv_uav(struct spirv_compiler 
     if (resource->reg.type == VKD3DSPR_UAV)
     {
         resource_symbol = spirv_compiler_find_resource(compiler, &resource->reg);
-        storage_buffer_uav = spirv_compiler_use_storage_buffer(compiler, &resource_symbol->info.resource);
+        storage_buffer = spirv_compiler_use_storage_buffer(compiler, &resource_symbol->info.resource);
+    }
+    else if (compiler->root_address_count)
+    {
+        resource_symbol = spirv_compiler_find_resource(compiler, &resource->reg);
+        storage_buffer = !!resource_symbol->info.resource.address;
     }
 
-    if (storage_buffer_uav)
+    if (storage_buffer)
     {
+        storage_class = spirv_compiler_get_storage_buffer_class(resource_symbol);
+        buffer_id = spirv_compiler_get_storage_buffer_id(compiler, resource_symbol);
         texel_type_id = spirv_get_type_id(compiler, resource_symbol->info.resource.sampled_type, 1);
-        ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder, SpvStorageClassUniform, texel_type_id);
+        ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder, storage_class, texel_type_id);
 
         type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, 1);
         base_coordinate_id = spirv_compiler_emit_raw_structured_addressing(compiler,
@@ -9138,8 +9319,8 @@ static void spirv_compiler_emit_ld_raw_structured_srv_uav(struct spirv_compiler 
             indices[0] = spirv_compiler_get_constant_uint(compiler, 0);
             indices[1] = coordinate_id;
 
-            ptr_id = vkd3d_spirv_build_op_access_chain(builder, ptr_type_id, resource_symbol->id, indices, 2);
-            constituents[j++] = vkd3d_spirv_build_op_load(builder, texel_type_id, ptr_id, SpvMemoryAccessMaskNone);
+            ptr_id = vkd3d_spirv_build_op_access_chain(builder, ptr_type_id, buffer_id, indices, 2);
+            constituents[j++] = vkd3d_spirv_build_op_load_class(builder, texel_type_id, ptr_id, storage_class);
         }
     }
     else
@@ -9261,18 +9442,21 @@ static void spirv_compiler_emit_store_uav_raw_structured(struct spirv_compiler *
     const struct vsir_src_operand *src = instruction->src;
     const struct vsir_dst_operand *dst = instruction->dst;
     const struct vkd3d_symbol *resource_symbol;
-    uint32_t base_coordinate_id, component_idx;
+    uint32_t base_coordinate_id, component_idx, buffer_id;
     const struct vsir_src_operand *data;
     struct vkd3d_shader_image image;
     unsigned int component_count;
+    SpvStorageClass storage_class;
     uint32_t indices[2];
 
     resource_symbol = spirv_compiler_find_resource(compiler, &dst->reg);
 
     if (spirv_compiler_use_storage_buffer(compiler, &resource_symbol->info.resource))
     {
+        storage_class = spirv_compiler_get_storage_buffer_class(resource_symbol);
+        buffer_id = spirv_compiler_get_storage_buffer_id(compiler, resource_symbol);
         type_id = spirv_get_type_id(compiler, resource_symbol->info.resource.sampled_type, 1);
-        ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder, SpvStorageClassUniform, type_id);
+        ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder, storage_class, type_id);
 
         type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, 1);
         base_coordinate_id = spirv_compiler_emit_raw_structured_addressing(compiler,
@@ -9296,8 +9480,8 @@ static void spirv_compiler_emit_store_uav_raw_structured(struct spirv_compiler *
             indices[0] = spirv_compiler_get_constant_uint(compiler, 0);
             indices[1] = coordinate_id;
 
-            ptr_id = vkd3d_spirv_build_op_access_chain(builder, ptr_type_id, resource_symbol->id, indices, 2);
-            vkd3d_spirv_build_op_store(builder, ptr_id, data_id, SpvMemoryAccessMaskNone);
+            ptr_id = vkd3d_spirv_build_op_access_chain(builder, ptr_type_id, buffer_id, indices, 2);
+            vkd3d_spirv_build_op_store_class(builder, ptr_id, data_id, storage_class);
         }
     }
     else
@@ -9539,6 +9723,8 @@ static void spirv_compiler_emit_uav_counter_instruction(struct spirv_compiler *c
         coordinate_id = sample_id = spirv_compiler_get_constant_uint(compiler, 0);
         pointer_id = vkd3d_spirv_build_op_image_texel_pointer(builder,
                 ptr_type_id, counter_id, coordinate_id, sample_id);
+        if (src->reg.non_uniform)
+            spirv_compiler_decorate_nonuniform(compiler, pointer_id);
     }
 
     operands[0] = pointer_id;
@@ -9687,10 +9873,12 @@ static void spirv_compiler_emit_atomic_instruction(struct spirv_compiler *compil
         {
             data_type = resource_symbol->info.resource.sampled_type;
             type_id = spirv_get_type_id(compiler, data_type, 1);
-            ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder, SpvStorageClassUniform, type_id);
+            ptr_type_id = vkd3d_spirv_get_op_type_pointer(builder,
+                    spirv_compiler_get_storage_buffer_class(resource_symbol), type_id);
             operands[0] = spirv_compiler_get_constant_uint(compiler, 0);
             operands[1] = coordinate_id;
-            pointer_id = vkd3d_spirv_build_op_access_chain(builder, ptr_type_id, resource_symbol->id, operands, 2);
+            pointer_id = vkd3d_spirv_build_op_access_chain(builder, ptr_type_id,
+                    spirv_compiler_get_storage_buffer_id(compiler, resource_symbol), operands, 2);
         }
         else
         {
@@ -9700,6 +9888,8 @@ static void spirv_compiler_emit_atomic_instruction(struct spirv_compiler *compil
             sample_id = spirv_compiler_get_constant_uint(compiler, 0);
             pointer_id = vkd3d_spirv_build_op_image_texel_pointer(builder,
                     ptr_type_id, image.id, coordinate_id, sample_id);
+            if (resource->reg.non_uniform)
+                spirv_compiler_decorate_nonuniform(compiler, pointer_id);
         }
     }
 
@@ -9740,7 +9930,19 @@ static void spirv_compiler_emit_bufinfo(struct spirv_compiler *compiler,
     uint32_t constituents[2];
     unsigned int write_mask;
 
-    if (compiler->ssbo_uavs && src->reg.type == VKD3DSPR_UAV)
+    if (compiler->root_address_count
+            && spirv_compiler_find_resource(compiler, &src->reg)->info.resource.address)
+    {
+        /* Buffers in root descriptors have no size. */
+        resource_symbol = spirv_compiler_find_resource(compiler, &src->reg);
+        image.structure_stride = resource_symbol->info.resource.structure_stride;
+        image.raw = resource_symbol->info.resource.raw;
+
+        type_id = spirv_get_type_id(compiler, VSIR_DATA_U32, 1);
+        val_id = spirv_compiler_get_constant_uint(compiler, 0);
+        write_mask = VKD3DSP_WRITEMASK_0;
+    }
+    else if (compiler->ssbo_uavs && src->reg.type == VKD3DSPR_UAV)
     {
         resource_symbol = spirv_compiler_find_resource(compiler, &src->reg);
         image.structure_stride = resource_symbol->info.resource.structure_stride;

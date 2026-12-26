@@ -139,6 +139,12 @@ enum vkd3d_shader_structure_type
      */
     VKD3D_SHADER_STRUCTURE_TYPE_SCAN_DENORMAL_MODE_INFO,
 
+    /**
+     * The structure is a vkd3d_shader_root_address_info structure.
+     * \since 2.1
+     */
+    VKD3D_SHADER_STRUCTURE_TYPE_ROOT_ADDRESS_INFO,
+
     VKD3D_FORCE_32_BIT_ENUM(VKD3D_SHADER_STRUCTURE_TYPE),
 };
 
@@ -1488,6 +1494,51 @@ struct vkd3d_shader_transform_feedback_info
     unsigned int element_count;
     const unsigned int *buffer_strides;
     unsigned int buffer_stride_count;
+};
+
+/**
+ * Describes a buffer which is accessed through its address instead of through
+ * a descriptor.
+ */
+struct vkd3d_shader_root_address
+{
+    /** The type of the descriptor: CBV, SRV or UAV. */
+    enum vkd3d_shader_descriptor_type type;
+    /** Register space of the descriptor. */
+    unsigned int register_space;
+    /** Register index of the descriptor. */
+    unsigned int register_index;
+    /** Shader stage(s) to which the buffer is visible. */
+    enum vkd3d_shader_visibility shader_visibility;
+    /** Byte offset of the 64-bit address within the push constants. */
+    unsigned int offset;
+};
+
+/**
+ * A chained structure describing the buffers which are accessed through
+ * addresses in push constants. They need no entry in the 'bindings' array of
+ * struct vkd3d_shader_interface_info. Only constant, raw and structured
+ * buffers are supported, and their size cannot be queried.
+ *
+ * This structure is optional.
+ *
+ * This structure extends vkd3d_shader_interface_info.
+ *
+ * This structure contains only input parameters.
+ *
+ * \since 2.1
+ */
+struct vkd3d_shader_root_address_info
+{
+    /** Must be set to VKD3D_SHADER_STRUCTURE_TYPE_ROOT_ADDRESS_INFO. */
+    enum vkd3d_shader_structure_type type;
+    /** Optional pointer to a structure containing further parameters. */
+    const void *next;
+
+    /** Pointer to an array of struct vkd3d_shader_root_address objects. */
+    const struct vkd3d_shader_root_address *addresses;
+    /** Size, in elements, of the 'addresses' array. */
+    unsigned int address_count;
 };
 
 struct vkd3d_shader_descriptor_offset
