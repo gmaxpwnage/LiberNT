@@ -46,9 +46,11 @@ extern void func_query_rules(void);
 extern void func_render_formats(void);
 extern void func_sampling(void);
 extern void func_sampling_lod(void);
+extern void func_second_source(void);
 extern void func_shader_cache(void);
 extern void func_shader_inputs(void);
 extern void func_shader_methods(void);
+extern void func_shader_reuse(void);
 extern void func_hlsl_pow_folding(void);
 extern void func_shared_flags(void);
 extern void func_shared_formats(void);
@@ -70,6 +72,7 @@ extern void func_texture_cube(void);
 extern void func_texture_interop(void);
 extern void func_texture_rules(void);
 extern void func_typed_load(void);
+extern void func_typed_stores(void);
 extern void func_uav_slots(void);
 extern void func_update_rules(void);
 extern void func_video_textures(void);
@@ -77,6 +80,7 @@ extern void func_va_bits(void);
 extern void func_variant_heap(void);
 extern void func_keyed_release(void);
 extern void func_video_decode(void);
+extern void func_video_convert(void);
 extern void func_video_process(void);
 extern void func_vertex_fetch(void);
 extern void func_view_formats(void);
@@ -151,9 +155,11 @@ const struct test winetest_testlist[] =
     { "render_formats", func_render_formats },
     { "sampling", func_sampling },
     { "sampling_lod", func_sampling_lod },
+    { "second_source", func_second_source },
     { "shader_cache", func_shader_cache },
     { "shader_inputs", func_shader_inputs },
     { "shader_methods", func_shader_methods },
+    { "shader_reuse", func_shader_reuse },
     { "hlsl_pow_folding", func_hlsl_pow_folding },
     { "shared_flags", func_shared_flags },
     { "shared_formats", func_shared_formats },
@@ -175,6 +181,7 @@ const struct test winetest_testlist[] =
     { "texture_interop", func_texture_interop },
     { "texture_rules", func_texture_rules },
     { "typed_load", func_typed_load },
+    { "typed_stores", func_typed_stores },
     { "uav_slots", func_uav_slots },
     { "update_rules", func_update_rules },
     { "video_textures", func_video_textures },
@@ -182,6 +189,7 @@ const struct test winetest_testlist[] =
     { "variant_heap", func_variant_heap },
     { "keyed_release", func_keyed_release },
     { "video_decode", func_video_decode },
+    { "video_convert", func_video_convert },
     { "video_process", func_video_process },
     { "vertex_fetch", func_vertex_fetch },
     { "view_formats", func_view_formats },
