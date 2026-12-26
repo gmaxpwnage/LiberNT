@@ -4569,7 +4569,7 @@ struct io_normaliser
     struct vsir_dst_operand *output_dcl_params[MAX_REG_OUTPUT];
     struct vsir_dst_operand *pc_dcl_params[MAX_REG_OUTPUT];
     struct io_normaliser_register_data input_range_map[MAX_REG_OUTPUT];
-    struct io_normaliser_register_data output_range_map[VKD3D_MAX_STREAM_COUNT * MAX_REG_OUTPUT];
+    struct io_normaliser_register_data output_range_map[(VKD3D_MAX_STREAM_COUNT + 1) * MAX_REG_OUTPUT];
     struct io_normaliser_register_data pc_range_map[MAX_REG_OUTPUT];
     uint32_t vpos_ssa, vface_ssa;
 
@@ -4817,7 +4817,10 @@ static int signature_element_register_compare(const void *a, const void *b)
      * into a single register after I/O normalisation, so we order system
      * values after non-system values here, allowing the non-system values to
      * get merged into a single register. */
-    return vkd3d_u32_compare(f->sysval_semantic, e->sysval_semantic);
+    if ((ret = vkd3d_u32_compare(f->sysval_semantic, e->sysval_semantic)))
+        return ret;
+
+    return vkd3d_u32_compare(e->mask, f->mask);
 }
 
 static int signature_element_index_compare(const void *a, const void *b)
@@ -4825,6 +4828,19 @@ static int signature_element_index_compare(const void *a, const void *b)
     const struct signature_element *e = a, *f = b;
 
     return vkd3d_u32_compare(e->sort_index, f->sort_index);
+}
+
+/* Transform feedback writes the components of a variable next to each other. */
+static bool signature_element_captures_follow(const struct signature_element *e, const struct signature_element *f)
+{
+    unsigned int count;
+
+    if (!e->captured || !f->captured)
+        return e->captured == f->captured;
+
+    count = vsir_write_mask_component_count(e->mask);
+    return e->capture_buffer == f->capture_buffer && f->capture_offset == e->capture_offset + 4 * count
+            && vsir_write_mask_get_component_idx(f->mask) == vsir_write_mask_get_component_idx(e->mask) + count;
 }
 
 static enum vkd3d_result shader_signature_merge(struct io_normaliser *normaliser,
@@ -4867,8 +4883,10 @@ static enum vkd3d_result shader_signature_merge(struct io_normaliser *normaliser
             f = &elements[j];
 
             /* Merge different components of the same register unless sysvals are different,
-             * or it will be relative-addressed. */
+             * transform feedback writes them to different places, or it will be
+             * relative-addressed. */
             if (f->register_index != e->register_index || f->sysval_semantic != e->sysval_semantic
+                    || !signature_element_captures_follow(e, f)
                     || range_map_get_register_count(range_map, f->register_index, f->mask) > 1)
                 break;
 
@@ -5280,7 +5298,189 @@ static enum vkd3d_result vsir_program_lower_distance_inputs(struct vsir_program 
     return VKD3D_OK;
 }
 
-static enum vkd3d_result vsir_program_emit_stream_copies(struct vsir_program *program,
+static const struct vkd3d_shader_transform_feedback_element *transform_feedback_info_find_component(
+        const struct vkd3d_shader_transform_feedback_info *xfb_info, const struct signature_element *e,
+        unsigned int component_idx, unsigned int *offset)
+{
+    const struct vkd3d_shader_transform_feedback_element *x;
+    unsigned int i, j;
+
+    for (i = 0; i < xfb_info->element_count; ++i)
+    {
+        x = &xfb_info->elements[i];
+        if (!x->semantic_name || x->stream_index != e->stream_index || x->semantic_index != e->semantic_index
+                || component_idx < x->component_index || component_idx - x->component_index >= x->component_count
+                || ascii_strcasecmp(x->semantic_name, e->semantic_name))
+            continue;
+
+        *offset = 4 * (component_idx - x->component_index);
+        for (j = 0; j < i; ++j)
+        {
+            if (xfb_info->elements[j].output_slot == x->output_slot)
+                *offset += 4 * xfb_info->elements[j].component_count;
+        }
+        return x;
+    }
+
+    return NULL;
+}
+
+/* Returns how many components, starting with the given one, transform feedback
+ * writes next to each other or doesn't write at all. */
+static unsigned int signature_element_init_capture(struct signature_element *e,
+        const struct vkd3d_shader_transform_feedback_info *xfb_info, unsigned int component_idx)
+{
+    unsigned int count, offset = 0, next_offset, component_count = vsir_write_mask_component_count(e->mask);
+    const struct vkd3d_shader_transform_feedback_element *x, *next;
+
+    x = transform_feedback_info_find_component(xfb_info, e, component_idx, &offset);
+    for (count = 1; component_idx + count < component_count; ++count)
+    {
+        next = transform_feedback_info_find_component(xfb_info, e, component_idx + count, &next_offset);
+        if (!x != !next)
+            break;
+        if (x && (x->output_slot != next->output_slot || next_offset != offset + 4 * count))
+            break;
+    }
+
+    e->captured = !!x;
+    e->capture_buffer = x ? x->output_slot : 0;
+    e->capture_offset = offset;
+
+    return count;
+}
+
+/* Shader model 6 instructions write to signature elements instead of registers. */
+static void shader_signature_init_captures(struct shader_signature *s,
+        const struct vkd3d_shader_transform_feedback_info *xfb_info)
+{
+    unsigned int i, j, component_count;
+    bool captured, whole;
+
+    for (i = 0; i < s->element_count; ++i)
+    {
+        struct signature_element *e = &s->elements[i], first = *e, row;
+
+        component_count = vsir_write_mask_component_count(e->mask);
+        whole = signature_element_init_capture(&first, xfb_info, 0) == component_count;
+        captured = first.captured || !whole;
+        for (j = 1; j < e->register_count; ++j)
+        {
+            row = *e;
+            row.semantic_index += j;
+            whole &= signature_element_init_capture(&row, xfb_info, 0) == component_count
+                    && row.captured == first.captured && row.capture_buffer == first.capture_buffer
+                    && (!row.captured || row.capture_offset == first.capture_offset + 4 * component_count * j);
+            captured |= row.captured;
+        }
+
+        if (!captured)
+            continue;
+        if (!whole || e->sysval_semantic == VKD3D_SHADER_SV_CLIP_DISTANCE
+                || e->sysval_semantic == VKD3D_SHADER_SV_CULL_DISTANCE)
+            FIXME("Unhandled transform feedback of element %s%u.\n",
+                    debugstr_a(e->semantic_name), e->semantic_index);
+        else
+            *e = first;
+    }
+}
+
+static bool shader_signature_is_register_split(const struct shader_signature *s, unsigned int register_index)
+{
+    const struct signature_element *components[VKD3D_VEC4_SIZE] = {0}, *e, *previous = NULL;
+    unsigned int i, j;
+
+    for (i = 0; i < s->element_count; ++i)
+    {
+        e = &s->elements[i];
+        if (e->register_index != register_index || e->sysval_semantic)
+            continue;
+        for (j = 0; j < VKD3D_VEC4_SIZE; ++j)
+        {
+            if (e->mask & (1u << j))
+                components[j] = e;
+        }
+    }
+
+    for (j = 0; j < VKD3D_VEC4_SIZE; ++j)
+    {
+        if (!(e = components[j]) || e == previous)
+            continue;
+        if (previous && !signature_element_captures_follow(previous, e))
+            return true;
+        previous = e;
+    }
+
+    return false;
+}
+
+/* Transform feedback writes whole output variables. Split the elements into
+ * pieces that it writes next to each other. System values stay whole. Unless
+ * it writes the entire position, it gets them from copies which are ordinary
+ * outputs. Sets "split" if a single instruction may write to elements that
+ * have to stay apart. */
+static enum vkd3d_result shader_signature_split_captures(struct shader_signature *s,
+        const struct vkd3d_shader_transform_feedback_info *xfb_info, bool *split)
+{
+    unsigned int i, count, component_idx, component_count, element_count = s->element_count;
+    struct signature_element *new_elements, e, piece;
+
+    for (i = 0; i < element_count; ++i)
+    {
+        e = s->elements[i];
+        if (e.register_index == ~0u)
+            continue;
+
+        component_count = vsir_write_mask_component_count(e.mask);
+        count = signature_element_init_capture(&s->elements[i], xfb_info, 0);
+        if (count == component_count && (!s->elements[i].captured || !e.sysval_semantic
+                || (e.sysval_semantic == VKD3D_SHADER_SV_POSITION && count == VKD3D_VEC4_SIZE)))
+            continue;
+
+        *split = true;
+        if (e.sysval_semantic)
+            s->elements[i].captured = false;
+
+        for (component_idx = 0; component_idx < component_count; component_idx += count)
+        {
+            piece = e;
+            count = signature_element_init_capture(&piece, xfb_info, component_idx);
+            piece.mask = vkd3d_write_mask_from_component_count(count)
+                    << (vsir_write_mask_get_component_idx(e.mask) + component_idx);
+            piece.used_mask = e.used_mask & piece.mask;
+
+            if (e.sysval_semantic)
+            {
+                if (!piece.captured)
+                    continue;
+                piece.sysval_semantic = VKD3D_SHADER_SV_NONE;
+                piece.register_index = VKD3D_MAX_STREAM_COUNT * MAX_REG_OUTPUT + e.register_index % MAX_REG_OUTPUT;
+            }
+            else if (!component_idx)
+            {
+                s->elements[i] = piece;
+                continue;
+            }
+
+            if (!(piece.semantic_name = vkd3d_strdup(e.semantic_name)))
+                return VKD3D_ERROR_OUT_OF_MEMORY;
+            if (!(new_elements = vkd3d_realloc(s->elements, (s->element_count + 1) * sizeof(*s->elements))))
+            {
+                vsir_signature_element_cleanup(&piece);
+                return VKD3D_ERROR_OUT_OF_MEMORY;
+            }
+            s->elements = new_elements;
+            s->elements[s->element_count++] = piece;
+        }
+    }
+
+    for (i = 0; i < element_count && !*split; ++i)
+        *split = shader_signature_is_register_split(s, s->elements[i].register_index);
+
+    return VKD3D_OK;
+}
+
+static enum vkd3d_result vsir_program_emit_output_copies(struct vsir_program *program,
         struct vsir_program_iterator *it, unsigned int temp_idx, bool indexed)
 {
     const struct shader_signature *signature = &program->output_signature;
@@ -5331,29 +5531,34 @@ static enum vkd3d_result vsir_program_emit_stream_copies(struct vsir_program *pr
 /* The streams of a geometry shader share the output registers. Emitting a
  * vertex latches those that are declared for its stream. Collect the writes in
  * temporaries, and copy them to outputs that belong to a single stream when a
- * vertex is emitted. */
-static enum vkd3d_result vsir_program_separate_output_streams(struct vsir_program *program,
+ * vertex is emitted. Do the same if transform feedback takes a register
+ * apart. */
+static enum vkd3d_result vsir_program_separate_outputs(struct vsir_program *program,
         struct vsir_transformation_context *ctx)
 {
+    const struct vkd3d_shader_transform_feedback_info *xfb_info
+            = vkd3d_find_struct(ctx->compile_info->next, TRANSFORM_FEEDBACK_INFO);
     struct vsir_program_iterator it = vsir_program_iterator(&program->instructions);
+    bool geometry = program->shader_version.type == VKD3D_SHADER_TYPE_GEOMETRY;
     unsigned int rasterised_stream = vsir_get_compile_option(ctx->compile_info,
             VKD3D_SHADER_COMPILE_OPTION_RASTERISED_STREAM);
     struct shader_signature *signature = &program->output_signature;
     unsigned int i, temp_idx = 0, register_count = 0;
     struct vkd3d_shader_instruction *ins;
-    bool indexed = false, streams = false;
+    bool indexed = false, streams = false, split = false;
     struct signature_element *e;
     enum vkd3d_result ret;
 
-    if (program->shader_version.type != VKD3D_SHADER_TYPE_GEOMETRY)
+    if (program->shader_version.type != VKD3D_SHADER_TYPE_VERTEX
+            && program->shader_version.type != VKD3D_SHADER_TYPE_DOMAIN && !geometry)
         return VKD3D_OK;
 
     for (i = 0; i < signature->element_count; ++i)
         streams |= !!signature->elements[i].stream_index;
-    if (!streams)
+    if (!streams && !(xfb_info && xfb_info->element_count))
         return VKD3D_OK;
 
-    for (i = 0; i < signature->element_count; ++i)
+    for (i = 0; i < signature->element_count && streams; ++i)
     {
         e = &signature->elements[i];
         if (e->stream_index != rasterised_stream)
@@ -5361,7 +5566,11 @@ static enum vkd3d_result vsir_program_separate_output_streams(struct vsir_progra
     }
 
     if (program->shader_version.major >= 6)
+    {
+        if (xfb_info)
+            shader_signature_init_captures(signature, xfb_info);
         return VKD3D_OK;
+    }
 
     for (i = 0; i < signature->element_count; ++i)
     {
@@ -5373,13 +5582,21 @@ static enum vkd3d_result vsir_program_separate_output_streams(struct vsir_progra
         e->register_index += e->stream_index * MAX_REG_OUTPUT;
     }
 
+    if (xfb_info && (ret = shader_signature_split_captures(signature, xfb_info, &split)) < 0)
+        return ret;
+
     for (ins = vsir_program_iterator_head(&it); ins; ins = vsir_program_iterator_next(&it))
     {
+        if (ins->opcode == VSIR_OP_DCL_INDEX_RANGE && ins->declaration.index_range.dst.reg.type == VKD3DSPR_OUTPUT)
+            split = true;
         if (vsir_instruction_is_dcl(ins))
             continue;
         for (i = 0; i < ins->dst_count; ++i)
             indexed |= ins->dst[i].reg.type == VKD3DSPR_OUTPUT && ins->dst[i].reg.idx[0].rel_addr;
     }
+
+    if (!streams && !split)
+        return VKD3D_OK;
 
     if (indexed)
     {
@@ -5403,9 +5620,10 @@ static enum vkd3d_result vsir_program_separate_output_streams(struct vsir_progra
         if (vsir_instruction_is_dcl(ins))
             continue;
 
-        if (ins->opcode == VSIR_OP_EMIT || ins->opcode == VSIR_OP_EMIT_STREAM)
+        if (ins->opcode == VSIR_OP_EMIT || ins->opcode == VSIR_OP_EMIT_STREAM
+                || (ins->opcode == VSIR_OP_RET && !geometry))
         {
-            if ((ret = vsir_program_emit_stream_copies(program, &it, temp_idx, indexed)) < 0)
+            if ((ret = vsir_program_emit_output_copies(program, &it, temp_idx, indexed)) < 0)
                 return ret;
             continue;
         }
@@ -5499,8 +5717,8 @@ static enum vkd3d_result vsir_program_normalise_io_registers(struct vsir_program
     {
         struct signature_element *e = &program->output_signature.elements[i];
 
-        if (e->register_index != ~0u && e->stream_index)
-            e->register_index -= e->stream_index * MAX_REG_OUTPUT;
+        if (e->register_index != ~0u && (e->stream_index || e->captured))
+            e->register_index %= MAX_REG_OUTPUT;
     }
 
     program->use_vocp = normaliser.use_vocp;
@@ -17168,7 +17386,7 @@ enum vkd3d_result vsir_program_transform(struct vsir_program *program, uint64_t 
 
     vsir_transformation_context_init(&ctx, program, config_flags, compile_info, message_context);
     vsir_transform(&ctx, vsir_program_lower_distance_inputs);
-    vsir_transform(&ctx, vsir_program_separate_output_streams);
+    vsir_transform(&ctx, vsir_program_separate_outputs);
     vsir_transform(&ctx, vsir_program_lower_modifiers);
     vsir_transform(&ctx, vsir_program_lower_instructions);
 

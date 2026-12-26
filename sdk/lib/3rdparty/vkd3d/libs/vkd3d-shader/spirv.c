@@ -47,7 +47,7 @@
 #define VKD3D_SPIRV_HEADER_SIZE 5
 
 /* 1 entry for oDepth */
-#define MAX_OUTPUT_ELEMENTS (VKD3D_MAX_STREAM_COUNT * MAX_REG_OUTPUT * VKD3D_VEC4_SIZE + 1)
+#define MAX_OUTPUT_ELEMENTS ((VKD3D_MAX_STREAM_COUNT + 1) * MAX_REG_OUTPUT * VKD3D_VEC4_SIZE + 1)
 
 #define VKD3D_SPIRV_VERSION_MAJOR_SHIFT             16u
 #define VKD3D_SPIRV_VERSION_MAJOR_MASK              (0xffu << VKD3D_SPIRV_VERSION_MAJOR_SHIFT)
@@ -5458,63 +5458,32 @@ static const struct vkd3d_shader_phase *spirv_compiler_get_current_shader_phase(
 }
 
 static void spirv_compiler_decorate_xfb_output(struct spirv_compiler *compiler,
-        uint32_t id, unsigned int component_count, const struct signature_element *signature_element)
+        uint32_t id, const struct signature_element *signature_element)
 {
     const struct vkd3d_shader_transform_feedback_info *xfb_info = compiler->xfb_info;
-    const struct vkd3d_shader_transform_feedback_element *xfb_element;
+    unsigned int stride, i, buffer = signature_element->capture_buffer;
     struct vkd3d_spirv_builder *builder = &compiler->spirv_builder;
-    unsigned int offset, stride, i;
 
-    if (!xfb_info)
+    if (!xfb_info || !signature_element->captured)
         return;
 
-    offset = 0;
-    xfb_element = NULL;
-    for (i = 0; i < xfb_info->element_count; ++i)
+    if (buffer < xfb_info->buffer_stride_count)
     {
-        const struct vkd3d_shader_transform_feedback_element *e = &xfb_info->elements[i];
-
-        if (e->stream_index == signature_element->stream_index
-                && !ascii_strcasecmp(e->semantic_name, signature_element->semantic_name)
-                && e->semantic_index == signature_element->semantic_index)
-        {
-            xfb_element = e;
-            break;
-        }
-    }
-
-    if (!xfb_element)
-        return;
-
-    for (i = 0; xfb_element != &xfb_info->elements[i]; ++i)
-        if (xfb_info->elements[i].output_slot == xfb_element->output_slot)
-            offset += 4 * xfb_info->elements[i].component_count;
-
-    if (xfb_element->component_index || xfb_element->component_count > component_count)
-    {
-        FIXME("Unhandled component range %u, %u.\n", xfb_element->component_index, xfb_element->component_count);
-        return;
-    }
-
-    if (xfb_element->output_slot < xfb_info->buffer_stride_count)
-    {
-        stride = xfb_info->buffer_strides[xfb_element->output_slot];
+        stride = xfb_info->buffer_strides[buffer];
     }
     else
     {
         stride = 0;
         for (i = 0; i < xfb_info->element_count; ++i)
         {
-            const struct vkd3d_shader_transform_feedback_element *e = &xfb_info->elements[i];
-
-            if (e->stream_index == xfb_element->stream_index && e->output_slot == xfb_element->output_slot)
-                stride += 4 * e->component_count;
+            if (xfb_info->elements[i].output_slot == buffer)
+                stride += 4 * xfb_info->elements[i].component_count;
         }
     }
 
-    vkd3d_spirv_build_op_decorate1(builder, id, SpvDecorationXfbBuffer, xfb_element->output_slot);
+    vkd3d_spirv_build_op_decorate1(builder, id, SpvDecorationXfbBuffer, buffer);
     vkd3d_spirv_build_op_decorate1(builder, id, SpvDecorationXfbStride, stride);
-    vkd3d_spirv_build_op_decorate1(builder, id, SpvDecorationOffset, offset);
+    vkd3d_spirv_build_op_decorate1(builder, id, SpvDecorationOffset, signature_element->capture_offset);
 }
 
 static uint32_t spirv_compiler_emit_builtin_variable_v(struct spirv_compiler *compiler,
@@ -5937,7 +5906,7 @@ static void spirv_compiler_emit_output(struct spirv_compiler *compiler,
     else if (compiler->multiple_streams)
         vkd3d_spirv_build_op_decorate1(builder, id, SpvDecorationStream, signature_element->stream_index);
 
-    spirv_compiler_decorate_xfb_output(compiler, id, output_component_count, signature_element);
+    spirv_compiler_decorate_xfb_output(compiler, id, signature_element);
 
     if (!is_patch_constant)
     {

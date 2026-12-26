@@ -1285,6 +1285,10 @@ struct signature_element
     /* Register index / location in the target shader.
      * If SIGNATURE_TARGET_LOCATION_UNUSED, this element should not be written. */
     unsigned int target_location;
+    /* Where transform feedback writes the element. The offset is in bytes. */
+    bool captured;
+    unsigned int capture_buffer;
+    unsigned int capture_offset;
 };
 
 static inline void vsir_signature_element_cleanup(struct signature_element *e)
