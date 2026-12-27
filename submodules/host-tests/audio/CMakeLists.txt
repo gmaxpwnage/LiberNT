@@ -18,6 +18,7 @@ host_c_test(NAME audio.render_engine_query SOURCE t_render_engine_query.c COMPON
     DEFINES _WINSOCK2API_ _WINSOCKAPI_ LIBS render_engine_threads pthread)
 host_c_test(NAME audio.wavert_cyclic_refill SOURCE t_wavert_cyclic_refill.c COMPONENT audioses)
 host_c_test(NAME audio.ks_bus_children SOURCE t_ks_bus_children.c COMPONENT ks)
+host_c_test(NAME audio.ks_factory_interfaces SOURCE t_ks_factory_interfaces.c COMPONENT ks)
 host_c_test(NAME audio.hdaudio_stream_states SOURCE t_hdaudio_stream_states.cpp COMPONENT hdaudio)
 host_c_test(NAME audio.hdaudio_levels SOURCE t_hdaudio_levels.cpp COMPONENT hdaudio LIBS pthread)
 host_c_test(NAME audio.hdaudbus_striping SOURCE t_hdaudbus_striping.cpp COMPONENT hdaudbus)

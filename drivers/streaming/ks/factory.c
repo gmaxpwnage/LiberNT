@@ -122,6 +122,7 @@ KspRegisterInterfaces(
         if (Interface == NULL)
             return STATUS_INSUFFICIENT_RESOURCES;
         Interface->Class = Descriptor->Categories[i];
+        Interface->Enabled = FALSE;
         Status = IoRegisterDeviceInterface(Factory->Object.Device->Public.PhysicalDeviceObject, &Interface->Class, Name, &Interface->Link);
         if (!NT_SUCCESS(Status))
         {
