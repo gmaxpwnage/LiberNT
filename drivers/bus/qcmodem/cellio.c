@@ -34,18 +34,15 @@ QcmCellChanged(
 {
     PQCM_DEVICE Device = Link->Owner;
     PQCCELL_STATUS Status = &Link->Cell.Status;
-    BOOLEAN DataChanged;
     KIRQL Irql;
 
     KeAcquireSpinLock(&Device->CellLock, &Irql);
-    DataChanged = !RtlEqualMemory(&Device->CellStatus.Data, &Status->Data, sizeof(Status->Data));
     RtlCopyMemory(Status->RequestDone, Device->CellStatus.RequestDone, sizeof(Status->RequestDone));
     RtlCopyMemory(Status->RequestError, Device->CellStatus.RequestError, sizeof(Status->RequestError));
     Status->MessageCount = Device->CellStatus.MessageCount;
     Device->CellStatus = *Status;
     KeReleaseSpinLock(&Device->CellLock, Irql);
-    if (DataChanged)
-        Device->NetworkIsNew = TRUE;
+    Device->NetworkIsNew = TRUE;
 }
 
 BOOLEAN
@@ -160,10 +157,18 @@ VOID
 QcmCellHandleClients(
     _Inout_ PQCM_DEVICE Device)
 {
-    QCCELL_ADDRESSES Addresses;
+    QCCELL_SETTINGS Settings;
+    BOOLEAN New;
     ULONG Class;
     KIRQL Irql;
 
+    KeAcquireSpinLock(&Device->CellLock, &Irql);
+    New = Device->CellSettingsAreNew;
+    Device->CellSettingsAreNew = FALSE;
+    Settings = Device->CellSettings;
+    KeReleaseSpinLock(&Device->CellLock, Irql);
+    if (New)
+        QcmCellSet(&Device->Link, &Settings);
     for (Class = 0; Class < QCCELL_REQUEST_CLASSES; ++Class)
         QcmCellRunRequest(Device, Class);
     if (!Device->NetworkIsNew)
@@ -173,9 +178,10 @@ QcmCellHandleClients(
     if (Device->NetworkState)
     {
         KeAcquireSpinLock(&Device->CellLock, &Irql);
-        Addresses = Device->CellStatus.Data;
+        Device->NetworkStatus = Device->CellStatus;
         KeReleaseSpinLock(&Device->CellLock, Irql);
-        Device->NetworkState(Device->NetworkContext, &Addresses);
+        Device->NetworkStatus.Failed = Device->Failed;
+        Device->NetworkState(Device->NetworkContext, &Device->NetworkStatus, &Device->Link.Cell.Identity);
     }
     QcmUnlockNetwork(Device);
 }
@@ -204,6 +210,9 @@ QcmCellInitialize(
 {
     KeInitializeMutex(&Device->NetworkLock, 0);
     KeInitializeSpinLock(&Device->CellLock);
+    Device->CellSettings.RadioOn = TRUE;
+    Device->CellSettings.DataOn = TRUE;
+    Device->Link.Cell.Settings = Device->CellSettings;
 }
 
 /* Before the engine starts */
@@ -401,6 +410,24 @@ QcmNetworkSend(
     return IpaSend(&Device->Link.Ipa, QCM_NUMBER_DATA, Packet, Length);
 }
 
+static
+VOID
+NTAPI
+QcmNetworkSet(
+    _In_ PVOID Context,
+    _In_ const QCCELL_SETTINGS *Settings)
+{
+    PQCM_DEVICE Device = Context;
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&Device->CellLock, &Irql);
+    Device->CellSettings = *Settings;
+    Device->CellSettings.AccessPoint[QCCELL_ACCESS_POINT_LENGTH] = '\0';
+    Device->CellSettingsAreNew = TRUE;
+    KeReleaseSpinLock(&Device->CellLock, Irql);
+    KeSetEvent(&Device->WorkEvent, IO_NO_INCREMENT, FALSE);
+}
+
 VOID
 QcmFillNetworkInterface(
     _In_ PQCM_DEVICE Device,
@@ -414,5 +441,6 @@ QcmFillNetworkInterface(
     Interface->Attach = QcmNetworkAttach;
     Interface->Detach = QcmNetworkDetach;
     Interface->Send = QcmNetworkSend;
+    Interface->Set = QcmNetworkSet;
     QcmReference(Device);
 }

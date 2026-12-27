@@ -259,6 +259,7 @@ QcmThread(
         QcmLinkClose(Device->Audio);
         QcmUnmapAudio(Device);
     }
+    Device->NetworkIsNew = TRUE;
     while (!Device->Stopping)
     {
         QcmNotifyClient(Device);

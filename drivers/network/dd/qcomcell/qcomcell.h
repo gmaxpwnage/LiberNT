@@ -10,6 +10,7 @@
 #include <ntifs.h>
 #include <ndis.h>
 #include <libernt/drivers/qccellnet.h>
+#include "answers.h"
 #include "frames.h"
 #define NDEBUG
 #include <debug.h>
@@ -22,6 +23,31 @@
 #define QCN_NDIS_VERSION            0x061e
 #define QCN_LOOKAHEAD               (QCN_HEADER_LENGTH + QCN_PACKET_LENGTH)
 #define QCN_MAXIMUM_HELD            512
+#define QCN_TRANSACTION_COUNT       16
+
+/* What has to happen before a request is answered */
+typedef enum _QCN_GOAL
+{
+    QcnGoalNone = 0,
+    QcnGoalIdentity,
+    QcnGoalRadio,
+    QcnGoalAttached,
+    QcnGoalConnected,
+    QcnGoalDisconnected
+} QCN_GOAL;
+
+typedef struct _QCN_TRANSACTION
+{
+    BOOLEAN InUse;
+    QCN_SUBJECT Subject;
+    QCN_GOAL Goal;
+    WWAN_STATUS Status;
+    ULONG Order;
+    ULONG SettingsNumber;
+    ULONG64 Deadline;
+    PVOID RequestId;
+    NDIS_HANDLE RequestHandle;
+} QCN_TRANSACTION, *PQCN_TRANSACTION;
 
 typedef struct _QCN_ADAPTER
 {
@@ -40,6 +66,22 @@ typedef struct _QCN_ADAPTER
     ULONG64 ReceivedFrames;
     ULONG64 ReceivedBytes;
     ULONG64 ReceiveErrors;
+
+    /* Mobile broadband. Managed: a client decides about the connection. Busy: it is being made or ended for one. */
+    QCN_MODEM Broadband;
+    QCCELL_SETTINGS Settings;
+    BOOLEAN ContextManaged;
+    BOOLEAN ContextBusy;
+    BOOLEAN Reporting;
+    BOOLEAN LinkWaits;
+    BOOLEAN LinkReported;
+    ULONG64 LinkUpAt;
+    QCN_TRANSACTION Transactions[QCN_TRANSACTION_COUNT];
+    ULONG TransactionCount;
+    QCN_ANSWER Reported[QcnUnsolicited];
+    ULONG64 SignalReportedAt;
+    KDPC ReportDpc;
+    KTIMER ReportTimer;
 
     /* Frames for the system. The DPC passes them on. */
     PNET_BUFFER_LIST FirstHeld;
@@ -86,6 +128,36 @@ MINIPORT_RETURN_NET_BUFFER_LISTS QcnReturn;
 MINIPORT_CANCEL_SEND QcnCancelSend;
 MINIPORT_PAUSE QcnPause;
 MINIPORT_RESTART QcnContinue;
+
+/* broadband.c */
+
+VOID
+QcnStartBroadband(
+    _Inout_ PQCN_ADAPTER Adapter);
+
+VOID
+QcnStopBroadband(
+    _Inout_ PQCN_ADAPTER Adapter);
+
+VOID
+QcnSendSettings(
+    _Inout_ PQCN_ADAPTER Adapter);
+
+VOID
+QcnBroadbandChanged(
+    _Inout_ PQCN_ADAPTER Adapter,
+    _In_ const QCCELL_STATUS *Status,
+    _In_ const QCCELL_IDENTITY *Identity);
+
+NDIS_STATUS
+QcnQueryBroadband(
+    _Inout_ PQCN_ADAPTER Adapter,
+    _Inout_ PNDIS_OID_REQUEST Request);
+
+NDIS_STATUS
+QcnSetBroadband(
+    _Inout_ PQCN_ADAPTER Adapter,
+    _Inout_ PNDIS_OID_REQUEST Request);
 
 /* requests.c */
 

@@ -7,7 +7,7 @@ Signature = "$Windows NT$"
 Class = Net
 ClassGUID = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider = %LiberNT%
-DriverVer = 12/26/2026,1.0.0.0
+DriverVer = 12/26/2026,1.1.0.0
 
 [DestinationDirs]
 DefaultDestDir = 12
@@ -20,9 +20,10 @@ DefaultDestDir = 12
 
 [Cell_Inst.NT]
 Characteristics = 0x84
-*IfType = 6
+*IfType = 243
 *MediaType = 0
-*PhysicalMediaType = 14
+*PhysicalMediaType = 8
+EnableDhcp = 1
 AddReg = Cell_AddReg
 CopyFiles = Cell_CopyFiles
 

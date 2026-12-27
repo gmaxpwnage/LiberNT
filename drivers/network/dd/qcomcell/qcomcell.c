@@ -14,27 +14,26 @@ static NDIS_HANDLE QcnDriverHandle;
 
 static
 VOID
-QcnReportLink(
-    _In_ PQCN_ADAPTER Adapter,
-    _In_ BOOLEAN Connected)
+QcnAddressesChanged(
+    _Inout_ PQCN_ADAPTER Adapter,
+    _In_ const QCCELL_ADDRESSES *Addresses)
 {
-    NDIS_STATUS_INDICATION Indication = { { 0 } };
-    NDIS_LINK_STATE Link = { { 0 } };
+    BOOLEAN Connected = Addresses->Connected && Addresses->PrefixLength && Addresses->PrefixLength <= 32;
+    PQCN_LEASE Lease = &Adapter->Lease;
+    KIRQL Irql;
 
-    Link.Header.Type = NDIS_OBJECT_TYPE_DEFAULT;
-    Link.Header.Revision = NDIS_LINK_STATE_REVISION_1;
-    Link.Header.Size = NDIS_SIZEOF_LINK_STATE_REVISION_1;
-    Link.MediaConnectState = Connected ? MediaConnectStateConnected : MediaConnectStateDisconnected;
-    Link.MediaDuplexState = MediaDuplexStateFull;
-    Link.XmitLinkSpeed = Link.RcvLinkSpeed = Connected ? QCN_LINK_SPEED : NDIS_LINK_SPEED_UNKNOWN;
-    Indication.Header.Type = NDIS_OBJECT_TYPE_STATUS_INDICATION;
-    Indication.Header.Revision = NDIS_STATUS_INDICATION_REVISION_1;
-    Indication.Header.Size = NDIS_SIZEOF_STATUS_INDICATION_REVISION_1;
-    Indication.SourceHandle = Adapter->Handle;
-    Indication.StatusCode = NDIS_STATUS_LINK_STATE;
-    Indication.StatusBuffer = &Link;
-    Indication.StatusBufferSize = sizeof(Link);
-    NdisMIndicateStatusEx(Adapter->Handle, &Indication);
+    DPRINT1("qcomcell: %s\n", Connected ? "connected" : "disconnected");
+    KeAcquireSpinLock(&Adapter->Lock, &Irql);
+    /* QcnReport makes the connection. The system asks for its address again when the link comes back. */
+    Adapter->Connected = FALSE;
+    Adapter->LinkWaits = Connected;
+    RtlCopyMemory(Lease->Address, Addresses->Address, sizeof(Lease->Address));
+    RtlCopyMemory(Lease->Gateway, Addresses->Gateway, sizeof(Lease->Gateway));
+    RtlCopyMemory(Lease->NameServers[0], Addresses->NameServers[0], sizeof(Lease->NameServers[0]));
+    RtlCopyMemory(Lease->NameServers[1], Addresses->NameServers[1], sizeof(Lease->NameServers[1]));
+    Lease->PrefixLength = Addresses->PrefixLength;
+    Lease->PacketMaximum = (USHORT)min(Addresses->PacketMaximum, QCN_PACKET_LENGTH);
+    KeReleaseSpinLock(&Adapter->Lock, Irql);
 }
 
 /* The modem driver calls this on its thread */
@@ -43,34 +42,15 @@ VOID
 NTAPI
 QcnStateChanged(
     _In_ PVOID Context,
-    _In_ const QCCELL_ADDRESSES *Addresses)
+    _In_ const QCCELL_STATUS *Status,
+    _In_ const QCCELL_IDENTITY *Identity)
 {
-    BOOLEAN Connected = Addresses->Connected && Addresses->PrefixLength && Addresses->PrefixLength <= 32, Was;
     PQCN_ADAPTER Adapter = Context;
-    PQCN_LEASE Lease = &Adapter->Lease;
-    KIRQL Irql;
 
-    KeAcquireSpinLock(&Adapter->Lock, &Irql);
-    Was = Adapter->Connected;
-    Adapter->Connected = FALSE;
-    KeReleaseSpinLock(&Adapter->Lock, Irql);
-    /* The system asks for its address again when the link comes back */
-    if (Was)
-        QcnReportLink(Adapter, FALSE);
-    DPRINT1("qcomcell: %s\n", Connected ? "connected" : "disconnected");
-    if (!Connected)
-        return;
-
-    KeAcquireSpinLock(&Adapter->Lock, &Irql);
-    RtlCopyMemory(Lease->Address, Addresses->Address, sizeof(Lease->Address));
-    RtlCopyMemory(Lease->Gateway, Addresses->Gateway, sizeof(Lease->Gateway));
-    RtlCopyMemory(Lease->NameServers[0], Addresses->NameServers[0], sizeof(Lease->NameServers[0]));
-    RtlCopyMemory(Lease->NameServers[1], Addresses->NameServers[1], sizeof(Lease->NameServers[1]));
-    Lease->PrefixLength = Addresses->PrefixLength;
-    Lease->PacketMaximum = (USHORT)min(Addresses->PacketMaximum, QCN_PACKET_LENGTH);
-    Adapter->Connected = TRUE;
-    KeReleaseSpinLock(&Adapter->Lock, Irql);
-    QcnReportLink(Adapter, TRUE);
+    /* Only this thread changes the last state */
+    if (!RtlEqualMemory(&Status->Data, &Adapter->Broadband.Status.Data, sizeof(Status->Data)))
+        QcnAddressesChanged(Adapter, &Status->Data);
+    QcnBroadbandChanged(Adapter, Status, Identity);
 }
 
 static
@@ -131,6 +111,10 @@ QcnOpenModem(
                 Adapter->Attached = FALSE;
                 Adapter->Modem.InterfaceDereference(Adapter->Modem.Context);
             }
+            else
+            {
+                QcnSendSettings(Adapter);
+            }
         }
         if (!NT_SUCCESS(Status))
         {
@@ -180,6 +164,7 @@ QcnCloseModem(
     if (Adapter->Attached)
     {
         Adapter->Modem.Detach(Adapter->Modem.Context);
+        QcnStopBroadband(Adapter);
         Adapter->Modem.InterfaceDereference(Adapter->Modem.Context);
         ObDereferenceObject(Adapter->ModemFile);
         Adapter->Attached = FALSE;
@@ -211,7 +196,7 @@ QcnSetAttributes(
     General.Header.Revision = NDIS_MINIPORT_ADAPTER_GENERAL_ATTRIBUTES_REVISION_1;
     General.Header.Size = sizeof(General);
     General.MediaType = NdisMedium802_3;
-    General.PhysicalMediumType = NdisPhysicalMedium802_3;
+    General.PhysicalMediumType = NdisPhysicalMediumWirelessWan;
     General.MtuSize = QCN_PACKET_LENGTH;
     General.MaxXmitLinkSpeed = General.MaxRcvLinkSpeed = QCN_LINK_SPEED;
     General.XmitLinkSpeed = General.RcvLinkSpeed = NDIS_LINK_SPEED_UNKNOWN;
@@ -227,7 +212,7 @@ QcnSetAttributes(
     General.AccessType = NET_IF_ACCESS_BROADCAST;
     General.DirectionType = NET_IF_DIRECTION_SENDRECEIVE;
     General.ConnectionType = NET_IF_CONNECTION_DEDICATED;
-    General.IfType = IF_TYPE_ETHERNET_CSMACD;
+    General.IfType = IF_TYPE_WWANPP;
     General.IfConnectorPresent = TRUE;
     General.SupportedOidList = (PVOID)QcnSupportedRequests;
     General.SupportedOidListLength = QcnSupportedRequestsSize;
@@ -260,6 +245,7 @@ QcnInitializeAdapter(
     KeInitializeSpinLock(&Adapter->Lock);
     KeInitializeEvent(&Adapter->OpenDone, NotificationEvent, TRUE);
 
+    QcnStartBroadband(Adapter);
     Status = QcnCreateTraffic(Adapter);
     if (Status == NDIS_STATUS_SUCCESS)
         Status = QcnSetAttributes(Adapter);
@@ -290,7 +276,7 @@ QcnHalt(
     UNREFERENCED_PARAMETER(Action);
     ASSERT(!Adapter->Running);
     QcnCloseModem(Adapter);
-    KeFlushQueuedDpcs();
+    QcnStopBroadband(Adapter);
     QcnDeleteTraffic(Adapter);
     ExFreePoolWithTag(Adapter, QCN_TAG);
 }

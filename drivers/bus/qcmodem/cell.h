@@ -7,13 +7,13 @@
 
 #pragma once
 
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/qccellnet.h>
 
 #define QCM_NETWORK_DATA            0
 #define QCM_NETWORK_VOICE           1           /* The first of those the modem asks for */
 #define QCM_NETWORK_COUNT           8
 #define QCM_NUMBER_DATA             1
-#define QCM_ACCESS_POINT_LENGTH     100
+#define QCM_ACCESS_POINT_LENGTH     QCCELL_ACCESS_POINT_LENGTH
 #define QCM_ERROR_NOT_SENT          0xffff
 #define QCM_FAMILY_IPV4             4
 #define QCM_FAMILY_IPV6             6
@@ -60,6 +60,7 @@ typedef enum _QCM_CELL_SERVICE
     QcmCellRegistration,
     QcmCellMessages,
     QcmCellVoice,
+    QcmCellSim,
     QcmCellFormat,
     QcmCellVoiceState,
     QcmCellPorts,
@@ -70,6 +71,7 @@ typedef struct _QCM_CELL
 {
     /* Set by the owner before QcmModemStart */
     BOOLEAN Enabled;
+    QCCELL_SETTINGS Settings;
 
     ULONG LocalPort;
     ULONG VoiceNetworkPort;
@@ -81,6 +83,13 @@ typedef struct _QCM_CELL
     BOOLEAN FormatSet;
     QCM_NETWORK Networks[QCM_NETWORK_COUNT];
     QCCELL_STATUS Status;
+    QCCELL_IDENTITY Identity;
+    UCHAR ModeSent;
+    BOOLEAN ModeAccepted;
+    /* Questions about the identity that the modem has not answered */
+    ULONG Questions;
+    ULONG QuestionsAt;
+    USHORT QuestionTransactions[8];
     BOOLEAN MessagesOffered;
     ULONG MessagesAt;
 

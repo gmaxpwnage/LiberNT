@@ -36,6 +36,16 @@ const NDIS_OID QcnSupportedRequests[] =
     OID_802_3_CURRENT_ADDRESS,
     OID_802_3_MULTICAST_LIST,
     OID_802_3_MAXIMUM_LIST_SIZE,
+    OID_WWAN_DRIVER_CAPS,
+    OID_WWAN_DEVICE_CAPS,
+    OID_WWAN_READY_INFO,
+    OID_WWAN_RADIO_STATE,
+    OID_WWAN_PIN,
+    OID_WWAN_HOME_PROVIDER,
+    OID_WWAN_REGISTER_STATE,
+    OID_WWAN_PACKET_SERVICE,
+    OID_WWAN_SIGNAL_STATE,
+    OID_WWAN_CONNECT,
 };
 const ULONG QcnSupportedRequestsSize = sizeof(QcnSupportedRequests);
 
@@ -110,7 +120,7 @@ QcnQuery(
         case OID_GEN_MEDIA_IN_USE:
             return QcnAnswerNumber(Request, NdisMedium802_3);
         case OID_GEN_PHYSICAL_MEDIUM:
-            return QcnAnswerNumber(Request, NdisPhysicalMedium802_3);
+            return QcnAnswerNumber(Request, NdisPhysicalMediumWirelessWan);
         case OID_GEN_MAXIMUM_FRAME_SIZE:
             return QcnAnswerNumber(Request, QCN_PACKET_LENGTH);
         case OID_GEN_MAXIMUM_LOOKAHEAD:
@@ -148,8 +158,18 @@ QcnQuery(
             return QcnAnswer(Request, Adapter->Lease.Station, sizeof(Adapter->Lease.Station));
         case OID_802_3_MULTICAST_LIST:
             return NDIS_STATUS_SUCCESS;
+        case OID_WWAN_DRIVER_CAPS:
+        {
+            NDIS_WWAN_DRIVER_CAPS Caps =
+            {
+                { NDIS_OBJECT_TYPE_DEFAULT, NDIS_WWAN_DRIVER_CAPS_REVISION_1, sizeof(Caps) },
+                { WWAN_MAJOR_VERSION_2, WWAN_MINOR_VERSION_0, WWAN_DRIVER_CAPS_NONE }
+            };
+
+            return QcnAnswer(Request, &Caps, sizeof(Caps));
+        }
     }
-    return NDIS_STATUS_NOT_SUPPORTED;
+    return QcnQueryBroadband(Adapter, Request);
 }
 
 static
@@ -186,7 +206,7 @@ QcnSet(
             Request->DATA.SET_INFORMATION.BytesRead = Length;
             return NDIS_STATUS_SUCCESS;
     }
-    return NDIS_STATUS_NOT_SUPPORTED;
+    return QcnSetBroadband(Adapter, Request);
 }
 
 NDIS_STATUS

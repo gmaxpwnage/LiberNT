@@ -796,6 +796,11 @@ QcmCellPoll(
     _In_ ULONG Milliseconds);
 
 VOID
+QcmCellSet(
+    _Inout_ PQCM_LINK Link,
+    _In_ const QCCELL_SETTINGS *Settings);
+
+VOID
 QcmCellStop(
     _Inout_ PQCM_LINK Link);
 

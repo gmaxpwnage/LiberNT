@@ -84,6 +84,7 @@ typedef struct _QCM_DEVICE
     PQCCELL_PACKET_ROUTINE NetworkPacket;
     PVOID NetworkContext;
     BOOLEAN NetworkIsNew;
+    QCCELL_STATUS NetworkStatus;
 
     /* The sound driver. The lock is held while its routine runs. */
     KMUTEX SoundLock;
@@ -95,6 +96,8 @@ typedef struct _QCM_DEVICE
     KSPIN_LOCK CellLock;
     BOOLEAN CellLink;
     QCCELL_STATUS CellStatus;
+    QCCELL_SETTINGS CellSettings;
+    BOOLEAN CellSettingsAreNew;
     ULONG CellRequestNumber;
     QCM_CLIENT_REQUEST CellRequests[QCCELL_REQUEST_CLASSES];
     ULONG FirstMessage;

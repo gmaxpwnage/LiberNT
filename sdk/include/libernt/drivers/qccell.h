@@ -27,7 +27,16 @@
 #define QCCELL_DENIED               3
 #define QCCELL_UNKNOWN              4
 
+#define QCCELL_RADIO_GSM            4
+#define QCCELL_RADIO_UMTS           5
 #define QCCELL_RADIO_LTE            8
+
+#define QCCELL_SIM_UNKNOWN          0
+#define QCCELL_SIM_ABSENT           1
+#define QCCELL_SIM_READY            2
+#define QCCELL_SIM_PIN              3
+#define QCCELL_SIM_PUK              4
+#define QCCELL_SIM_BAD              5
 
 /* States of a call, as the modem numbers them */
 #define QCCELL_CALL_NONE            0
@@ -70,6 +79,13 @@ typedef struct _QCCELL_STATUS
     CHAR Operator[QCCELL_NAME_LENGTH];
     CHAR OwnNumber[QCCELL_NUMBER_LENGTH + 1]; /* As the SIM card has it, empty = not known */
     LONG SignalPower;                   /* dBm, 0 = not known */
+    LONG SignalStrength;                /* dBm of all that is received (RSSI), 0 = not known */
+    ULONG SettingsNumber;               /* The settings that the connection follows */
+    ULONG DataFailures;                 /* Attempts to connect that failed with them */
+    UCHAR Sim;
+    UCHAR SimAttempts;                  /* Attempts left for the PIN or PUK it waits for */
+    UCHAR PacketAttached;
+    UCHAR Failed;
     UCHAR Online;
     UCHAR Roaming;
     UCHAR VoiceReady;                   /* Calls and messages over LTE */
