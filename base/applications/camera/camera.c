@@ -21,9 +21,12 @@
 #define IDS_NO_CAMERA   102
 #define IDS_STOPPED     103
 #define IDS_FORMAT      104
+#define IDS_CAMERA      105
 
 #define ID_FORMAT_FIRST 1000
 #define ID_FORMAT_LAST  1999
+#define ID_CAMERA_FIRST 2000
+#define MAX_CAMERAS     16
 #define WM_APP_FORMATS  (WM_APP + 1)
 #define WM_APP_STATUS   (WM_APP + 2)
 #define CAMERA_RETRY_MS 1000
@@ -52,6 +55,10 @@ static HANDLE CaptureThreadHandle;
 static CAMERA_FORMAT Formats[256];
 static LONG FormatCount;
 static LONG CurrentFormat = -1;
+static volatile LONG RequestedCamera = -1;
+static WCHAR CameraNames[MAX_CAMERAS][128];
+static LONG CameraCount;
+static LONG CurrentCamera;
 
 static BYTE
 ClampByte(int Value)
@@ -305,7 +312,7 @@ PrepareFrameBuffers(const CAMERA_FORMAT *Format, BYTE **Work)
 static BOOL
 StreamFrames(IMFSourceReader *Reader, const CAMERA_FORMAT *Format, IWICImagingFactory *Factory, BYTE *Work)
 {
-    while (!StopRequested && RequestedFormat < 0)
+    while (!StopRequested && RequestedFormat < 0 && RequestedCamera < 0)
     {
         IMFSample *Sample = NULL;
         IMFMediaBuffer *Buffer = NULL;
@@ -341,7 +348,7 @@ RunCamera(IMFMediaSource *Source, IWICImagingFactory *Factory, BYTE **Work)
     FormatCount = 0;
     CurrentFormat = -1;
 
-    while (!StopRequested)
+    while (!StopRequested && RequestedCamera < 0)
     {
         IMFSourceReader *Reader = NULL;
         BOOL Running;
@@ -382,6 +389,23 @@ RunCamera(IMFMediaSource *Source, IWICImagingFactory *Factory, BYTE **Work)
     }
 }
 
+static void
+LoadCameras(IMFActivate **Devices, UINT32 Count)
+{
+    LONG Index;
+
+    EnterCriticalSection(&FrameLock);
+    CameraCount = min(Count, MAX_CAMERAS);
+    for (Index = 0; Index < CameraCount; Index++)
+    {
+        if (FAILED(IMFActivate_GetString(Devices[Index], &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, CameraNames[Index], ARRAYSIZE(CameraNames[Index]), NULL)))
+            LoadStringW(Instance, IDS_TITLE, CameraNames[Index], ARRAYSIZE(CameraNames[Index]));
+    }
+    if (CurrentCamera >= CameraCount)
+        CurrentCamera = 0;
+    LeaveCriticalSection(&FrameLock);
+}
+
 static DWORD WINAPI
 CaptureThread(PVOID Parameter)
 {
@@ -406,10 +430,16 @@ CaptureThread(PVOID Parameter)
         IMFActivate **Devices = NULL;
         IMFMediaSource *Source = NULL;
         UINT32 Count = 0, Index;
+        LONG Wanted = InterlockedExchange(&RequestedCamera, -1);
 
-        if (SUCCEEDED(MFEnumDeviceSources(Attributes, &Devices, &Count)) &&
-            Count != 0 &&
-            SUCCEEDED(IMFActivate_ActivateObject(Devices[0], &IID_IMFMediaSource, (void **)&Source)))
+        if (Wanted >= 0)
+            CurrentCamera = Wanted;
+        if (SUCCEEDED(MFEnumDeviceSources(Attributes, &Devices, &Count)))
+            LoadCameras(Devices, Count);
+        else
+            Count = 0;
+        if (Count != 0 &&
+            SUCCEEDED(IMFActivate_ActivateObject(Devices[CurrentCamera], &IID_IMFMediaSource, (void **)&Source)))
         {
             RunCamera(Source, Factory, &Work);
             IMFMediaSource_Shutdown(Source);
@@ -424,7 +454,7 @@ CaptureThread(PVOID Parameter)
             IMFActivate_Release(Devices[Index]);
         CoTaskMemFree(Devices);
 
-        if (!StopRequested)
+        if (!StopRequested && RequestedCamera < 0)
             Sleep(CAMERA_RETRY_MS);
     }
 
@@ -449,9 +479,10 @@ SubtypeName(const GUID *Subtype)
 }
 
 static void
-BuildFormatMenu(HWND Window)
+BuildMenu(HWND Window)
 {
-    HMENU Bar = CreateMenu();
+    HMENU Bar = CreateMenu(), Old = GetMenu(Window);
+    HMENU Cameras;
     HMENU Popup = CreatePopupMenu();
     WCHAR Title[64];
     LONG Index;
@@ -469,7 +500,21 @@ BuildFormatMenu(HWND Window)
 
     LoadStringW(Instance, IDS_FORMAT, Title, ARRAYSIZE(Title));
     AppendMenuW(Bar, MF_POPUP, (UINT_PTR)Popup, Title);
+
+    EnterCriticalSection(&FrameLock);
+    if (CameraCount > 1)
+    {
+        Cameras = CreatePopupMenu();
+        for (Index = 0; Index < CameraCount; Index++)
+            AppendMenuW(Cameras, MF_STRING | (Index == CurrentCamera ? MF_CHECKED : 0), ID_CAMERA_FIRST + Index, CameraNames[Index]);
+        LoadStringW(Instance, IDS_CAMERA, Title, ARRAYSIZE(Title));
+        AppendMenuW(Bar, MF_POPUP, (UINT_PTR)Cameras, Title);
+    }
+    LeaveCriticalSection(&FrameLock);
+
     SetMenu(Window, Bar);
+    if (Old)
+        DestroyMenu(Old);
 }
 
 static void
@@ -538,7 +583,7 @@ WindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
     switch (Message)
     {
         case WM_APP_FORMATS:
-            BuildFormatMenu(Window);
+            BuildMenu(Window);
             StatusId = 0;
             return 0;
 
@@ -550,6 +595,11 @@ WindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
             if (LOWORD(WParam) >= ID_FORMAT_FIRST && LOWORD(WParam) <= ID_FORMAT_LAST)
             {
                 InterlockedExchange(&RequestedFormat, LOWORD(WParam) - ID_FORMAT_FIRST);
+                return 0;
+            }
+            if (LOWORD(WParam) >= ID_CAMERA_FIRST && LOWORD(WParam) < ID_CAMERA_FIRST + MAX_CAMERAS)
+            {
+                InterlockedExchange(&RequestedCamera, LOWORD(WParam) - ID_CAMERA_FIRST);
                 return 0;
             }
             break;
@@ -585,6 +635,8 @@ wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR CommandLine, int Sh
 
     if (!_wcsnicmp(CommandLine, L"/format:", 8))
         RequestedFormat = _wtol(CommandLine + 8);
+    if (!_wcsnicmp(CommandLine, L"/camera:", 8))
+        RequestedCamera = _wtol(CommandLine + 8);
 
     Instance = hInstance;
     InitializeCriticalSection(&FrameLock);
