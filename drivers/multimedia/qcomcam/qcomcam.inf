@@ -1,0 +1,59 @@
+; PROJECT:     LiberNT Qualcomm Camera Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = Camera
+ClassGUID = {ca3e7ab9-b4c3-4ae6-8251-579ef933890f}
+Provider = %LiberNT%
+DriverVer = 12/27/2026,1.0.0.0
+
+[ClassInstall32.NT]
+AddReg = QcomCam_ClassReg
+
+[QcomCam_ClassReg]
+HKR, , ,    0, %ClassName%
+HKR, , Icon, 0, "-1"
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomCam.DeviceDesc% = QcomCam_Inst,FDT\qcom_sdm670-camss
+
+[QcomCam_Inst.NT]
+Include = ks.inf
+Needs = KS.Registration
+AddReg = QcomCam_MediaCategories
+CopyFiles = QcomCam_CopyFiles
+
+[QcomCam_MediaCategories]
+HKLM,%MediaCategories%\{FB6C4281-0353-11d1-905F-0000C0CC16BA},Name,,%CapturePinName%
+HKLM,%MediaCategories%\{FB6C4281-0353-11d1-905F-0000C0CC16BA},Display,1,00,00,00,00
+
+[QcomCam_CopyFiles]
+qcomcam.sys
+
+[QcomCam_Inst.NT.Services]
+AddService = qcomcam,0x00000002,QcomCam_Service
+
+[QcomCam_Service]
+DisplayName = %QcomCam.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomcam.sys
+LoadOrderGroup = Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+MediaCategories = "SYSTEM\CurrentControlSet\Control\MediaCategories"
+ClassName = "Cameras"
+CapturePinName = "Capture"
+QcomCam.DeviceDesc = "Qualcomm SDM670 cameras"
+QcomCam.ServiceDesc = "Qualcomm Camera Driver"

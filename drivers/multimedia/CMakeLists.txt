@@ -1,3 +1,6 @@
 if((ARCH STREQUAL "arm64") AND APPLE_SILICON_SUPPORT)
     add_subdirectory(appleisp)
 endif()
+if(ARCH STREQUAL "arm64")
+    add_subdirectory(qcomcam)
+endif()
