@@ -588,6 +588,10 @@ QueryDeviceInformation(
             *DriveLetterAllowed = FALSE;
     }
 
+    /* The system runs from this volume and needs a letter for it, whatever another system made of the partition */
+    if (DriveLetterAllowed && (FileObject->DeviceObject->Flags & DO_SYSTEM_BOOT_PARTITION))
+        *DriveLetterAllowed = TRUE;
+
     /* If caller wants to know if this is a FT volume */
     if (IsFT)
     {
