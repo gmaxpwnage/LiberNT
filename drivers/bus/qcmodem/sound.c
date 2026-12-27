@@ -81,6 +81,11 @@
 #define QCM_BIAS_1800_MILLIVOLTS    0x20
 #define QCM_BIAS_RESISTOR           0x43
 #define QCM_BIAS_TEST               0x45
+#define QCM_BIAS_MASTER             0x46
+#define QCM_BIAS_MASTER_ON          0x30
+
+/* For so long after its supply comes on, the microphone gives a loud noise */
+#define QCM_MIC_SETTLE_MILLISECONDS 80
 
 typedef struct _QCM_CHIP_WRITE
 {
@@ -365,6 +370,8 @@ QcmBiasSwitch(
         UCHAR Value;
     } Steps[] =
     {
+        /* Without the master bias the supply gives no voltage, though it says that it is on */
+        { QCM_BIAS_MASTER, QCM_BIAS_MASTER_ON, QCM_BIAS_MASTER_ON },
         { QCM_BIAS_VOLTAGE, 0xf8, QCM_BIAS_1800_MILLIVOLTS }, { QCM_BIAS_TEST, 0x02, 0x02 }, { QCM_BIAS_RESISTOR, 0x80, 0x80 },
         { QCM_BIAS_ENABLE, 0x45, 0x04 }, { QCM_BIAS_ENABLE, QCM_BIAS_ON, QCM_BIAS_ON }, { QCM_BIAS_RESISTOR, 0x40, 0x40 },
     };
@@ -375,7 +382,8 @@ QcmBiasSwitch(
     if (!On)
     {
         QcmPowerChange(Sound->BiasRead, Sound->BiasWrite, QCM_BIAS_ENABLE, QCM_BIAS_ON, 0);
-        return QcmPowerChange(Sound->BiasRead, Sound->BiasWrite, QCM_BIAS_RESISTOR, 0xc0, 0x40);
+        QcmPowerChange(Sound->BiasRead, Sound->BiasWrite, QCM_BIAS_RESISTOR, 0xc0, 0x40);
+        return QcmPowerChange(Sound->BiasRead, Sound->BiasWrite, QCM_BIAS_MASTER, QCM_BIAS_MASTER_ON, 0);
     }
     for (Index = 0; Index < RTL_NUMBER_OF(Supplies) && NT_SUCCESS(Status); ++Index)
     {
@@ -507,12 +515,12 @@ QcmSoundSwitch(
             Status = QcmChipWrite(Bus, QCM_CHIP_MICROPHONE, QCM_MIC_POWER, QCM_MIC_POWER_ON);
         if (NT_SUCCESS(Status))
             Status = QcmChipWrite(Bus, QCM_CHIP_MICROPHONE, QCM_MIC_CLOCKS, QCM_MIC_CLOCKS_ON);
-        /* Without its clock, the volume register takes no value */
-        QcmSleep(1);
-        if (NT_SUCCESS(Status))
-            Status = QcmChipWrite(Bus, QCM_CHIP_MICROPHONE, QCM_MIC_VOLUME, QCM_MIC_VOLUME_ON);
         if (NT_SUCCESS(Status))
             Status = QcmAmpOn(Bus, QCM_CHIP_EARPIECE);
+        /* This also gives the converter its clock, without which the volume register takes no value */
+        QcmSleep(QCM_MIC_SETTLE_MILLISECONDS);
+        if (NT_SUCCESS(Status))
+            Status = QcmChipWrite(Bus, QCM_CHIP_MICROPHONE, QCM_MIC_VOLUME, QCM_MIC_VOLUME_ON);
     }
     else
     {

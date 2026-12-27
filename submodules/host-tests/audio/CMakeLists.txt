@@ -26,3 +26,4 @@ host_c_test(NAME audio.hdaudbus_control_memory SOURCE t_hdaudbus_control_memory.
 host_c_test(NAME audio.portcls_queued_start SOURCE t_portcls_queued_start.cpp COMPONENT portcls)
 host_c_test(NAME audio.qcomaudio SOURCE t_qcomaudio.c LIBS m)
 host_c_test(NAME audio.qcmodem_playback SOURCE t_qcmodem_playback.c)
+host_c_test(NAME audio.qcmodem_microphone SOURCE t_qcmodem_microphone.c)
