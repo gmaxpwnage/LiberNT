@@ -74,6 +74,23 @@ SdBusHardwareInitializeController(
 }
 
 VOID
+SdBusHardwareAnswerPowerRequests(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_HARDWARE_EXTENSION HardwareExtension;
+
+    HardwareExtension = FdoExtension->HardwareExtension;
+    if (HardwareExtension == NULL ||
+        HardwareExtension->Ops == NULL ||
+        HardwareExtension->Ops->AnswerPowerRequests == NULL)
+    {
+        return;
+    }
+
+    HardwareExtension->Ops->AnswerPowerRequests(FdoExtension);
+}
+
+VOID
 SdBusHardwareSelectPins(
     _In_ PFDO_EXTENSION FdoExtension,
     _In_ BOOLEAN MmcTiming)
@@ -970,6 +987,7 @@ SdBusHardwareAttach(
 {
     static const PCWSTR SpacemitK1Ids[] = { L"spacemit_k1-x-sdhci" };
     static const PCWSTR StarfiveJh7110Ids[] = { L"starfive_jh7110-mmc" };
+    static const PCWSTR QcomSdm670Ids[] = { L"qcom_sdm670-sdhci" };
     static const PCWSTR Bcm2835SdHostIds[] = { L"BCM2855", L"brcm_bcm2835-sdhost" };
     static const PCWSTR BrcmstbIds[] = { L"BRCM5D12", L"80860F16" };
     static const PCWSTR Bcm2711Emmc2Ids[] = { L"BRCME88C" };
@@ -1029,6 +1047,11 @@ SdBusHardwareAttach(
     if (SdBusDeviceMatchesAnyId(Pdo, StarfiveJh7110Ids, RTL_NUMBER_OF(StarfiveJh7110Ids)))
     {
         return SdBusJh7110Attach(FdoExtension);
+    }
+
+    if (SdBusDeviceMatchesAnyId(Pdo, QcomSdm670Ids, RTL_NUMBER_OF(QcomSdm670Ids)))
+    {
+        return SdBusQcomAttach(FdoExtension);
     }
 
     if (SdBusDeviceMatchesAnyId(Pdo, Bcm2835SdHostIds, RTL_NUMBER_OF(Bcm2835SdHostIds)))

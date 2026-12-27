@@ -249,6 +249,7 @@ typedef struct _SD_SCR {
 #define STATUS_SD_RETRY_NO_UHS          ((NTSTATUS)0xE004000EL)
 
 #define EMMC_EXT_CSD_CMDQ_MODE_EN          15
+#define EMMC_EXT_CSD_FLUSH_CACHE           32
 #define EMMC_EXT_CSD_CACHE_CTRL            33
 #define EMMC_EXT_CSD_PARTITION_CONFIG      179
 #define EMMC_EXT_CSD_ERASE_GROUP_DEF       175

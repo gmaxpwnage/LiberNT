@@ -405,6 +405,7 @@ SdBusPowerUpBus(
 
     Delay.QuadPart = -(LONGLONG)SD_POWER_UP_DELAY_MS * 10000;
     KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    SdBusHardwareAnswerPowerRequests(FdoExtension);
 
     /* Set initial clock to 400 kHz for identification mode */
     if (FdoExtension->MaxClockFrequency > 0)
@@ -567,6 +568,7 @@ SdBusInitializeController(
             DPRINT1("SDHCI: Software reset timed out\n");
             return STATUS_IO_TIMEOUT;
         }
+        SdBusHardwareAnswerPowerRequests(FdoExtension);
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     }
 
@@ -969,8 +971,8 @@ SdBusFdoStartDevice(
         ULONG SettleWait = 100;
         LARGE_INTEGER SettleDelay;
 
-        /* The SDHost has no present-state register; its boot SD card is always treated as inserted */
-        if (FdoExtension->HostType == SdBusHostSdhci)
+        /* The SDHost has no present-state register; its boot SD card is always treated as inserted, as is a soldered chip */
+        if (FdoExtension->HostType == SdBusHostSdhci && !FdoExtension->NonRemovable)
         {
             do
             {

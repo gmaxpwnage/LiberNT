@@ -27,6 +27,8 @@ typedef struct _SDBUS_HARDWARE_OPS
     ULONG (*GetBaseClock)(_In_ PFDO_EXTENSION FdoExtension);
     NTSTATUS (*SetHs400EnhancedStrobe)(_In_ PFDO_EXTENSION FdoExtension,
                                        _In_ BOOLEAN Enable);
+    /* For a host that waits for an answer when a reset or the power control register changes the bus power */
+    VOID (*AnswerPowerRequests)(_In_ PFDO_EXTENSION FdoExtension);
 } SDBUS_HARDWARE_OPS, *PSDBUS_HARDWARE_OPS;
 
 typedef struct _SDBUS_HARDWARE_EXTENSION
@@ -52,6 +54,10 @@ SdBusHardwareRelease(
 
 VOID
 SdBusHardwareInitializeController(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+SdBusHardwareAnswerPowerRequests(
     _In_ PFDO_EXTENSION FdoExtension);
 
 VOID
@@ -92,6 +98,10 @@ SdBusK1xAttach(
 
 NTSTATUS
 SdBusJh7110Attach(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+NTSTATUS
+SdBusQcomAttach(
     _In_ PFDO_EXTENSION FdoExtension);
 
 #endif /* _SDBUS_HARDWARE_H_ */

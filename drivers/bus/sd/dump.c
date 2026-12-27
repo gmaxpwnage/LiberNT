@@ -298,6 +298,8 @@ SdDumpWrite(
     BlockCount = Length / Dump->BytesPerSector;
     if ((FirstBlock >= Dump->TotalSectors) || (BlockCount > Dump->TotalSectors - FirstBlock))
         return STATUS_END_OF_MEDIA;
+    if (!SdBusWriteFenceAllows(Dump->Fdo, FirstBlock, BlockCount))
+        return STATUS_MEDIA_WRITE_PROTECTED;
 
     Status = SdDumpWriteBlocks(Dump, FirstBlock, BlockCount, Buffer);
     if (!NT_SUCCESS(Status))
@@ -339,6 +341,9 @@ SdBusGetDumpInterface(
 
     /* TODO: crash-time path for the BCM2835 SDHost and DesignWare hosts */
     if (Fdo->HostType != SdBusHostSdhci)
+        return STATUS_NOT_SUPPORTED;
+    /* TODO: the crash-time path writes through the data port only */
+    if (Fdo->NoDataPort)
         return STATUS_NOT_SUPPORTED;
 
     if ((Pdo->CardType == SdCardTypeSdio) || (Pdo->TotalSectors == 0))

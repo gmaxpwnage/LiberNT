@@ -1341,6 +1341,12 @@ SdBusSendSdhciCommand(
         }
     }
 
+    if (HasData && FdoExtension->NoDataPort && !SdBusTransferPathUsesDma(TransferPath))
+    {
+        ASSERT(ActiveScatterGatherList == NULL);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     if (SdBusTransferPathUsesBounce(TransferPath))
     {
         DataBuffer = MmGetSystemAddressForMdlSafe(Mdl, NormalPagePriority);
@@ -3381,6 +3387,105 @@ SdBusHandleEmmcSanitize(
     return SdBusEmmcSanitize(PdoExtension->FdoExtension, PdoExtension);
 }
 
+/* TRUE if there is no fence or the sectors lie in one writable range */
+BOOLEAN
+SdBusWriteFenceAllows(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONGLONG FirstSector,
+    _In_ ULONGLONG SectorCount)
+{
+    ULONG Index;
+
+    if (!FdoExtension->WriteFence)
+        return TRUE;
+    ASSERT(FdoExtension->WriteRangeCount <= SDBUS_MAX_WRITE_RANGES);
+    if (SectorCount == 0)
+        return FALSE;
+    for (Index = 0; Index < FdoExtension->WriteRangeCount; Index++)
+    {
+        PSDBUS_WRITE_RANGE Range = &FdoExtension->WriteRanges[Index];
+
+        if (FirstSector >= Range->FirstSector &&
+            FirstSector - Range->FirstSector < Range->SectorCount &&
+            SectorCount <= Range->SectorCount - (FirstSector - Range->FirstSector))
+        {
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+/* Requests of other drivers that could change the card outside of the writable ranges do not pass the fence */
+static BOOLEAN
+SdBusRequestPassesWriteFence(
+    _In_ PPDO_EXTENSION PdoExtension,
+    _In_ PSDBUS_REQUEST_PACKET Packet)
+{
+    PFDO_EXTENSION FdoExtension = PdoExtension->FdoExtension;
+    PSDCMD_DESCRIPTOR CmdDesc;
+
+    if (!FdoExtension->WriteFence)
+        return TRUE;
+
+    switch (Packet->RequestFunction)
+    {
+        case SDRF_GET_PROPERTY:
+        case SDRF_SET_PROPERTY:
+        case SDRF_MMC_SOFT_RESET:
+            return TRUE;
+
+        case SDRF_DEVICE_COMMAND:
+            CmdDesc = &Packet->Parameters.DeviceCommand.CmdDesc;
+            if (CmdDesc->CmdClass != SDCC_STANDARD)
+                return FALSE;
+            switch (CmdDesc->Cmd)
+            {
+                case SDCMD_SELECT_CARD:
+                case SDCMD_SEND_IF_COND: /* SEND_EXT_CSD of an eMMC */
+                case SDCMD_SEND_CSD:
+                case SDCMD_SEND_CID:
+                case SDCMD_STOP_TRANSMISSION:
+                case SDCMD_SEND_STATUS:
+                case SDCMD_SET_BLOCKLEN:
+                case SDCMD_READ_SINGLE_BLOCK:
+                case SDCMD_READ_MULTIPLE_BLOCK:
+                    return CmdDesc->TransferDirection != SDTD_WRITE ||
+                           Packet->Parameters.DeviceCommand.Length == 0;
+
+                case SDCMD_WRITE_BLOCK:
+                case SDCMD_WRITE_MULTIPLE_BLOCK:
+                    /* A command sequence keeps the hardware partition that is selected, which can be a boot partition */
+                    return !(Packet->Flags & SDRP_FLAG_APPEND_CMD_SEQ) &&
+                           PdoExtension->HighCapacity &&
+                           Packet->Parameters.DeviceCommand.Length % SD_DEFAULT_BLOCK_SIZE == 0 &&
+                           SdBusWriteFenceAllows(FdoExtension,
+                                                 Packet->Parameters.DeviceCommand.Argument,
+                                                 Packet->Parameters.DeviceCommand.Length / SD_DEFAULT_BLOCK_SIZE);
+
+                default:
+                    return FALSE;
+            }
+
+        case SDRF_ERASE_COMMAND:
+            return Packet->Parameters.EraseCommand.StartBlock <= Packet->Parameters.EraseCommand.EndBlock &&
+                   SdBusWriteFenceAllows(FdoExtension,
+                                         Packet->Parameters.EraseCommand.StartBlock,
+                                         (ULONGLONG)Packet->Parameters.EraseCommand.EndBlock -
+                                             Packet->Parameters.EraseCommand.StartBlock + 1);
+
+        case SDRF_EMMC_SWITCH:
+            /* Some of the other settings can be written only once */
+            return Packet->Parameters.EmmcSwitch.Index == EMMC_EXT_CSD_FLUSH_CACHE ||
+                   Packet->Parameters.EmmcSwitch.Index == EMMC_EXT_CSD_CACHE_CTRL;
+
+        case SDRF_EMMC_SELECT_PARTITION:
+            return Packet->Parameters.EmmcSelectPartition.PartitionId == EMMC_PARTITION_USER;
+
+        default:
+            return FALSE;
+    }
+}
+
 /**
  * @brief Main SD bus request dispatcher.
  *
@@ -3443,6 +3548,12 @@ SdBusHandleRequest(
     if (SdBusIsCachedGetRequest(RequestPacket))
     {
         return SdBusHandleGetProperty(PdoExtension, RequestPacket);
+    }
+
+    if (!SdBusRequestPassesWriteFence(PdoExtension, RequestPacket))
+    {
+        DPRINT("SdBusHandleRequest: function %d stopped at the write fence\n", RequestPacket->RequestFunction);
+        return STATUS_MEDIA_WRITE_PROTECTED;
     }
 
     /*

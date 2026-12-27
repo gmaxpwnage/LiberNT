@@ -221,8 +221,9 @@ SdBusEnumerateInsertedCard(
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
     }
 
-    /* The BCM2835 SDHost has no present-state register; its boot card is always inserted */
-    if (FdoExtension->HostType == SdBusHostSdhci)
+    /* The BCM2835 SDHost has no present-state register; its boot card is always inserted.
+       The present state of a host with a soldered chip can stay empty. */
+    if (FdoExtension->HostType == SdBusHostSdhci && !FdoExtension->NonRemovable)
     {
         PresentState = SdBusReadReg32(FdoExtension, SDHCI_PRESENT_STATE);
         if (!(PresentState & SDHCI_PS_CARD_INSERTED))

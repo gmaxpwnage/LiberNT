@@ -30,3 +30,10 @@ add_executable(sdbus_amd_emmc t_amd_emmc.c ${CMAKE_CURRENT_BINARY_DIR}/sdbus_amd
 target_compile_options(sdbus_amd_emmc PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(sdbus_amd_emmc PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/sdk/include)
 add_test(NAME sdbus.amd_emmc COMMAND sdbus_amd_emmc)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_write_fence_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/sd/request.c
+    FUNCTIONS SdBusWriteFenceAllows SdBusRequestPassesWriteFence)
+add_executable(sdbus_write_fence t_write_fence.c ${CMAKE_CURRENT_BINARY_DIR}/sdbus_write_fence_code.h)
+target_compile_options(sdbus_write_fence PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
+target_include_directories(sdbus_write_fence PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME sdbus.write_fence COMMAND sdbus_write_fence)

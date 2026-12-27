@@ -513,6 +513,55 @@ SdBusReadDataPio(
     return STATUS_SUCCESS;
 }
 
+#define SDBUS_SMALL_READ_OFFSET (PAGE_SIZE - SD_DEFAULT_BLOCK_SIZE)
+
+/* The end of the uncached descriptor table takes the data: one descriptor is enough here, and no request runs meanwhile */
+static VOID
+SdBusPrepareSmallDmaRead(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG Length)
+{
+    PSDHCI_ADMA2_DESCRIPTOR_32 Descriptor = FdoExtension->Adma2Table;
+    UCHAR HostControl;
+
+    ASSERT(FdoExtension->Adma2TableFromAdapter && !FdoExtension->Adma2Use64);
+    ASSERT(FdoExtension->Adma2MaxDescriptors * sizeof(*Descriptor) >= PAGE_SIZE);
+    ASSERT(Length != 0 && Length <= SD_DEFAULT_BLOCK_SIZE);
+
+    Descriptor->Attributes = SDHCI_ADMA2_VALID | SDHCI_ADMA2_END | SDHCI_ADMA2_ACT_TRAN;
+    Descriptor->Length = (USHORT)Length;
+    Descriptor->Address = FdoExtension->Adma2TablePhysical.LowPart + SDBUS_SMALL_READ_OFFSET;
+    KeMemoryBarrier();
+
+    HostControl = SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL) & ~SDHCI_HC_DMA_SELECT_MASK;
+    SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostControl | SDHCI_HC_DMA_SELECT_ADMA2);
+    SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_LOW, FdoExtension->Adma2TablePhysical.LowPart);
+    SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH, 0);
+}
+
+static NTSTATUS
+SdBusFinishSmallDmaRead(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Out_writes_bytes_(Length) PVOID Buffer,
+    _In_ ULONG Length)
+{
+    ULONG Bits;
+    NTSTATUS Status;
+
+    Status = SdBusWaitForInterrupt(FdoExtension, SDHCI_INT_XFER_COMPLETE, SDHCI_INT_DATA_ERROR_MASK,
+                                   SD_DATA_TIMEOUT_MS, &Bits);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("SdBusFinishSmallDmaRead: status 0x%08lx, interrupts %08lx, ADMA error %02x\n",
+                Status, Bits, SdBusReadReg8(FdoExtension, SDHCI_ADMA_ERROR_STATUS));
+        (void)SdBusResetHost(FdoExtension, SDHCI_RESET_DATA);
+        return Status == STATUS_IO_DEVICE_ERROR ? SdBusInterruptErrorToStatus(Bits) : Status;
+    }
+    KeMemoryBarrier();
+    RtlCopyMemory(Buffer, (PUCHAR)FdoExtension->Adma2Table + SDBUS_SMALL_READ_OFFSET, Length);
+    return STATUS_SUCCESS;
+}
+
 /**
  * @brief Issue a data-bearing read command via PIO during card enumeration.
  *
@@ -595,6 +644,12 @@ SdBusSendDataReadCommand(
         return Status;
     }
 
+    if (FdoExtension->NoDataPort &&
+        (!FdoExtension->Adma2TableFromAdapter || DataLength > SD_DEFAULT_BLOCK_SIZE))
+    {
+        return STATUS_NOT_SUPPORTED;
+    }
+
     /* Wait for DATA_INHIBIT to clear (hardware readiness) */
     Timeout = SD_CMD_TIMEOUT_MS * 100;
     while (Timeout > 0)
@@ -618,6 +673,9 @@ SdBusSendDataReadCommand(
     KeClearEvent(&FdoExtension->CommandEvent);
     SdBusWriteReg32(FdoExtension, SDHCI_INT_STATUS, SDHCI_INT_ALL_MASK);
 
+    if (FdoExtension->NoDataPort)
+        SdBusPrepareSmallDmaRead(FdoExtension, DataLength);
+
     /* Set block size and count */
     SdBusWriteReg32(FdoExtension, SDHCI_BLOCK_SIZE,
                     (1UL << 16) | (DataLength & SDHCI_BLOCK_SIZE_MASK));
@@ -629,6 +687,7 @@ SdBusSendDataReadCommand(
     SdBusWriteReg32(FdoExtension, SDHCI_TRANSFER_MODE,
                     ((ULONG)SDHCI_MAKE_CMD(CommandIndex,
                                            CommandFlags | SDHCI_CMD_DATA_PRESENT) << 16) |
+                    (FdoExtension->NoDataPort ? SDHCI_TRNS_DMA_ENABLE | SDHCI_TRNS_BLK_CNT_ENABLE : 0) |
                     SDHCI_TRNS_DATA_DIR_READ);
 
     /* Wait for command complete via interrupt */
@@ -663,6 +722,9 @@ SdBusSendDataReadCommand(
         (void)SdBusResetHost(FdoExtension, SDHCI_RESET_DATA);
         return Status;
     }
+
+    if (FdoExtension->NoDataPort)
+        return SdBusFinishSmallDmaRead(FdoExtension, DataBuffer, DataLength);
 
     /* Now read the data via PIO */
     Status = SdBusReadDataPio(FdoExtension, DataBuffer, DataLength);
@@ -2241,7 +2303,7 @@ SdBusEnumerateCard(
         }
 
         default:
-            PdoExtension->WriteProtected = FALSE;
+            PdoExtension->WriteProtected = FdoExtension->WriteFence && FdoExtension->WriteRangeCount == 0;
             break;
     }
 

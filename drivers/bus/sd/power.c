@@ -225,6 +225,7 @@ SdBusRestoreControllerState(
             break;
         }
 
+        SdBusHardwareAnswerPowerRequests(FdoExtension);
         KeDelayExecutionThread(KernelMode, FALSE, &Delay);
         Timeout--;
     }
@@ -256,6 +257,8 @@ SdBusRestoreControllerState(
         return STATUS_SD_BUS_POWER_ERROR;
     }
     SdBusWriteReg8(FdoExtension, SDHCI_POWER_CONTROL, PowerControl);
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    SdBusHardwareAnswerPowerRequests(FdoExtension);
 
     if (FdoExtension->MaxClockFrequency > 0)
     {

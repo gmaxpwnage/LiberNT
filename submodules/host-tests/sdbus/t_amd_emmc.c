@@ -143,6 +143,7 @@ static BOOLEAN IsEqualGUID(const GUID *A, const GUID *B) { return memcmp(A, B, s
 static VOID SdBusGl9755ApplyPlatformConfig(PFDO_EXTENSION Fdo) { (void)Fdo; }
 static NTSTATUS SdBusK1xAttach(PFDO_EXTENSION Fdo) { (void)Fdo; return STATUS_SUCCESS; }
 static NTSTATUS SdBusJh7110Attach(PFDO_EXTENSION Fdo) { (void)Fdo; return STATUS_SUCCESS; }
+static NTSTATUS SdBusQcomAttach(PFDO_EXTENSION Fdo) { (void)Fdo; return STATUS_SUCCESS; }
 static NTSTATUS SdBusBrcmDsmProbe(PFDO_EXTENSION Fdo, PULONG Modes) { (void)Fdo; *Modes = 0; return STATUS_NOT_SUPPORTED; }
 
 #include "sdbus_amd_emmc_code.h"

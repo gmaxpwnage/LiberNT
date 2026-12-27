@@ -62,6 +62,8 @@ static void SdBusWriteReg16(PFDO_EXTENSION Fdo, USHORT Register, USHORT Value)
     }
 }
 
+static void SdBusHardwareAnswerPowerRequests(PFDO_EXTENSION Fdo) { (void)Fdo; }
+
 static USHORT SdBusReadReg16(PFDO_EXTENSION Fdo, USHORT Register)
 {
     USHORT Value = ClockRegister;

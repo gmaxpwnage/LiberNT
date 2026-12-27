@@ -59,6 +59,14 @@ typedef struct _SDBUS_COMMON_EXTENSION {
     ULONG GuestAssignedPathCount;
 } SDBUS_COMMON_EXTENSION, *PSDBUS_COMMON_EXTENSION;
 
+#define SDBUS_MAX_WRITE_RANGES 8
+
+typedef struct _SDBUS_WRITE_RANGE
+{
+    ULONGLONG FirstSector;
+    ULONGLONG SectorCount;
+} SDBUS_WRITE_RANGE, *PSDBUS_WRITE_RANGE;
+
 /**
  * @brief FDO device extension for the SD host controller.
  */
@@ -92,6 +100,11 @@ typedef struct _FDO_EXTENSION {
     PVOID DwMmcDescriptors;
     PHYSICAL_ADDRESS DwMmcDescriptorsLogical;
     ULONG DwMmcDescriptorsLength;
+
+    /* With a fence, writes only reach the listed sectors of an eMMC's user area */
+    BOOLEAN WriteFence;
+    ULONG WriteRangeCount;
+    SDBUS_WRITE_RANGE WriteRanges[SDBUS_MAX_WRITE_RANGES];
 
     /* Optional hardware-specific controller extension */
     PVOID HardwareExtension;
@@ -150,6 +163,9 @@ typedef struct _FDO_EXTENSION {
     BOOLEAN Adma2ViaAdapter;
     BOOLEAN Adma2NoZeroLengthDescriptor;
     BOOLEAN Adma2TableFromAdapter;
+
+    /* The buffer data port does not work, all data goes through ADMA2 */
+    BOOLEAN NoDataPort;
     BOOLEAN Gl9755Pll;
     BUS_INTERFACE_STANDARD Gl9755Bus;
 
@@ -572,6 +588,12 @@ SdBusCardDetectDpc(
  *
  * @return STATUS_SUCCESS on success, or an NTSTATUS error code.
  */
+BOOLEAN
+SdBusWriteFenceAllows(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONGLONG FirstSector,
+    _In_ ULONGLONG SectorCount);
+
 NTSTATUS
 SdBusHandleRequest(
     _In_ PPDO_EXTENSION PdoExtension,
