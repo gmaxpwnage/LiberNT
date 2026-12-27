@@ -37,6 +37,8 @@ static ULONG Version, Owner[ARB_MAX_CHANNELS], Map[ARB_MAX_CHANNELS];
 static ULONG Mappings, InInterrupt, Interrupts, Torn, BeatChanges, WordReads, PlugAt, Accesses;
 static BOOLEAN OtherPhone;
 static ULONG PowerOffs, ShutdownNotices, InterfaceOn;
+/* Commands that end with this status and do nothing */
+static ULONG Lost, LostStatus, Commands;
 static BOOLEAN Dead, NoBatteryNode, FailConnect, FailClass, NeverReady;
 static struct { PUCHAR Va; ULONG64 Base; SIZE_T Size; } Mapped[16];
 
@@ -361,6 +363,16 @@ static VOID ChipWrite(MODEL_BLOCK *Block, UCHAR Register, UCHAR Value)
     }
 }
 
+static BOOLEAN LoseCommand(ULONG *Status)
+{
+    Commands++;
+    if (!Lost)
+        return FALSE;
+    Lost--;
+    *Status = LostStatus;
+    return TRUE;
+}
+
 static VOID ModelWrite(volatile ULONG *Register, ULONG Value)
 {
     ULONG64 Address = Physical(Register);
@@ -373,6 +385,8 @@ static VOID ModelWrite(volatile ULONG *Register, ULONG Value)
         {
             if ((Value >> 27) != 1 || (Value & 0xF) > 3 || InInterrupt)
                 HostFail("bad read command %x", Value);
+            if (LoseCommand(&Block->ReadStatus))
+                return;
             Block->ReadStatus = Dead ? 3 : 1;
             ChipRead(Block, (UCHAR)(Value >> 4), (Value & 0xF) + 1);
         }
@@ -387,6 +401,8 @@ static VOID ModelWrite(volatile ULONG *Register, ULONG Value)
             case 0x000:
                 if ((Value >> 27) != 0 || (Value & 0xF) || InInterrupt)
                     HostFail("bad write command %x", Value);
+                if (LoseCommand(&Block->WriteStatus))
+                    return;
                 Block->WriteStatus = Dead ? 3 : 1;
                 if (!Dead)
                     ChipWrite(Block, (UCHAR)(Value >> 4), (UCHAR)Block->WriteData);
@@ -926,6 +942,31 @@ static VOID TestBadReads(VOID)
     Remove();
 }
 
+static VOID TestLostCommands(VOID)
+{
+    MODEL_BLOCK *Block = &Model[BlockInfo];
+    QCOM_SPMI_BLOCK Access = { 0 };
+    UCHAR Value;
+
+    Boot();
+    Start();
+    Access = Ext->Blocks[BlockInfo];
+    Block->Register[0x07] = 0;
+    LostStatus = 9;
+    Lost = 3;
+    Commands = 0;
+    HOST_CHECK(QcomSpmiRead(&Access, 0x07, &Value, 1) == STATUS_SUCCESS && Value == 0 && Commands == 4);
+    Lost = 4;
+    Commands = 0;
+    HOST_CHECK(QcomSpmiRead(&Access, 0x07, &Value, 1) == STATUS_IO_DEVICE_ERROR && Commands == 4 && !Lost);
+    /* Another processor owns it: asking again changes nothing */
+    LostStatus = 5;
+    Lost = 1;
+    Commands = 0;
+    HOST_CHECK(QcomSpmiRead(&Access, 0x07, &Value, 1) == STATUS_IO_DEVICE_ERROR && Commands == 1);
+    Remove();
+}
+
 static VOID TestInterrupts(VOID)
 {
     ULONG At, Before;
@@ -1309,6 +1350,7 @@ int main(void)
     TestReport();
     TestHistory();
     TestBadReads();
+    TestLostCommands();
     TestInterrupts();
     TestRefusals();
     TestRequests();

@@ -38,6 +38,8 @@
 #define CHANNEL_INTERRUPT_STATUS    0x104
 #define CHANNEL_INTERRUPT_CLEAR     0x108
 #define CHANNEL_STATUS_DONE         1
+#define CHANNEL_STATUS_DENIED       4
+#define CHANNEL_ATTEMPTS            4
 #define CHANNEL_READ_COMMAND        (1UL << 27)
 #define CHANNEL_REGISTER(r)         ((ULONG)(r) << 4)
 #define CHANNEL_RETRIES             1000
@@ -164,21 +166,48 @@ QcomSpmiUnmapBlock(
 
 static
 NTSTATUS
-QcomSpmiCommand(
+QcomSpmiAttempt(
     _In_ PUCHAR Channel,
-    _In_ ULONG Command)
+    _In_ ULONG Command,
+    _Out_ PULONG Result)
 {
     ULONG Retry, Status;
 
+    *Result = 0;
     WRITE_REGISTER_ULONG((PULONG)(Channel + CHANNEL_COMMAND), Command);
     for (Retry = 0; Retry < CHANNEL_RETRIES; ++Retry)
     {
         Status = READ_REGISTER_ULONG((PULONG)(Channel + CHANNEL_STATUS));
         if (Status)
+        {
+            *Result = Status;
             return Status == CHANNEL_STATUS_DONE ? STATUS_SUCCESS : STATUS_IO_DEVICE_ERROR;
+        }
         KeStallExecutionProcessor(1);
     }
     return STATUS_IO_TIMEOUT;
+}
+
+/* The arbiter can drop a command while other drivers and processors use the bus, and every command here can be repeated */
+static
+NTSTATUS
+QcomSpmiCommand(
+    _In_ PUCHAR Channel,
+    _In_ ULONG Command)
+{
+    ULONG Attempt, Result;
+    NTSTATUS Status;
+
+    for (Attempt = 1; ; ++Attempt)
+    {
+        Status = QcomSpmiAttempt(Channel, Command, &Result);
+        if (NT_SUCCESS(Status))
+            return Status;
+        DPRINT1("qcomspmi: command %lx ended with %lx, attempt %lu\n", Command, Result, Attempt);
+        if (Status == STATUS_IO_TIMEOUT || (Result & CHANNEL_STATUS_DENIED) || Attempt == CHANNEL_ATTEMPTS)
+            return Status;
+        KeStallExecutionProcessor(20);
+    }
 }
 
 NTSTATUS
