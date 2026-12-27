@@ -442,6 +442,14 @@ PopQuerySystemCoolingMode(VOID);
 
 BOOLEAN
 NTAPI
+PopReadPowerSettingFor(
+    _In_ LPCGUID Setting,
+    _In_ SYSTEM_POWER_CONDITION PowerCondition,
+    _Out_writes_bytes_(Length) PVOID Value,
+    _In_ ULONG Length);
+
+BOOLEAN
+NTAPI
 PopReadPowerSetting(
     _In_ LPCGUID Setting,
     _Out_writes_bytes_(Length) PVOID Value,

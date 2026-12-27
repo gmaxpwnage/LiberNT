@@ -177,12 +177,26 @@ static const POWRPROF_PROCESSOR_DEFAULT PowrProfEnergySaverDefaults[] =
     {&GUID_ENERGY_SAVER_BRIGHTNESS, {{70, 70}, {100, 100}, {100, 100}}}
 };
 
+/* What powercfg /q shows for the balanced plan on Windows 11. TODO: values of the other plans, which are assumed equal */
+static const GUID PowrProfBatteryReserveLevel = {0xf3c5027d, 0xcd16, 0x4930, {0xaa, 0x6b, 0x90, 0xdb, 0x84, 0x4a, 0x8f, 0x00}};
+static const POWRPROF_PROCESSOR_DEFAULT PowrProfBatteryDefaults[] =
+{
+    {&GUID_BATTERY_DISCHARGE_FLAGS_0, {{1, 1}, {1, 1}, {1, 1}}},
+    {&GUID_BATTERY_DISCHARGE_ACTION_0, {{2, 2}, {2, 2}, {2, 2}}},
+    {&GUID_BATTERY_DISCHARGE_LEVEL_1, {{10, 10}, {10, 10}, {10, 10}}},
+    {&GUID_BATTERY_DISCHARGE_LEVEL_0, {{5, 5}, {5, 5}, {5, 5}}},
+    {&GUID_BATTERY_DISCHARGE_FLAGS_1, {{1, 1}, {1, 1}, {1, 1}}},
+    {&GUID_BATTERY_DISCHARGE_ACTION_1, {{0, 0}, {0, 0}, {0, 0}}},
+    {&PowrProfBatteryReserveLevel, {{7, 7}, {7, 7}, {7, 7}}}
+};
+
 static const POWRPROF_SETTING_INFO PowrProfSubgroups[] =
 {
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, NULL, L"Processor power management", L"Settings that control the power management of the processor."},
     {&PowrProfVideoSubgroup, NULL, L"Display", L"Display settings."},
     {&PowrProfSleepSubgroup, NULL, L"Sleep", L"Sleep settings."},
-    {&PowrProfDiskSubgroup, NULL, L"Hard disk", L"Hard disk settings."}
+    {&PowrProfDiskSubgroup, NULL, L"Hard disk", L"Hard disk settings."},
+    {&GUID_BATTERY_SUBGROUP, NULL, L"Battery", L"Battery settings."}
 };
 
 static const POWRPROF_SETTING_INFO PowrProfSettings[] =
@@ -195,7 +209,14 @@ static const POWRPROF_SETTING_INFO PowrProfSettings[] =
     {&PowrProfSleepSubgroup, &PowrProfStandbyTimeout, L"Sleep after", L"Specify how long the computer is inactive before it sleeps.", POWER_ATTRIBUTE_SHOW_AOAC},
     {&PowrProfSleepSubgroup, &PowrProfHibernateTimeout, L"Hibernate after", L"Specify how long the computer is inactive before it hibernates."},
     {&PowrProfDiskSubgroup, &PowrProfDiskPowerdownTimeout, L"Turn off hard disk after", L"Specify how long the computer is inactive before the hard disk turns off."},
-    {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_SYSTEM_COOLING_POLICY, L"System cooling policy", L"Specify whether the processor slows down before the fans speed up.", POWER_ATTRIBUTE_HIDE}
+    {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_SYSTEM_COOLING_POLICY, L"System cooling policy", L"Specify whether the processor slows down before the fans speed up.", POWER_ATTRIBUTE_HIDE},
+    {&GUID_BATTERY_SUBGROUP, &GUID_BATTERY_DISCHARGE_FLAGS_0, L"Critical battery notification", L"Specify whether a notification is shown at the critical battery level."},
+    {&GUID_BATTERY_SUBGROUP, &GUID_BATTERY_DISCHARGE_ACTION_0, L"Critical battery action", L"Specify what the computer does at the critical battery level."},
+    {&GUID_BATTERY_SUBGROUP, &GUID_BATTERY_DISCHARGE_LEVEL_1, L"Low battery level", L"Specify the charge at which the low battery action starts."},
+    {&GUID_BATTERY_SUBGROUP, &GUID_BATTERY_DISCHARGE_LEVEL_0, L"Critical battery level", L"Specify the charge at which the critical battery action starts."},
+    {&GUID_BATTERY_SUBGROUP, &GUID_BATTERY_DISCHARGE_FLAGS_1, L"Low battery notification", L"Specify whether a notification is shown at the low battery level."},
+    {&GUID_BATTERY_SUBGROUP, &GUID_BATTERY_DISCHARGE_ACTION_1, L"Low battery action", L"Specify what the computer does at the low battery level."},
+    {&GUID_BATTERY_SUBGROUP, &PowrProfBatteryReserveLevel, L"Reserve battery level", L"Specify the charge at which the reserve battery warning is shown."}
 };
 
 typedef struct _POWRPROF_SETTING_RANGE
@@ -215,7 +236,10 @@ static const POWRPROF_SETTING_RANGE PowrProfRanges[] =
     {&PowrProfVideoPowerdownTimeout, 0, MAXDWORD, 1, L"Seconds"},
     {&PowrProfStandbyTimeout, 0, MAXDWORD, 1, L"Seconds"},
     {&PowrProfHibernateTimeout, 0, MAXDWORD, 1, L"Seconds"},
-    {&PowrProfDiskPowerdownTimeout, 0, MAXDWORD, 1, L"Seconds"}
+    {&PowrProfDiskPowerdownTimeout, 0, MAXDWORD, 1, L"Seconds"},
+    {&GUID_BATTERY_DISCHARGE_LEVEL_0, 0, 100, 1, L"%"},
+    {&GUID_BATTERY_DISCHARGE_LEVEL_1, 0, 100, 1, L"%"},
+    {&PowrProfBatteryReserveLevel, 0, 100, 1, L"%"}
 };
 
 typedef struct _POWRPROF_SETTING_CHOICE
@@ -232,7 +256,19 @@ static const POWRPROF_SETTING_CHOICE PowrProfChoices[] =
     {&GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, 0, 0, L"Disabled", L"The operating system chooses the processor performance state."},
     {&GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, 1, 1, L"Enabled", L"The processor chooses its own performance state."},
     {&GUID_SYSTEM_COOLING_POLICY, 0, 1, L"Passive", L"Slow the processor down before speeding the fans up."},
-    {&GUID_SYSTEM_COOLING_POLICY, 1, 0, L"Active", L"Speed the fans up before slowing the processor down."}
+    {&GUID_SYSTEM_COOLING_POLICY, 1, 0, L"Active", L"Speed the fans up before slowing the processor down."},
+    {&GUID_BATTERY_DISCHARGE_FLAGS_0, 0, 0, L"Off", L"No notification is shown."},
+    {&GUID_BATTERY_DISCHARGE_FLAGS_0, 1, 1, L"On", L"A notification is shown."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_0, 0, 0, L"Do nothing", L"No action is taken at the critical battery level."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_0, 1, 1, L"Sleep", L"The computer sleeps at the critical battery level."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_0, 2, 2, L"Hibernate", L"The computer hibernates at the critical battery level."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_0, 3, 3, L"Shut down", L"The computer shuts down at the critical battery level."},
+    {&GUID_BATTERY_DISCHARGE_FLAGS_1, 0, 0, L"Off", L"No notification is shown."},
+    {&GUID_BATTERY_DISCHARGE_FLAGS_1, 1, 1, L"On", L"A notification is shown."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_1, 0, 0, L"Do nothing", L"No action is taken at the low battery level."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_1, 1, 1, L"Sleep", L"The computer sleeps at the low battery level."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_1, 2, 2, L"Hibernate", L"The computer hibernates at the low battery level."},
+    {&GUID_BATTERY_DISCHARGE_ACTION_1, 3, 3, L"Shut down", L"The computer shuts down at the low battery level."}
 };
 
 static BOOL
@@ -241,7 +277,10 @@ POWRPROF_IsPercentSetting(
 {
     return IsEqualGUID(Setting, &GUID_PROCESSOR_THROTTLE_MINIMUM) ||
            IsEqualGUID(Setting, &GUID_PROCESSOR_THROTTLE_MAXIMUM) ||
-           IsEqualGUID(Setting, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE);
+           IsEqualGUID(Setting, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE) ||
+           IsEqualGUID(Setting, &GUID_BATTERY_DISCHARGE_LEVEL_0) ||
+           IsEqualGUID(Setting, &GUID_BATTERY_DISCHARGE_LEVEL_1) ||
+           IsEqualGUID(Setting, &PowrProfBatteryReserveLevel);
 }
 
 static DWORD
@@ -522,6 +561,20 @@ POWRPROF_GetBuiltinSettingDefaults(
         }
         return ERROR_FILE_NOT_FOUND;
     }
+    if (IsEqualGUID(Subgroup, &GUID_BATTERY_SUBGROUP))
+    {
+        UINT Index;
+
+        for (Index = 0; Index < _countof(PowrProfBatteryDefaults); Index++)
+        {
+            if (IsEqualGUID(PowrProfBatteryDefaults[Index].Setting, Setting))
+            {
+                *Value = PowrProfBatteryDefaults[Index].Values[Defaults - PowrProfSchemes][AcValue ? PoAc : PoDc];
+                return ERROR_SUCCESS;
+            }
+        }
+        return ERROR_FILE_NOT_FOUND;
+    }
     if (!IsEqualGUID(Subgroup, &GUID_PROCESSOR_SETTINGS_SUBGROUP))
         return ERROR_FILE_NOT_FOUND;
     if (IsEqualGUID(Setting, &GUID_PROCESSOR_THROTTLE_MINIMUM))
@@ -793,6 +846,13 @@ POWRPROF_ApplyProcessorPolicyValues(
                                         PowerCondition == PoAc, &Value);
         if (Error == ERROR_SUCCESS)
             Error = POWRPROF_ApplyPowerSetting(PowrProfEnergySaverDefaults[Index].Setting, PowerCondition, Value);
+    }
+    for (Index = 0; Index < _countof(PowrProfBatteryDefaults) && Error == ERROR_SUCCESS; Index++)
+    {
+        Error = POWRPROF_ReadValueIndex(Scheme, &GUID_BATTERY_SUBGROUP, PowrProfBatteryDefaults[Index].Setting,
+                                        PowerCondition == PoAc, &Value);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ApplyPowerSetting(PowrProfBatteryDefaults[Index].Setting, PowerCondition, Value);
     }
     if (Error == ERROR_SUCCESS)
         Error = POWRPROF_ApplyGuidPowerSetting(&GUID_POWERSCHEME_PERSONALITY, PowerCondition, Scheme);

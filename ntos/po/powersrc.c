@@ -19,6 +19,15 @@ typedef enum _POP_SOURCE_WAIT
     PopSourceWaitStatus
 } POP_SOURCE_WAIT;
 
+typedef enum _POP_SOURCE_ALARM
+{
+    PopSourceNoAlarm,
+    PopSourceLow,
+    PopSourceCritical,
+    /* The battery itself says that it is about to fail */
+    PopSourceFailing
+} POP_SOURCE_ALARM;
+
 typedef struct _POP_SOURCE_BATTERY
 {
     LIST_ENTRY Link;
@@ -31,6 +40,10 @@ typedef struct _POP_SOURCE_BATTERY
     ULONG Tag;
     ULONG PowerState;
     ULONG Capacity;
+    ULONG FullCapacity;
+    ULONG CriticalCapacity;
+    /* The worst alarm whose action was started since the battery last had a supply; only the worker uses it */
+    POP_SOURCE_ALARM Alarm;
     BOOLEAN Known;
     union
     {
@@ -40,6 +53,21 @@ typedef struct _POP_SOURCE_BATTERY
         BATTERY_STATUS Status;
     } Buffer;
 } POP_SOURCE_BATTERY, *PPOP_SOURCE_BATTERY;
+
+/* The values of GUID_BATTERY_DISCHARGE_ACTION_0 and _1 */
+typedef enum _POP_SOURCE_ACTION
+{
+    PopSourceDoNothing,
+    PopSourceSleep,
+    PopSourceHibernate,
+    PopSourceShutdown
+} POP_SOURCE_ACTION;
+
+/* The defaults of Windows 11, for as long as no power scheme is applied */
+#define POP_SOURCE_CRITICAL_PERCENT 5
+#define POP_SOURCE_CRITICAL_ACTION  PopSourceHibernate
+#define POP_SOURCE_LOW_PERCENT      10
+#define POP_SOURCE_LOW_ACTION       PopSourceDoNothing
 
 static LIST_ENTRY PopSourceBatteries;
 static KGUARDED_MUTEX PopSourceLock;
@@ -140,6 +168,129 @@ PopSourceDecide(VOID)
 
     DPRINT1("The machine now runs on %s power\n", (Source == PoAc) ? "AC" : "battery");
     PopSetPowerSettingValue(&GUID_ACDC_POWER_SOURCE, PoAc, &Source, sizeof(Source));
+}
+
+/*
+ * The critical level is the higher of the battery's own (DefaultAlert1) and the configured one. A battery that reports
+ * BATTERY_CRITICAL while it discharges is about to fail, whatever its charge and supply.
+ */
+static
+POP_SOURCE_ALARM
+PopSourceClassify(
+    _In_ ULONG PowerState,
+    _In_ ULONG Capacity,
+    _In_ ULONG FullCapacity,
+    _In_ ULONG CriticalCapacity,
+    _In_ ULONG CriticalPercent,
+    _In_ ULONG LowPercent)
+{
+    ULONGLONG Scaled = (ULONGLONG)Capacity * 100;
+
+    if (!(PowerState & BATTERY_DISCHARGING))
+        return PopSourceNoAlarm;
+    if (PowerState & BATTERY_CRITICAL)
+        return PopSourceFailing;
+    if ((PowerState & BATTERY_POWER_ON_LINE) || Capacity == BATTERY_UNKNOWN_CAPACITY)
+        return PopSourceNoAlarm;
+    if (CriticalCapacity != BATTERY_UNKNOWN_CAPACITY && Capacity <= CriticalCapacity)
+        return PopSourceCritical;
+    if (FullCapacity == BATTERY_UNKNOWN_CAPACITY || FullCapacity == 0)
+        return PopSourceNoAlarm;
+    if (Scaled <= (ULONGLONG)FullCapacity * CriticalPercent)
+        return PopSourceCritical;
+    if (Scaled <= (ULONGLONG)FullCapacity * LowPercent)
+        return PopSourceLow;
+    return PopSourceNoAlarm;
+}
+
+static
+NTSTATUS
+PopSourceAct(
+    _In_ ULONG Action,
+    _In_ POP_SOURCE_ALARM Alarm)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    switch (Action)
+    {
+        case PopSourceDoNothing:
+            return STATUS_SUCCESS;
+
+        case PopSourceSleep:
+            Status = ZwInitiatePowerAction(PowerActionSleep, PowerSystemSleeping1, POWER_ACTION_CRITICAL, FALSE);
+            break;
+
+        case PopSourceHibernate:
+            Status = ZwInitiatePowerAction(PowerActionHibernate, PowerSystemHibernate, POWER_ACTION_CRITICAL, FALSE);
+            break;
+
+        default:
+            Status = STATUS_NOT_SUPPORTED;
+            break;
+    }
+    if (NT_SUCCESS(Status))
+        return Status;
+
+    /*
+     * A machine that cannot sleep or hibernate must not run until its battery fails. Programs may save their work, and
+     * hold the shutdown up, until the battery reports that no time is left.
+     */
+    return ZwInitiatePowerAction(PowerActionShutdownOff, PowerSystemShutdown,
+                                 Alarm == PopSourceFailing ? POWER_ACTION_CRITICAL
+                                                           : POWER_ACTION_QUERY_ALLOWED | POWER_ACTION_UI_ALLOWED, TRUE);
+}
+
+/* Each battery counts alone: one that is critical is enough. The policy is always the one for battery power */
+/* TODO: notifications at the low, critical and reserve levels (GUID_BATTERY_DISCHARGE_FLAGS_0 and _1) */
+static
+VOID
+PopSourceProtect(
+    _Inout_ PPOP_SOURCE_BATTERY Battery)
+{
+    ULONG CriticalPercent = POP_SOURCE_CRITICAL_PERCENT, LowPercent = POP_SOURCE_LOW_PERCENT, Action;
+    POP_SOURCE_ALARM Alarm;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+
+    if (!Battery->Known)
+        return;
+
+    (VOID)PopReadPowerSettingFor(&GUID_BATTERY_DISCHARGE_LEVEL_0, PoDc, &CriticalPercent, sizeof(CriticalPercent));
+    (VOID)PopReadPowerSettingFor(&GUID_BATTERY_DISCHARGE_LEVEL_1, PoDc, &LowPercent, sizeof(LowPercent));
+    Alarm = PopSourceClassify(Battery->PowerState, Battery->Capacity, Battery->FullCapacity, Battery->CriticalCapacity,
+                              min(CriticalPercent, 100), min(LowPercent, 100));
+    if (Battery->PowerState & BATTERY_POWER_ON_LINE && Alarm == PopSourceNoAlarm)
+        Battery->Alarm = PopSourceNoAlarm;
+    if (Alarm <= Battery->Alarm)
+        return;
+
+    if (Alarm == PopSourceLow)
+    {
+        Action = POP_SOURCE_LOW_ACTION;
+        (VOID)PopReadPowerSettingFor(&GUID_BATTERY_DISCHARGE_ACTION_1, PoDc, &Action, sizeof(Action));
+    }
+    else
+    {
+        Action = POP_SOURCE_CRITICAL_ACTION;
+        (VOID)PopReadPowerSettingFor(&GUID_BATTERY_DISCHARGE_ACTION_0, PoDc, &Action, sizeof(Action));
+    }
+    /* A scheme that sets an action later still finds the alarm */
+    if (Action == PopSourceDoNothing)
+        return;
+
+    DPRINT1("Battery %s at %lu of %lu mWh: action %lu\n",
+            Alarm == PopSourceLow ? "low" : Alarm == PopSourceCritical ? "critical" : "failing", Battery->Capacity,
+            Battery->FullCapacity, Action);
+    Battery->Alarm = Alarm;
+    Status = PopSourceAct(Action, Alarm);
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("The battery action failed: 0x%08lx\n", Status);
+        Battery->Alarm = PopSourceNoAlarm;
+    }
 }
 
 /* Energy saver is on while the machine runs on battery power and the charge is at or below the threshold; 0 never engages it */
@@ -259,6 +410,8 @@ PopSourceIdentify(
     KeAcquireGuardedMutex(&PopSourceLock);
     Battery->PowerState = Status.PowerState;
     Battery->Capacity = Status.Capacity;
+    Battery->FullCapacity = Information.FullChargedCapacity;
+    Battery->CriticalCapacity = Information.DefaultAlert1;
     Battery->Known = TRUE;
     KeReleaseGuardedMutex(&PopSourceLock);
     return TRUE;
@@ -316,6 +469,7 @@ PopSourceWorker(
     }
 
     PopSourceDecide();
+    PopSourceProtect(Battery);
     PopSourceUpdateEnergySaver();
     PopSourceListen(Battery);
 }

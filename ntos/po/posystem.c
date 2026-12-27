@@ -670,6 +670,43 @@ PoUnregisterPowerSettingCallback(
     return STATUS_SUCCESS;
 }
 
+static
+BOOLEAN
+PopCopyCachedSetting(
+    _In_ LPCGUID Setting,
+    _In_ SYSTEM_POWER_CONDITION PowerCondition,
+    _Out_writes_bytes_(Length) PVOID Value,
+    _In_ ULONG Length)
+{
+    PPOP_CACHED_SETTING Cached = PopFindCachedSetting(Setting);
+
+    ASSERT(PowerCondition < RTL_NUMBER_OF(Cached->Value));
+    if (Cached == NULL || Cached->Value[PowerCondition] == NULL || Cached->Length[PowerCondition] != Length)
+        return FALSE;
+
+    RtlCopyMemory(Value, Cached->Value[PowerCondition], Length);
+    return TRUE;
+}
+
+/* The value for one power source, whichever the machine runs from */
+BOOLEAN
+NTAPI
+PopReadPowerSettingFor(
+    _In_ LPCGUID Setting,
+    _In_ SYSTEM_POWER_CONDITION PowerCondition,
+    _Out_writes_bytes_(Length) PVOID Value,
+    _In_ ULONG Length)
+{
+    BOOLEAN Found;
+
+    PAGED_CODE();
+
+    KeAcquireGuardedMutex(&PopSettingLock);
+    Found = PopCopyCachedSetting(Setting, PowerCondition, Value, Length);
+    KeReleaseGuardedMutex(&PopSettingLock);
+    return Found;
+}
+
 BOOLEAN
 NTAPI
 PopReadPowerSetting(
@@ -677,20 +714,12 @@ PopReadPowerSetting(
     _Out_writes_bytes_(Length) PVOID Value,
     _In_ ULONG Length)
 {
-    PPOP_CACHED_SETTING Cached;
-    BOOLEAN Found = FALSE;
+    BOOLEAN Found;
 
     PAGED_CODE();
 
     KeAcquireGuardedMutex(&PopSettingLock);
-
-    Cached = PopFindCachedSetting(Setting);
-    if (Cached != NULL && Cached->Value[PopPowerSource] != NULL && Cached->Length[PopPowerSource] == Length)
-    {
-        RtlCopyMemory(Value, Cached->Value[PopPowerSource], Length);
-        Found = TRUE;
-    }
-
+    Found = PopCopyCachedSetting(Setting, PopPowerSource, Value, Length);
     KeReleaseGuardedMutex(&PopSettingLock);
     return Found;
 }
