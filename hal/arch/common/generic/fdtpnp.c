@@ -22,6 +22,7 @@
 #define HALP_FDT_KEY_DEPTH 2
 #define HALP_FDT_MAX_NAME 64
 #define HALP_FDT_MAX_PATH 256
+#define HALP_FDT_SPMI_ARBITER "qcom,spmi-pmic-arb"
 
 typedef struct _HALP_FDT_RESOURCES
 {
@@ -234,6 +235,33 @@ HalpFdtWalkAttachedDevices(
     }
 }
 
+/* Most of what is on a power chip belongs to the chip's own drivers, but a battery is a device for the system */
+static
+VOID
+HalpFdtWalkBatteries(
+    _In_ ULONG Arbiter,
+    _Out_writes_(MaximumCount) PHALP_FDT_DEVICE_NODE Devices,
+    _In_ ULONG MaximumCount,
+    _Inout_ PULONG Count)
+{
+    ULONG Chip, Node;
+
+    for (Chip = FdtFirstChild(&HalpFdt, Arbiter); Chip != FDT_NO_NODE; Chip = FdtNextSibling(&HalpFdt, Chip))
+    {
+        if (!HalpFdtEnabled(Chip))
+            continue;
+        for (Node = FdtFirstChild(&HalpFdt, Chip); Node != FDT_NO_NODE && *Count < MaximumCount;
+             Node = FdtNextSibling(&HalpFdt, Node))
+        {
+            if (!HalpFdtHasProperty(Node, "monitored-battery") || !HalpFdtIsDevice(Node))
+                continue;
+            Devices[*Count].Node = Node;
+            Devices[*Count].Parent = Chip;
+            ++*Count;
+        }
+    }
+}
+
 static
 VOID
 HalpFdtWalk(
@@ -265,6 +293,8 @@ HalpFdtWalk(
             HalpFdtWalkAttachedDevices(Node, Devices, MaximumCount, Count);
         else if (HalpFdtIsCompatible(Node, "qcom,geni-se-qup") && Depth + 1 < HALP_FDT_MAX_DEPTH)
             HalpFdtWalk(Node, Depth + 1, Devices, MaximumCount, Count);
+        else if (HalpFdtIsCompatible(Node, HALP_FDT_SPMI_ARBITER))
+            HalpFdtWalkBatteries(Node, Devices, MaximumCount, Count);
     }
 }
 
@@ -321,6 +351,8 @@ HalpFdtInterruptParent(
         return HalpFdtFindPhandle(Phandle);
     for (Current = Parent; Current != FDT_NO_NODE; Current = Up)
     {
+        if (HalpFdtHasProperty(Current, "#interrupt-cells"))
+            return Current;
         if (FdtReadU32(&HalpFdt, Current, "interrupt-parent", &Phandle))
             return HalpFdtFindPhandle(Phandle);
         if (Current == FdtRootNode(&HalpFdt) ||
@@ -408,6 +440,14 @@ HalpFdtDescribe(
     if (Property)
     {
         Controller = HalpFdtInterruptParent(Node, Parent);
+        if (Controller != FDT_NO_NODE && HalpFdtIsCompatible(Controller, HALP_FDT_SPMI_ARBITER))
+        {
+            /* The arbiter has one interrupt for everything behind it, which the drivers share */
+            Property = FdtGetProperty(&HalpFdt, Controller, "interrupts", &Length);
+            if (!Property || !HalpFdtFindParent(FdtRootNode(&HalpFdt), Controller, 0, &Parent))
+                return TRUE;
+            Controller = HalpFdtInterruptParent(Controller, Parent);
+        }
         if (Controller == FDT_NO_NODE)
             return TRUE;
         if (!FdtReadU32(&HalpFdt, Controller, "#interrupt-cells", &CellCount))

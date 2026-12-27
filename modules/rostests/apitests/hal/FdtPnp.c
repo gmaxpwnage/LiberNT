@@ -217,6 +217,46 @@ BuildTree(VOID)
              0x43000000, 0x80, 0, 0x80, 0, 0x80, 0);
     FdtEndNode();
 
+    FdtBeginNode("spmi@c440000");
+    FdtStrings("compatible", LIST("qcom,spmi-pmic-arb"));
+    FdtCells("reg", 4, 0, 0xc440000, 0, 0x1100);
+    FdtCells("interrupt-parent", 1, 1);
+    FdtCells("interrupts", 3, 0, 0x1e1, 4);
+    FdtProperty("interrupt-controller", NULL, 0);
+    FdtCells("#interrupt-cells", 1, 4);
+    FdtCells("#address-cells", 1, 2);
+    FdtCells("#size-cells", 1, 0);
+    FdtBeginNode("pmic@0");
+    FdtStrings("compatible", LIST("qcom,pm660\0qcom,spmi-pmic"));
+    FdtCells("reg", 2, 0, 0);
+    FdtCells("#address-cells", 1, 1);
+    FdtCells("#size-cells", 1, 0);
+    FdtBeginNode("temp-alarm@2400");
+    FdtStrings("compatible", LIST("qcom,spmi-temp-alarm"));
+    FdtCells("reg", 1, 0x2400);
+    FdtCells("interrupts", 4, 0, 0x24, 0, 3);
+    FdtEndNode();
+    FdtBeginNode("charger@1000");
+    FdtStrings("compatible", LIST("qcom,pm660-charger"));
+    FdtCells("reg", 1, 0x1000);
+    FdtCells("interrupts", 8, 0, 0x13, 4, 3, 0, 0x12, 2, 3);
+    FdtCells("monitored-battery", 1, 2);
+    FdtEndNode();
+    FdtEndNode();
+    FdtBeginNode("pmic@1");
+    FdtStrings("compatible", LIST("qcom,pm660\0qcom,spmi-pmic"));
+    FdtCells("reg", 2, 1, 0);
+    FdtCells("#address-cells", 1, 1);
+    FdtCells("#size-cells", 1, 0);
+    FdtBeginNode("charger@1100");
+    FdtStrings("compatible", LIST("qcom,pm660-charger"));
+    FdtStrings("status", LIST("disabled"));
+    FdtCells("reg", 1, 0x1100);
+    FdtCells("monitored-battery", 1, 2);
+    FdtEndNode();
+    FdtEndNode();
+    FdtEndNode();
+
     FdtEndNode();
     FdtEndNode();
     FdtFinish();
@@ -444,10 +484,41 @@ TestNoRegisterDevice(PHALP_FDT_DEVICE_NODE Device)
     ok(List == NULL, "Resources are %p\n", List);
 }
 
+static
+VOID
+TestBattery(PHALP_FDT_DEVICE_NODE Device)
+{
+    PCM_RESOURCE_LIST List;
+    PCM_PARTIAL_RESOURCE_DESCRIPTOR Descriptor;
+    PWCHAR Id;
+    NTSTATUS Status;
+
+    Status = HalpFdtQueryId(Device->Node, Device->Parent, BusQueryInstanceID, &Id);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok(!wcscmp(Id, L"charger@1000"), "Instance ID is '%ls'\n", Id);
+        HeapFree(GetProcessHeap(), 0, Id);
+    }
+
+    /* The registers are not memory, and the arbiter's interrupt stands for those of the chip */
+    Status = HalpFdtQueryResources(Device->Node, Device->Parent, &List);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (!NT_SUCCESS(Status))
+        return;
+    ok_int(List->List[0].PartialResourceList.Count, 1);
+    Descriptor = List->List[0].PartialResourceList.PartialDescriptors;
+    ok_int(Descriptor[0].Type, CmResourceTypeInterrupt);
+    ok_int(Descriptor[0].ShareDisposition, CmResourceShareShared);
+    ok_int(Descriptor[0].Flags, CM_RESOURCE_INTERRUPT_LEVEL_SENSITIVE);
+    ok_int(Descriptor[0].u.Interrupt.Vector, 32 + 0x1e1);
+    HeapFree(GetProcessHeap(), 0, List);
+}
+
 START_TEST(FdtPnp)
 {
     HALP_FDT_DEVICE_NODE Devices[16];
-    ULONG Count, Usb, Fifo, Child, Keys, Pci;
+    ULONG Count, Usb, Fifo, Child, Keys, Pci, Charger;
 
     BuildTree();
     MockBlob = Builder.Blob;
@@ -457,7 +528,7 @@ START_TEST(FdtPnp)
     ok_int(MockDeviceTreeWriteSize, Builder.BlobSize);
 
     Count = HalpFdtEnumerateDevices(Devices, RTL_NUMBER_OF(Devices));
-    ok_int(Count, 5);
+    ok_int(Count, 7);
     Usb = FindDevice(Devices, Count, "usb@702280000");
     Fifo = FindDevice(Devices, Count, "fifo@37ab30000");
     Keys = FindDevice(Devices, Count, "gpio-keys");
@@ -468,6 +539,10 @@ START_TEST(FdtPnp)
     ok_int(Child, 3);
     Pci = FindDevice(Devices, Count, "pcie@10000000");
     ok_int(Pci, 4);
+    Charger = FindDevice(Devices, Count, "charger@1000");
+    ok_int(Charger, 6);
+    ok(FindDevice(Devices, Count, "temp-alarm@2400") == MAXULONG, "A device on a power chip was enumerated\n");
+    ok(FindDevice(Devices, Count, "charger@1100") == MAXULONG, "A disabled charger was enumerated\n");
     ok(FindDevice(Devices, Count, "interrupt-controller@28e100000") == MAXULONG, "The root interrupt controller was enumerated\n");
     ok(FindDevice(Devices, Count, "disabled@1000") == MAXULONG, "A disabled node was enumerated\n");
     ok(FindDevice(Devices, Count, "timer") == MAXULONG, "The architected timer was enumerated\n");
@@ -486,4 +561,6 @@ START_TEST(FdtPnp)
         TestNoRegisterDevice(&Devices[Keys]);
     if (Pci < Count)
         TestPciHost(&Devices[Pci]);
+    if (Charger < Count)
+        TestBattery(&Devices[Charger]);
 }
