@@ -60,3 +60,8 @@ if(CONFIG_HOST_PYTHON3)
     set_tests_properties(config.security_cache_lock PROPERTIES TIMEOUT 20)
 endif()
 endif()
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/cm_attach_hive.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/ntos/config/cmstartup.c
+    FUNCTIONS CmpAttachHiveFile)
+host_c_test(NAME config.attach_recovered_hive SOURCE t_attach_recovered_hive.c COMPONENT ntoskrnl
+    SOURCES ${CMAKE_CURRENT_BINARY_DIR}/cm_attach_hive.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
