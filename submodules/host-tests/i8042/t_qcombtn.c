@@ -11,6 +11,8 @@ static ULONG ModelRead(volatile ULONG *Register);
 static VOID ModelWrite(volatile ULONG *Register, ULONG Value);
 #define READ_REGISTER_ULONG(r) ModelRead(r)
 #define WRITE_REGISTER_ULONG(r, v) ModelWrite(r, v)
+#include "sdk/lib/drivers/qcomspmi/qcomspmi.c"
+#undef NDEBUG
 #include "drivers/input/qcombtn/qcombtn.c"
 #include <hostrt.h>
 

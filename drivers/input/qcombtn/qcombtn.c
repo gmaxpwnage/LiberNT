@@ -10,49 +10,10 @@
 #include <kbdmou.h>
 #include <initguid.h>
 #include <poclass.h>
-#include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/qcomspmi.h>
 
 #define NDEBUG
 #include <debug.h>
-
-/* Version 5 of the arbiter: every register block of the power chips has a channel, and only its owner may touch it */
-#define ARB_VERSION                 0x000
-#define ARB_FEATURES                0x004
-#define ARB_FEATURES_CHANNELS       0x7FF
-#define ARB_CHANNEL_MAP             0x900
-#define ARB_MAP_BLOCK(v)            (((v) >> 8) & 0xFFF)
-#define ARB_MAP_TAKES_INTERRUPTS    (1UL << 24)
-#define ARB_CHANNEL_OWNERS          0x700
-#define ARB_OWNER_MASK              7
-#define ARB_OWNER_SELF              0
-#define ARB_MAX_CHANNELS            512
-#define ARB_CORE_SPAN               (ARB_CHANNEL_MAP + ARB_MAX_CHANNELS * sizeof(ULONG))
-#define ARB_CONFIG_SPAN             (ARB_CHANNEL_OWNERS + ARB_MAX_CHANNELS * sizeof(ULONG))
-
-#define CHANNEL_WRITE_SPACING       0x10000
-#define CHANNEL_WRITE_SPAN          0x10C
-#define CHANNEL_READ_SPACING        0x80
-#define CHANNEL_READ_SPAN           0x20
-#define CHANNEL_COMMAND             0x000
-#define CHANNEL_CONFIG              0x004
-#define CHANNEL_STATUS              0x008
-#define CHANNEL_WRITE_DATA          0x010
-#define CHANNEL_READ_DATA           0x018
-#define CHANNEL_INTERRUPT_ENABLE    0x100
-#define CHANNEL_INTERRUPT_STATUS    0x104
-#define CHANNEL_INTERRUPT_CLEAR     0x108
-#define CHANNEL_STATUS_DONE         1
-#define CHANNEL_READ_COMMAND        (1UL << 27)
-#define CHANNEL_REGISTER(r)         ((ULONG)(r) << 4)
-#define CHANNEL_RETRIES             1000
-
-#define BLOCK_REALTIME_STATUS       0x10
-#define BLOCK_INTERRUPT_EDGE        0x11
-#define BLOCK_INTERRUPT_RISING      0x12
-#define BLOCK_INTERRUPT_FALLING     0x13
-#define BLOCK_LATCHED_CLEAR         0x14
-#define BLOCK_ENABLE_SET            0x15
-#define BLOCK_ENABLE_CLEAR          0x16
 
 #define PON_POWER_BIT               0
 #define PON_RESIN_BIT               1
@@ -74,10 +35,8 @@
 
 typedef struct _QCOMBTN_BLOCK
 {
-    ULONG Number;
+    QCOM_SPMI_BLOCK Spmi;
     UCHAR Bits;
-    PUCHAR Write;
-    PUCHAR Read;
 } QCOMBTN_BLOCK, *PQCOMBTN_BLOCK;
 
 typedef struct _QCOMBTN_KEY
@@ -129,56 +88,6 @@ static KDEFERRED_ROUTINE QcomBtnDebounceDpc;
 static KDEFERRED_ROUTINE QcomBtnRepeatDpc;
 
 static
-NTSTATUS
-QcomBtnCommand(
-    _In_ PUCHAR Channel,
-    _In_ ULONG Command)
-{
-    ULONG Retry, Status;
-
-    WRITE_REGISTER_ULONG((PULONG)(Channel + CHANNEL_COMMAND), Command);
-    for (Retry = 0; Retry < CHANNEL_RETRIES; ++Retry)
-    {
-        Status = READ_REGISTER_ULONG((PULONG)(Channel + CHANNEL_STATUS));
-        if (Status)
-            return Status == CHANNEL_STATUS_DONE ? STATUS_SUCCESS : STATUS_IO_DEVICE_ERROR;
-        KeStallExecutionProcessor(1);
-    }
-    return STATUS_IO_TIMEOUT;
-}
-
-static
-NTSTATUS
-QcomBtnRead(
-    _In_ PQCOMBTN_BLOCK Block,
-    _In_ UCHAR Register,
-    _Out_ PUCHAR Value)
-{
-    NTSTATUS Status;
-
-    ASSERT(Block->Read);
-    *Value = 0;
-    WRITE_REGISTER_ULONG((PULONG)(Block->Read + CHANNEL_CONFIG), 0);
-    Status = QcomBtnCommand(Block->Read, CHANNEL_READ_COMMAND | CHANNEL_REGISTER(Register));
-    if (NT_SUCCESS(Status))
-        *Value = (UCHAR)READ_REGISTER_ULONG((PULONG)(Block->Read + CHANNEL_READ_DATA));
-    return Status;
-}
-
-static
-NTSTATUS
-QcomBtnWrite(
-    _In_ PQCOMBTN_BLOCK Block,
-    _In_ UCHAR Register,
-    _In_ UCHAR Value)
-{
-    ASSERT(Block->Write);
-    WRITE_REGISTER_ULONG((PULONG)(Block->Write + CHANNEL_CONFIG), 0);
-    WRITE_REGISTER_ULONG((PULONG)(Block->Write + CHANNEL_WRITE_DATA), Value);
-    return QcomBtnCommand(Block->Write, CHANNEL_REGISTER(Register));
-}
-
-static
 VOID
 QcomBtnAddKey(
     _Inout_ PQCOMBTN_EXTENSION Extension,
@@ -197,14 +106,14 @@ QcomBtnAddKey(
         DPRINT1("qcombtn: key code %lu is not reported\n", Code);
         return;
     }
-    for (Block = 0; Block < Extension->BlockCount && Extension->Blocks[Block].Number != Number; ++Block)
+    for (Block = 0; Block < Extension->BlockCount && Extension->Blocks[Block].Spmi.Number != Number; ++Block)
         ;
     if (Block == QCOMBTN_MAX_BLOCKS || Extension->KeyCount == QCOMBTN_MAX_KEYS)
         return;
     if (Block == Extension->BlockCount)
     {
         RtlZeroMemory(&Extension->Blocks[Block], sizeof(Extension->Blocks[Block]));
-        Extension->Blocks[Block].Number = Number;
+        Extension->Blocks[Block].Spmi.Number = Number;
         Extension->BlockCount++;
     }
     Extension->Blocks[Block].Bits |= (UCHAR)(1 << Bit);
@@ -276,7 +185,7 @@ QcomBtnFindPowerKeys(
                     continue;
                 if (!FdtReadU32(&Tree->Fdt, Button, "linux,code", &Code))
                     Code = LINUX_KEY_POWER;
-                QcomBtnAddKey(Extension, (ChipNumber << 8) | (Address >> 8), Power ? PON_POWER_BIT : PON_RESIN_BIT,
+                QcomBtnAddKey(Extension, QCOM_SPMI_BLOCK_NUMBER(ChipNumber, Address), Power ? PON_POWER_BIT : PON_RESIN_BIT,
                               FALSE, Code);
             }
         }
@@ -322,51 +231,6 @@ QcomBtnFindPinKeys(
 }
 
 static
-ULONG
-QcomBtnFindChannel(
-    _In_ PUCHAR Core,
-    _In_ PUCHAR Config,
-    _In_ ULONG Number)
-{
-    ULONG Channel, Count, Map;
-
-    Count = READ_REGISTER_ULONG((PULONG)(Core + ARB_FEATURES)) & ARB_FEATURES_CHANNELS;
-    if (Count > ARB_MAX_CHANNELS)
-        Count = ARB_MAX_CHANNELS;
-    for (Channel = 0; Channel < Count; ++Channel)
-    {
-        Map = READ_REGISTER_ULONG((PULONG)(Core + ARB_CHANNEL_MAP) + Channel);
-        if (ARB_MAP_BLOCK(Map) == Number && (Map & ARB_MAP_TAKES_INTERRUPTS) &&
-            (READ_REGISTER_ULONG((PULONG)(Config + ARB_CHANNEL_OWNERS) + Channel) & ARB_OWNER_MASK) == ARB_OWNER_SELF)
-        {
-            return Channel;
-        }
-    }
-    return MAXULONG;
-}
-
-static
-PUCHAR
-QcomBtnMap(
-    _In_ PFDT_DRIVER_TREE Tree,
-    _In_z_ PCSTR Name,
-    _In_ ULONG Offset,
-    _In_ ULONG Span)
-{
-    ULONG Index = FdtDriverFindRegIndex(Tree, Tree->Node, Name);
-    ULONG64 Base, Size;
-    PHYSICAL_ADDRESS Address;
-
-    if (Index == MAXULONG || !FdtDriverReadReg(Tree, Tree->Node, Index, &Base, &Size) ||
-        Size < Span || Offset > Size - Span)
-    {
-        return NULL;
-    }
-    Address.QuadPart = (LONGLONG)(Base + Offset);
-    return MmMapIoSpace(Address, Span, MmNonCached);
-}
-
-static
 VOID
 QcomBtnUnmapBlocks(
     _Inout_ PQCOMBTN_EXTENSION Extension)
@@ -375,12 +239,7 @@ QcomBtnUnmapBlocks(
 
     ASSERT(!Extension->Interrupt);
     for (Index = 0; Index < Extension->BlockCount; ++Index)
-    {
-        if (Extension->Blocks[Index].Write)
-            MmUnmapIoSpace(Extension->Blocks[Index].Write, CHANNEL_WRITE_SPAN);
-        if (Extension->Blocks[Index].Read)
-            MmUnmapIoSpace(Extension->Blocks[Index].Read, CHANNEL_READ_SPAN);
-    }
+        QcomSpmiUnmapBlock(&Extension->Blocks[Index].Spmi);
     Extension->BlockCount = 0;
     Extension->KeyCount = 0;
 }
@@ -391,63 +250,18 @@ QcomBtnMapBlocks(
     _Inout_ PQCOMBTN_EXTENSION Extension,
     _In_ PFDT_DRIVER_TREE Tree)
 {
-    PUCHAR Core, Config;
-    PQCOMBTN_BLOCK Block;
-    ULONG Index, Channel, Version;
-    NTSTATUS Status = STATUS_SUCCESS;
+    QCOM_SPMI_ARBITER Arbiter;
+    PQCOM_SPMI_BLOCK Block;
+    ULONG Index;
+    NTSTATUS Status;
 
-    Core = QcomBtnMap(Tree, "core", 0, ARB_CORE_SPAN);
-    Config = QcomBtnMap(Tree, "cnfg", 0, ARB_CONFIG_SPAN);
-    if (!Core || !Config)
+    Status = QcomSpmiOpen(Tree, Tree->Node, &Arbiter);
+    for (Index = 0; Index < Extension->BlockCount && NT_SUCCESS(Status); ++Index)
     {
-        Status = STATUS_DEVICE_CONFIGURATION_ERROR;
-        goto Done;
+        Block = &Extension->Blocks[Index].Spmi;
+        Status = QcomSpmiMapBlock(&Arbiter, Block->Number, Block);
     }
-    Version = READ_REGISTER_ULONG((PULONG)(Core + ARB_VERSION));
-    if ((Version >> 28) != 5)
-    {
-        DPRINT1("qcombtn: no support for arbiter version %lx\n", Version);
-        Status = STATUS_NOT_SUPPORTED;
-        goto Done;
-    }
-    for (Index = 0; Index < Extension->BlockCount; ++Index)
-    {
-        Block = &Extension->Blocks[Index];
-        Channel = QcomBtnFindChannel(Core, Config, Block->Number);
-        if (Channel == MAXULONG)
-        {
-            DPRINT1("qcombtn: block %lx belongs to another processor\n", Block->Number);
-            Status = STATUS_ACCESS_DENIED;
-            goto Done;
-        }
-        Block->Write = QcomBtnMap(Tree, "chnls", Channel * CHANNEL_WRITE_SPACING, CHANNEL_WRITE_SPAN);
-        Block->Read = QcomBtnMap(Tree, "obsrvr", Channel * CHANNEL_READ_SPACING, CHANNEL_READ_SPAN);
-        if (!Block->Write || !Block->Read)
-        {
-            Status = STATUS_INSUFFICIENT_RESOURCES;
-            goto Done;
-        }
-    }
-
-Done:
-    if (Core)
-        MmUnmapIoSpace(Core, ARB_CORE_SPAN);
-    if (Config)
-        MmUnmapIoSpace(Config, ARB_CONFIG_SPAN);
-    return Status;
-}
-
-static
-NTSTATUS
-QcomBtnSetBits(
-    _In_ PQCOMBTN_BLOCK Block,
-    _In_ UCHAR Register)
-{
-    UCHAR Value;
-    NTSTATUS Status = QcomBtnRead(Block, Register, &Value);
-
-    if (NT_SUCCESS(Status))
-        Status = QcomBtnWrite(Block, Register, Value | Block->Bits);
+    QcomSpmiClose(&Arbiter);
     return Status;
 }
 
@@ -471,17 +285,17 @@ QcomBtnEnableBlock(
     ULONG Key;
     NTSTATUS Status;
 
-    Status = QcomBtnWrite(Block, BLOCK_ENABLE_CLEAR, Block->Bits);
+    Status = QcomSpmiWrite(&Block->Spmi, QCOM_BLOCK_ENABLE_CLEAR, Block->Bits);
     if (NT_SUCCESS(Status))
-        Status = QcomBtnSetBits(Block, BLOCK_INTERRUPT_EDGE);
+        Status = QcomSpmiSetBits(&Block->Spmi, QCOM_BLOCK_INTERRUPT_EDGE, Block->Bits);
     if (NT_SUCCESS(Status))
-        Status = QcomBtnSetBits(Block, BLOCK_INTERRUPT_RISING);
+        Status = QcomSpmiSetBits(&Block->Spmi, QCOM_BLOCK_INTERRUPT_RISING, Block->Bits);
     if (NT_SUCCESS(Status))
-        Status = QcomBtnSetBits(Block, BLOCK_INTERRUPT_FALLING);
+        Status = QcomSpmiSetBits(&Block->Spmi, QCOM_BLOCK_INTERRUPT_FALLING, Block->Bits);
     if (NT_SUCCESS(Status))
-        Status = QcomBtnWrite(Block, BLOCK_LATCHED_CLEAR, Block->Bits);
+        Status = QcomSpmiWrite(&Block->Spmi, QCOM_BLOCK_LATCHED_CLEAR, Block->Bits);
     if (NT_SUCCESS(Status))
-        Status = QcomBtnRead(Block, BLOCK_REALTIME_STATUS, &State);
+        Status = QcomSpmiRead(&Block->Spmi, QCOM_BLOCK_REALTIME_STATUS, &State, sizeof(State));
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -491,9 +305,8 @@ QcomBtnEnableBlock(
         if (Extension->Keys[Key].Block == Index)
             Extension->Keys[Key].Pressed = QcomBtnIsPressed(&Extension->Keys[Key], State);
     }
-    WRITE_REGISTER_ULONG((PULONG)(Block->Write + CHANNEL_INTERRUPT_CLEAR), MAXUCHAR);
-    WRITE_REGISTER_ULONG((PULONG)(Block->Write + CHANNEL_INTERRUPT_ENABLE), 1);
-    return QcomBtnWrite(Block, BLOCK_ENABLE_SET, Block->Bits);
+    QcomSpmiEnableInterrupt(&Block->Spmi);
+    return QcomSpmiWrite(&Block->Spmi, QCOM_BLOCK_ENABLE_SET, Block->Bits);
 }
 
 static
@@ -507,12 +320,11 @@ QcomBtnDisableBlocks(
     for (Index = 0; Index < Extension->BlockCount; ++Index)
     {
         Block = &Extension->Blocks[Index];
-        if (!Block->Write || !Block->Read)
+        if (!Block->Spmi.Write || !Block->Spmi.Read)
             continue;
-        if (!NT_SUCCESS(QcomBtnWrite(Block, BLOCK_ENABLE_CLEAR, Block->Bits)))
-            DPRINT1("qcombtn: block %lx not disabled\n", Block->Number);
-        WRITE_REGISTER_ULONG((PULONG)(Block->Write + CHANNEL_INTERRUPT_ENABLE), 0);
-        WRITE_REGISTER_ULONG((PULONG)(Block->Write + CHANNEL_INTERRUPT_CLEAR), MAXUCHAR);
+        if (!NT_SUCCESS(QcomSpmiWrite(&Block->Spmi, QCOM_BLOCK_ENABLE_CLEAR, Block->Bits)))
+            DPRINT1("qcombtn: block %lx not disabled\n", Block->Spmi.Number);
+        QcomSpmiDisableInterrupt(&Block->Spmi);
     }
 }
 
@@ -591,7 +403,6 @@ QcomBtnReportPower(
     }
 }
 
-/* Channel, latch, state: a change after the latch opens interrupts again, an earlier one is in the state */
 static
 NTSTATUS
 QcomBtnSampleBlock(
@@ -605,11 +416,10 @@ QcomBtnSampleBlock(
     UCHAR State;
     NTSTATUS Status;
 
-    WRITE_REGISTER_ULONG((PULONG)(Block->Write + CHANNEL_INTERRUPT_ENABLE), 1);
-    Status = QcomBtnWrite(Block, BLOCK_LATCHED_CLEAR, Block->Bits);
+    Status = QcomSpmiRearmInterrupt(&Block->Spmi, Block->Bits);
     if (!NT_SUCCESS(Status))
         return Status;
-    Status = QcomBtnRead(Block, BLOCK_REALTIME_STATUS, &State);
+    Status = QcomSpmiRead(&Block->Spmi, QCOM_BLOCK_REALTIME_STATUS, &State, sizeof(State));
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -665,7 +475,7 @@ QcomBtnDebounceDpc(
         Status = QcomBtnSampleBlock(Extension, Index, &PowerPressed);
         if (!NT_SUCCESS(Status))
         {
-            DPRINT1("qcombtn: reading block %lx failed: %lx\n", Extension->Blocks[Index].Number, Status);
+            DPRINT1("qcombtn: reading block %lx failed: %lx\n", Extension->Blocks[Index].Spmi.Number, Status);
             Failed = TRUE;
         }
     }
@@ -730,22 +540,12 @@ QcomBtnInterrupt(
 {
     PQCOMBTN_EXTENSION Extension = ServiceContext;
     BOOLEAN Ours = FALSE;
-    PUCHAR Channel;
-    ULONG Index, Status;
+    ULONG Index;
 
     UNREFERENCED_PARAMETER(Interrupt);
 
     for (Index = 0; Index < Extension->BlockCount; ++Index)
-    {
-        Channel = Extension->Blocks[Index].Write;
-        Status = READ_REGISTER_ULONG((PULONG)(Channel + CHANNEL_INTERRUPT_STATUS));
-        if (!Status)
-            continue;
-        WRITE_REGISTER_ULONG((PULONG)(Channel + CHANNEL_INTERRUPT_ENABLE), 0);
-        WRITE_REGISTER_ULONG((PULONG)(Channel + CHANNEL_INTERRUPT_CLEAR), Status);
-        (VOID)READ_REGISTER_ULONG((PULONG)(Channel + CHANNEL_INTERRUPT_STATUS));
-        Ours = TRUE;
-    }
+        Ours |= QcomSpmiTakeInterrupt(&Extension->Blocks[Index].Spmi);
     if (Ours)
         KeInsertQueueDpc(&Extension->InterruptDpc, NULL, NULL);
     return Ours;
