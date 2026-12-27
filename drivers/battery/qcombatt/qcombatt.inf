@@ -1,0 +1,54 @@
+; PROJECT:     LiberNT Qualcomm PMIC Battery Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = Battery
+ClassGUID = {72631E54-78A4-11D0-BCF7-00AA00B7B32A}
+Provider = %LiberNT%
+DriverVer = 12/27/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[ClassInstall32.NT]
+AddReg = BatteryClass.NT.AddReg
+
+[BatteryClass.NT.AddReg]
+HKR, , ,               0, %BatteryClassName%
+HKR, , Icon, 0, "2"
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomBatt.DeviceDesc% = QcomBatt_Inst,FDT\qcom_pm660-charger
+
+[QcomBatt_Inst.NT]
+AddReg = QcomBatt_AddReg
+CopyFiles = QcomBatt_CopyFiles
+
+[QcomBatt_AddReg]
+HKR,,PowerSourceType,1,00,00,00,00
+
+[QcomBatt_CopyFiles]
+qcombatt.sys
+battc.sys
+
+[QcomBatt_Inst.NT.Services]
+AddService = qcombatt,0x00000002,QcomBatt_Service
+
+[QcomBatt_Service]
+DisplayName = %QcomBatt.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcombatt.sys
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+QcomBatt.DeviceDesc = "Qualcomm PMIC battery"
+QcomBatt.ServiceDesc = "Qualcomm PMIC Battery Driver"
+BatteryClassName = "Batteries"
