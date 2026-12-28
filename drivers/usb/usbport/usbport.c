@@ -1737,6 +1737,11 @@ USBPORT_IsrDpcHandler(IN PDEVICE_OBJECT FdoDevice,
         {
             FrameNumber = Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt);
             StateReady = FrameNumber > Endpoint->FrameNumber;
+
+            /* xHCI may stop its frame counter while nothing is connected. It has carried out
+             * the state change before SetEndpointState returned, so no frame is needed. */
+            if (!StateReady && (Packet->MiniPortFlags & USB_MINIPORT_FLAGS_USB3))
+                StateReady = KeQueryInterruptTime() - Endpoint->StateChangeTime >= USBPORT_STOPPED_FRAME_TIME;
         }
         KeReleaseSpinLockFromDpcLevel(&FdoExtension->MiniportSpinLock);
 

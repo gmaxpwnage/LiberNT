@@ -305,6 +305,9 @@ typedef struct _USBPORT_DEVICE_HANDLE {
   BOOLEAN LpmAllowU2;
 } USBPORT_DEVICE_HANDLE, *PUSBPORT_DEVICE_HANDLE;
 
+/* In 100 ns: longer than a frame lasts */
+#define USBPORT_STOPPED_FRAME_TIME (2 * 10000)
+
 typedef struct _USBPORT_ENDPOINT {
   ULONG Flags;
   PDEVICE_OBJECT FdoDevice;
@@ -315,6 +318,7 @@ typedef struct _USBPORT_ENDPOINT {
   USBPORT_ENDPOINT_PROPERTIES EndpointProperties;
   ULONG EndpointWorker;
   ULONG FrameNumber;
+  ULONGLONG StateChangeTime;
   /* Locks */
   KSPIN_LOCK EndpointSpinLock;
   KIRQL EndpointOldIrql;

@@ -628,6 +628,7 @@ USBPORT_SetEndpointState(IN PUSBPORT_ENDPOINT Endpoint,
 
         KeAcquireSpinLock(&FdoExtension->MiniportSpinLock, &OldIrql);
         Endpoint->FrameNumber = Packet->Get32BitFrameNumber(FdoExtension->MiniPortExt);
+        Endpoint->StateChangeTime = KeQueryInterruptTime();
         KeReleaseSpinLock(&FdoExtension->MiniportSpinLock, OldIrql);
 
         USBPORT_QueueEndpointStateChange(Endpoint, FALSE);
