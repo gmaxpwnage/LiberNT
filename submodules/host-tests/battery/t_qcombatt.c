@@ -36,11 +36,14 @@ static ULONG Sram[128];
 static ULONG Version, Owner[ARB_MAX_CHANNELS], Map[ARB_MAX_CHANNELS];
 static ULONG Mappings, InInterrupt, Interrupts, Torn, BeatChanges, WordReads, PlugAt, Accesses;
 static BOOLEAN OtherPhone;
+/* The 5 V converter: the lowest limit code at which it starts, and how often it was on */
+static ULONG BoostNeeds, BoostStarts;
+static BOOLEAN BoostStuck;
 static ULONG PowerOffs, ShutdownNotices, InterfaceOn;
 /* Commands that end with this status and do nothing */
 static ULONG Lost, LostStatus, Commands;
 static BOOLEAN Dead, NoBatteryNode, FailConnect, FailClass, NeverReady;
-static struct { PUCHAR Va; ULONG64 Base; SIZE_T Size; } Mapped[16];
+static struct { PUCHAR Va; ULONG64 Base; SIZE_T Size; } Mapped[32];
 
 static PKSERVICE_ROUTINE Routine;
 static PVOID RoutineContext;
@@ -329,6 +332,64 @@ static VOID ChipRead(MODEL_BLOCK *Block, UCHAR Register, ULONG Length)
     memcpy(&Block->ReadData, Block->Register + Register, Length);
 }
 
+/* What is on the port: nothing, the PC, or a device that takes power */
+typedef enum { PortEmpty, PortPc, PortDock, PortDebug, PortAudio, PortDockCable } PORT;
+static PORT OnPort;
+
+static VOID UpdatePort(BOOLEAN Interrupts)
+{
+    static const UCHAR Consumer[] = { 0, 0, 0x08, 0x02, 0x01, 0x04 };
+    UCHAR *Usb = Model[BlockUsb].Register, Role = Usb[0x68] & 7;
+    UCHAR Old[4];
+    BOOLEAN Supply = OnPort > PortPc && !(Role & 5);
+
+    memcpy(Old, Usb + 0x0B, 4);
+    Usb[0x0B] = OnPort == PortPc ? 0x80 : 0;
+    Usb[0x0C] = Supply ? Consumer[OnPort] : 0;
+    Usb[0x0E] = OnPort == PortPc ? 0x53 : Supply ? 0x91 : 0;
+    if (Interrupts && memcmp(Old, Usb + 0x0B, 4) && (Usb[0x67] & 4))
+    {
+        SetBit(BlockUsb, 0x80, TRUE);
+        SetBit(BlockUsb, 0x80, FALSE);
+    }
+}
+
+static VOID SetPort(PORT Port)
+{
+    OnPort = Port;
+    UpdatePort(TRUE);
+}
+
+static VOID CheckBoost(VOID)
+{
+    UCHAR *Boost = Model[BlockBoost].Register;
+
+    if (Boost[0x40] & 1)
+    {
+        if (Boost[0x09] & 8)
+            return;
+        HOST_CHECK(!(Boost[0x53] & 2) && (Boost[0xC0] & 1));
+        HOST_CHECK(Model[BlockMisc].Register[0xA2] == 1 && (Model[BlockDc].Register[0xC1] & 7) == 3);
+        /* Neither into another supply nor back into the charger, and only for a device that asks */
+        HOST_CHECK(OnPort == PortDock || OnPort == PortDockCable);
+        HOST_CHECK(!(Model[BlockUsb].Register[0x10] & 0x10));
+        HOST_CHECK(Model[BlockUsb].Register[0x40] == 1 && !(Model[BlockUsb].Register[0x62] & 8));
+        if ((Boost[0x52] & 7u) < BoostNeeds)
+            return;
+        Boost[0x09] = 0x0A;
+        BoostStarts++;
+        /* The chip sees its own voltage as if it came from a charger */
+        Plug(TRUE);
+    }
+    else if (Boost[0x09])
+    {
+        HOST_CHECK(Model[BlockUsb].Register[0x40] == 1);
+        Boost[0x09] = 0;
+        Boost[0x10] &= ~4;
+        Plug(FALSE);
+    }
+}
+
 /* The firmware's charge current and voltage are limits */
 static VOID ChipWrite(MODEL_BLOCK *Block, UCHAR Register, UCHAR Value)
 {
@@ -336,6 +397,19 @@ static VOID ChipWrite(MODEL_BLOCK *Block, UCHAR Register, UCHAR Value)
     {
         if (Register != 0x50 && Register != 0x51 && Register != 0x61 && Register != 0x62)
             HostFail("write of gauge register %x", Register);
+        Block->Register[Register] = Value;
+        return;
+    }
+    if (Block == &Model[BlockBoost])
+    {
+        if (Register != 0x40 && Register != 0x52 && Register != 0x53 && Register != 0xC0)
+            HostFail("write of converter register %x", Register);
+        Block->Register[Register] = Value;
+        CheckBoost();
+        return;
+    }
+    if ((Block == &Model[BlockMisc] && Register == 0xA2) || (Block == &Model[BlockDc] && Register == 0xC1))
+    {
         Block->Register[Register] = Value;
         return;
     }
@@ -347,8 +421,15 @@ static VOID ChipWrite(MODEL_BLOCK *Block, UCHAR Register, UCHAR Value)
         case 0x14: Block->Register[0x18] &= ~Value; break;
         case 0x15: Block->Register[0x15] |= Value; break;
         case 0x16: Block->Register[0x15] &= ~Value; break;
+        case 0x58: case 0x59: case 0x5A: case 0x62: case 0x67: case 0x68:
+            HOST_CHECK(Block == &Model[BlockUsb]);
+            Block->Register[Register] = Value;
+            UpdatePort(FALSE);
+            break;
         case 0x40:
             HOST_CHECK(Block == &Model[BlockUsb] && Value <= 1);
+            /* The input never opens to the phone's own 5 V */
+            HOST_CHECK(Value || !Model[BlockBoost].Register[0x09]);
             Block->Register[Register] = Value;
             break;
         case 0x42: case 0x51: case 0x61: case 0x70:
@@ -403,6 +484,11 @@ static VOID ModelWrite(volatile ULONG *Register, ULONG Value)
                     HostFail("bad write command %x", Value);
                 if (LoseCommand(&Block->WriteStatus))
                     return;
+                if (BoostStuck && Block == &Model[BlockBoost])
+                {
+                    Block->WriteStatus = 3;
+                    return;
+                }
                 Block->WriteStatus = Dead ? 3 : 1;
                 if (!Dead)
                     ChipWrite(Block, (UCHAR)(Value >> 4), (UCHAR)Block->WriteData);
@@ -725,10 +811,27 @@ static VOID Put16(ULONG Block, UCHAR Register, USHORT Value)
     memcpy(Model[Block].Register + Register, &Value, 2);
 }
 
+/* As the boot loader of a Pixel 3a leaves them */
+static const struct { UCHAR Block, Register, Value; } FirmwarePort[] =
+{
+    { BlockBoost, 0x40, 0x00 }, { BlockBoost, 0x52, 0x00 }, { BlockBoost, 0x53, 0x2A }, { BlockBoost, 0xC0, 0x00 },
+    { BlockMisc, 0xA2, 0x00 }, { BlockDc, 0xC1, 0xC0 }, { BlockUsb, 0x58, 0xCA }, { BlockUsb, 0x59, 0x31 },
+    { BlockUsb, 0x5A, 0x7F }, { BlockUsb, 0x62, 0x1D }, { BlockUsb, 0x67, 0xFF }, { BlockUsb, 0x68, 0x24 },
+};
+
+static VOID SetFirmwarePort(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < RTL_NUMBER_OF(FirmwarePort); ++Index)
+        Model[FirmwarePort[Index].Block].Register[FirmwarePort[Index].Register] = FirmwarePort[Index].Value;
+    Model[BlockBoost].Register[0x10] = 0x40;
+}
+
 /* The values are those of a Pixel 3a with a full battery on a USB port */
 static VOID Boot(VOID)
 {
-    static const USHORT Numbers[BlockCount] = { 0x10, 0x13, 0x40, 0x16, 0x41, 0x44 };
+    static const USHORT Numbers[BlockCount] = { 0x10, 0x13, 0x40, 0x16, 0x41, 0x44, 0x11, 0x14 };
     ULONG Index;
 
     memset(Model, 0, sizeof(Model));
@@ -756,6 +859,11 @@ static VOID Boot(VOID)
     Model[BlockCharger].Register[0x51] = 0xC3;
     Model[BlockCharger].Register[0x61] = 0x50;
     Model[BlockCharger].Register[0x70] = 0x79;
+    SetFirmwarePort();
+    BoostNeeds = BoostStarts = 0;
+    BoostStuck = FALSE;
+    OnPort = PortPc;
+    UpdatePort(FALSE);
     HostSetInterruptTime(10000000000ull);
     PowerOffs = 0;
     OtherPhone = Dead = NoBatteryNode = FailConnect = FailClass = NeverReady = FALSE;
@@ -775,9 +883,14 @@ static VOID Start(VOID)
 static VOID CheckFirmwareSettings(VOID)
 {
     const UCHAR *Charger = Model[BlockCharger].Register;
+    ULONG Index;
 
     HOST_CHECK(!Charger[0x42] && Charger[0x51] == 0xC3 && Charger[0x61] == 0x50 && Charger[0x70] == 0x79);
     HOST_CHECK(!Model[BlockUsb].Register[0x40]);
+    for (Index = 0; Index < RTL_NUMBER_OF(FirmwarePort); ++Index)
+        HOST_CHECK_MSG(Model[FirmwarePort[Index].Block].Register[FirmwarePort[Index].Register] == FirmwarePort[Index].Value,
+                       "port register %x is %x", FirmwarePort[Index].Register,
+                       Model[FirmwarePort[Index].Block].Register[FirmwarePort[Index].Register]);
 }
 
 static VOID Remove(VOID)
@@ -1276,6 +1389,153 @@ static VOID TestDefender(VOID)
     Remove();
 }
 
+static BOOLEAN Supplies(VOID)
+{
+    return (Model[BlockBoost].Register[0x40] & 1) && (Model[BlockBoost].Register[0x09] & 8);
+}
+
+/* What the interrupts of a change make the driver do */
+static VOID Settle(VOID)
+{
+    ULONG Loops;
+
+    for (Loops = 0; Ext->Dpc.DpcData; ++Loops)
+    {
+        HOST_CHECK(Loops < 8);
+        HostRunDpc(&Ext->Dpc);
+        RunWatcher();
+    }
+}
+
+static VOID TestDock(VOID)
+{
+    const UCHAR *Boost = Model[BlockBoost].Register;
+    ULONG Case;
+    PIRP Irp;
+
+    /* The PC's cable is replaced by a dock without a charger, and the other way round */
+    Boot();
+    Start();
+    HOST_CHECK(!Supplies() && !(Model[BlockUsb].Register[0x68] & 7));
+    Set(4000, 25, 200, -500);
+    Plug(FALSE);
+    SetPort(PortEmpty);
+    Settle();
+    HOST_CHECK(!Supplies());
+    SetPort(PortDock);
+    Settle();
+    HOST_CHECK(Supplies() && BoostStarts == 1 && Boost[0x52] == 5);
+    HOST_CHECK(Query().PowerState == BATTERY_DISCHARGING);
+    HOST_CHECK(WatcherWait == WATCH_LOW_SECONDS);
+    Pass(DEFEND_SECONDS / 60);
+    HOST_CHECK(Supplies() && BoostStarts == 1 && Model[BlockUsb].Register[0x40] == 1);
+    SetPort(PortEmpty);
+    Settle();
+    HOST_CHECK(!Supplies() && !Model[BlockUsb].Register[0x40]);
+    SetPort(PortPc);
+    Plug(TRUE);
+    Settle();
+    HOST_CHECK(!Supplies() && (Query().PowerState & BATTERY_POWER_ON_LINE));
+    Remove();
+
+    /* A dock that is there from the start, on a cable with a chip, and that takes much current at first */
+    for (Case = 0; Case < 2; ++Case)
+    {
+        Boot();
+        Plug(FALSE);
+        SetPort(Case ? PortDockCable : PortDock);
+        BoostNeeds = Case ? 3 : 1;
+        Start();
+        HOST_CHECK(Supplies() && BoostStarts == 1 && Boost[0x52] == 5);
+        Remove();
+        HOST_CHECK(!Supplies());
+    }
+
+    /* Neither for a serial cable nor for headphones */
+    for (Case = PortDebug; Case <= PortAudio; ++Case)
+    {
+        Boot();
+        Plug(FALSE);
+        SetPort(Case);
+        Start();
+        Pass(20);
+        HOST_CHECK(!BoostStarts);
+        Remove();
+    }
+
+    /* A short circuit: once, and again only for the next device */
+    Boot();
+    Plug(FALSE);
+    SetPort(PortDock);
+    BoostNeeds = 100;
+    Start();
+    Pass(60);
+    HOST_CHECK(!Supplies() && !Boost[0x40] && !BoostStarts && !Model[BlockUsb].Register[0x40]);
+    BoostNeeds = 0;
+    Pass(20);
+    HOST_CHECK(!BoostStarts);
+    SetPort(PortEmpty);
+    Settle();
+    SetPort(PortDock);
+    Settle();
+    HOST_CHECK(Supplies());
+    Model[BlockBoost].Register[0x10] |= 4;
+    Pass(20);
+    HOST_CHECK(!Supplies() && BoostStarts == 1);
+    SetPort(PortEmpty);
+    Settle();
+    SetPort(PortDock);
+    Settle();
+    HOST_CHECK(Supplies() && BoostStarts == 2);
+
+    /* The chip does not take the command to turn it off: the input stays closed until it does */
+    BoostStuck = TRUE;
+    SetPort(PortEmpty);
+    Settle();
+    HOST_CHECK(Supplies());
+    BoostStuck = FALSE;
+    Pass(20);
+    HOST_CHECK(!Supplies() && !Model[BlockUsb].Register[0x40]);
+
+    /* The phone needs what is left of the battery */
+    SetPort(PortDock);
+    Settle();
+    HOST_CHECK(Supplies());
+    Set(3250, 25, 10, -900);
+    Pass(20);
+    HOST_CHECK(!Supplies() && (Query().PowerState & BATTERY_CRITICAL));
+    Remove();
+
+    /* A system that crashed left it on, then the system shuts down */
+    Boot();
+    Plug(FALSE);
+    Model[BlockBoost].Register[0x40] = 1;
+    Model[BlockBoost].Register[0x09] = 0x0A;
+    Model[BlockUsb].Register[0x40] = 1;
+    Model[BlockUsb].Register[0x10] = 0x10;
+    Start();
+    HOST_CHECK(!Supplies());
+    SetPort(PortDock);
+    Settle();
+    HOST_CHECK(Supplies());
+    Irp = HostAllocateIrp(2);
+    HOST_CHECK(Send(Irp, IRP_MJ_SHUTDOWN, 0) == STATUS_SUCCESS);
+    free(Irp);
+    HOST_CHECK(!Supplies());
+    CheckFirmwareSettings();
+    Remove();
+
+    /* Another phone has another port */
+    Boot();
+    OtherPhone = TRUE;
+    Plug(FALSE);
+    SetPort(PortDock);
+    Start();
+    Pass(20);
+    HOST_CHECK(!BoostStarts);
+    Remove();
+}
+
 static VOID TestShutdown(VOID)
 {
     PIRP Irp;
@@ -1357,6 +1617,7 @@ int main(void)
     TestEmpty();
     TestChargeTable();
     TestDefender();
+    TestDock();
     TestShutdown();
     TestThermalZone();
     Driver.DriverUnload(&Driver);
