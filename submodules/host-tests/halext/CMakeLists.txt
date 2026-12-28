@@ -96,3 +96,12 @@ target_compile_options(halext_real_time_clock PRIVATE -std=gnu11 -g -Wall -Wextr
 target_link_options(halext_real_time_clock PRIVATE -fsanitize=address,undefined)
 target_include_directories(halext_real_time_clock PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME halext.real_time_clock COMMAND halext_real_time_clock)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/dma_first_page_code.h SOURCE ${HALEXT_ARMCOMMON}/halarm64.c
+    FUNCTIONS HalpArm64FlushMdlDcacheRange IoFlushAdapterBuffers)
+add_executable(halext_dma_first_page t_dma_first_page.c ${CMAKE_CURRENT_BINARY_DIR}/dma_first_page_code.h)
+target_compile_options(halext_dma_first_page PRIVATE -std=gnu11 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function
+    -fsanitize=address,undefined -fno-sanitize-recover=all)
+target_link_options(halext_dma_first_page PRIVATE -fsanitize=address,undefined)
+target_include_directories(halext_dma_first_page PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME halext.dma_first_page COMMAND halext_dma_first_page)

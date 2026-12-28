@@ -7050,7 +7050,7 @@ IoFlushAdapterBuffers(
     }
 
     /* Perform cache maintenance for non-coherent DMA */
-    if (!HalpArm64DmaCoherent(AdapterObject) && Mdl && CurrentVa)
+    if (!HalpArm64DmaCoherent(AdapterObject) && Mdl)
     {
         /*
          * Ensure DMA writes from the device have committed to memory before
@@ -7059,7 +7059,8 @@ IoFlushAdapterBuffers(
          */
         ARM64_DSB(SY);
 
-        if (!HalpArm64FlushMdlDcacheRange(Mdl, CurrentVa, Length, WriteToDevice))
+        /* An MDL of bare page frames starts at address zero */
+        if (!HalpArm64FlushMdlDcacheRange(Mdl, CurrentVa, Length, WriteToDevice) && CurrentVa)
         {
             if (!WriteToDevice)
             {
