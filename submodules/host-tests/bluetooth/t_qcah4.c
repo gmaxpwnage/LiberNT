@@ -19,7 +19,7 @@ typedef uint32_t ULONG, *PULONG;
 typedef uint8_t UCHAR;
 typedef int NTSTATUS;
 typedef uint64_t ULONGLONG;
-#define KeQueryInterruptTime() 0ULL
+#define KeQueryInterruptTime() Time
 #define STATUS_SUCCESS 0
 #define STATUS_IO_TIMEOUT -1
 #define STATUS_DEVICE_DATA_ERROR -2
@@ -29,19 +29,33 @@ typedef uint64_t ULONGLONG;
 #define WRITE(Base, Offset, Value) ((void)0)
 #define FdtDriverGetSystemIo() (&Io)
 
-static void Sleep(ULONG Delay) { (void)Delay; }
-static const struct { void (*Sleep)(ULONG); } Io = {Sleep};
 static ULONG Reads, Wakes, Words, Last, Tail;
+static const ULONG *Queue;
+static ULONGLONG Time;
+static ULONG Backlog;
+
+/* A sleep lasts a clock tick, in which the radio sends three words */
+static void
+Sleep(ULONG Delay)
+{
+    (void)Delay;
+    Time += 156250;
+    Words += Backlog < 3 ? Backlog : 3;
+    Backlog -= Backlog < 3 ? Backlog : 3;
+}
+static const struct { void (*Sleep)(ULONG); } Io = {Sleep};
 static int FailWrite;
 
 static ULONG
 TestRead(ULONG Offset)
 {
     if (Offset == 0x804)
-        return Words - Reads == 1 ? Last : Words - Reads;
+        return Words - Reads == 1 && !Backlog ? Last : Words - Reads;
     if (Offset == 0x780)
     {
         assert(Reads < Words);
+        if (Queue)
+            return Queue[Reads++];
         return Reads++ == 0 ? 0x01040e04 : Tail;
     }
     return 0;
@@ -138,6 +152,73 @@ CheckStream(void)
     assert(Result == QcaRxError);
 }
 
+/* The radio puts its debug log between the answers, as ACL data */
+static void
+CheckLog(void)
+{
+    /* The answer to a reset, then a log packet of five bytes that starts in the same word */
+    static const ULONG AfterAnswer[] = {0x01040e04, 0x02000c03, 0x00052edc, 0xfefd0404, 0x10};
+    /* The log packet comes first */
+    static const ULONG BeforeAnswer[] = {0x052edc02, 0xfd040400, 0x0e0410fe, 0x0c030104, 0};
+    const UCHAR Empty[] = {2, 0xdc, 0x2e, 0, 0, 4, 14, 4, 1, 3, 12, 0};
+    QCA_EVENT Event = {0};
+    NTSTATUS Status;
+    ULONG Port = 0;
+
+    Check(Empty, sizeof(Empty), 0x0c03, QcaComplete);
+    Wakes = 0;
+    Reads = 0;
+    Queue = AfterAnswer;
+    Words = 5;
+    Last = 0x90000001;
+    Status = QcaCommand(&Port, 0x0c03, &Event);
+    assert(Status == STATUS_SUCCESS);
+    /* Nothing of the packet is left for whoever reads next */
+    assert(Reads == Words && Event.Used == 0);
+    assert(Event.Bytes[4] == 3 && Event.Bytes[5] == 12);
+
+    Reads = 0;
+    Queue = BeforeAnswer;
+    Status = QcaCommand(&Port, 0x0c03, &Event);
+    assert(Status == STATUS_SUCCESS);
+    assert(Reads == Words && Event.Used == 0);
+    /* Bytes of the log are not wake requests */
+    assert(Wakes == 0);
+    Queue = NULL;
+    Reads = 0;
+}
+
+/* The answer comes after two long log packets */
+static void
+CheckLongLog(void)
+{
+    static ULONG Data[249];
+    UCHAR *Bytes = (UCHAR *)Data;
+    const UCHAR Answer[] = {4, 14, 4, 1, 3, 12, 0};
+    QCA_EVENT Event = {0};
+    NTSTATUS Status;
+    ULONG Port = 0, Packet;
+
+    for (Packet = 0; Packet < 2; ++Packet, Bytes += 493)
+    {
+        Bytes[0] = 2;
+        Bytes[1] = 0xdc;
+        Bytes[2] = 0x2e;
+        Bytes[3] = 0xe8;
+        Bytes[4] = 1;
+    }
+    memcpy(Bytes, Answer, sizeof(Answer));
+    Queue = Data;
+    Reads = Words = 0;
+    Backlog = 249;
+    Last = 0x90000001;
+    Status = QcaCommand(&Port, 0x0c03, &Event);
+    assert(Status == STATUS_SUCCESS);
+    assert(Reads == 249 && Event.Used == 0);
+    Queue = NULL;
+    Reads = Words = 0;
+}
+
 int main(void)
 {
     UCHAR Version[] = {4, 14, 12, 1, 1, 16, 0, 9, 1, 2, 9, 29, 0, 3, 4};
@@ -151,6 +232,8 @@ int main(void)
     UCHAR Soc[17] = {4, 255, 14, 0, 2, 10};
     CheckFirmware();
     CheckStream();
+    CheckLog();
+    CheckLongLog();
     Check(Soc, sizeof(Soc), 0xfc00, QcaComplete);
     assert(QcaGet32(Soc + 5) == 10);
     Check(Maximum, sizeof(Maximum), 0x1001, QcaPending);

@@ -13,6 +13,10 @@ typedef struct _QCA_EVENT
 {
     unsigned char Bytes[258];
     unsigned int Used;
+    /* An ACL packet between the events, which is dropped */
+    unsigned char InAcl;
+    unsigned char AclHeader[4];
+    unsigned int AclUsed;
 } QCA_EVENT;
 
 typedef enum _QCA_RESULT
@@ -42,6 +46,25 @@ QcaConsume(QCA_EVENT *Event, unsigned char Byte, unsigned int Opcode)
     unsigned char *Frame = Event->Bytes;
 
     ASSERT(Event->Used < sizeof(Event->Bytes));
+    if (Event->InAcl)
+    {
+        if (Event->AclUsed < sizeof(Event->AclHeader))
+            Event->AclHeader[Event->AclUsed] = Byte;
+        Event->AclUsed++;
+        if (Event->AclUsed >= sizeof(Event->AclHeader) &&
+            Event->AclUsed == sizeof(Event->AclHeader) + QcaGet16(Event->AclHeader + 2))
+        {
+            Event->InAcl = 0;
+        }
+        return QcaPending;
+    }
+    /* Without a connection there is no data, but the radio sends its debug log this way */
+    if (!Event->Used && Byte == 2)
+    {
+        Event->InAcl = 1;
+        Event->AclUsed = 0;
+        return QcaPending;
+    }
     if (!Event->Used && Byte != 4)
     {
         if (Byte == 0xfd)

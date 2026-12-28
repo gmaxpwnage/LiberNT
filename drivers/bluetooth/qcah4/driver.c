@@ -87,7 +87,8 @@ QcaCommand(PULONG Port, ULONG Opcode, QCA_EVENT *Event)
     }
     else if (Opcode != QCA_TLV_REPLY && !QcaWrite(Port, 1 | (Opcode << 8), 4))
         return STATUS_IO_TIMEOUT;
-    for (Count = 0; Count < 1000 && KeQueryInterruptTime() - Start < 10000000; Count++)
+    /* Several long packets of its debug log may come before the answer */
+    for (Count = 0; Count < 10000 && KeQueryInterruptTime() - Start < 50000000; Count++)
     {
         Fifo = READ(Port, 0x804);
         if (!(Fifo & 0x1ffffff))
@@ -113,7 +114,8 @@ QcaCommand(PULONG Port, ULONG Opcode, QCA_EVENT *Event)
         }
         if (Fifo & 0x80000000)
             WRITE(Port, 0x648, 1u << 27);
-        if (Complete)
+        /* The next reader expects the start of a packet */
+        if (Complete && !Event->InAcl)
             return STATUS_SUCCESS;
     }
     DPRINT1("qcah4: RX timeout irq %08lx ios %08lx status %08lx\n",
@@ -267,7 +269,8 @@ QcaIdentify(PULONG Port, ULONG Sampling, const UCHAR *Address)
         return STATUS_IO_TIMEOUT;
     Io->Sleep(100);
     WRITE(Port, 0x25c, 0);
-    WRITE(Port, 0x814, 2);
+    /* The radio pauses at this many of the 16 words, and reads may be a clock tick apart */
+    WRITE(Port, 0x814, 12);
     WRITE(Port, 0x648, MAXULONG);
     WRITE(Port, 0x630, QCA_START);
     Status = QcaCommand(Port, 0xfc00, &Event);
