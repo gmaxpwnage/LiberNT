@@ -37,6 +37,7 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(QCA_RADIO, QcaRadio)
 
 DRIVER_INITIALIZE DriverEntry;
 static EVT_WDF_DRIVER_DEVICE_ADD QcaAdd;
+static EVT_WDF_WORKITEM QcaOpenLater;
 static EVT_WDF_DEVICE_D0_ENTRY QcaStart;
 static EVT_WDF_DEVICE_D0_EXIT QcaStop;
 static EVT_WDF_DEVICE_D0_ENTRY QcaRadioStart;
@@ -432,6 +433,27 @@ QcaCreateRadio(WDFDEVICE Device)
     return STATUS_SUCCESS;
 }
 
+/* The firmware takes about 17 s at this speed, and Plug and Play starts no other device while a start routine runs */
+static VOID NTAPI
+QcaOpenLater(WDFWORKITEM Item)
+{
+    WDFDEVICE Device = WdfWorkItemGetParentObject(Item);
+    QCA_DEVICE *Dev = QcaDevice(Device);
+    NTSTATUS Status;
+
+    ASSERT(!Dev->Child);
+    Status = QcaOpen(Dev);
+    if (NT_SUCCESS(Status))
+    {
+        Status = QcaCreateRadio(Device);
+        if (!NT_SUCCESS(Status))
+            QcaClose(Dev);
+    }
+    DPRINT1("qcah4: transport start %lx\n", Status);
+    if (!NT_SUCCESS(Status))
+        WdfDeviceSetFailed(Device, WdfDeviceFailedNoRestart);
+}
+
 static NTSTATUS NTAPI
 QcaStart(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Previous)
 {
@@ -439,14 +461,14 @@ QcaStart(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Previous)
     NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(Previous);
-    Status = QcaOpen(Dev);
-    if (NT_SUCCESS(Status) && !Dev->Child)
+    if (!Dev->Child)
     {
-        Status = QcaCreateRadio(Device);
-        if (!NT_SUCCESS(Status))
-            QcaClose(Dev);
+        WdfWorkItemEnqueue(Dev->Opener);
+        return STATUS_SUCCESS;
     }
-    DPRINT1("qcah4: transport start %lx\n", Status);
+    /* The radio device exists already and starts next, so the transport has to be ready */
+    Status = QcaOpen(Dev);
+    DPRINT1("qcah4: transport restart %lx\n", Status);
     return Status;
 }
 
@@ -454,6 +476,7 @@ static NTSTATUS NTAPI
 QcaStop(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
 {
     UNREFERENCED_PARAMETER(Target);
+    WdfWorkItemFlush(QcaDevice(Device)->Opener);
     return QcaClose(QcaDevice(Device));
 }
 
@@ -462,7 +485,9 @@ QcaAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
 {
     WDF_PNPPOWER_EVENT_CALLBACKS Callbacks;
     WDF_OBJECT_ATTRIBUTES Attributes;
+    WDF_WORKITEM_CONFIG Config;
     WDFDEVICE Device;
+    NTSTATUS Status;
 
     UNREFERENCED_PARAMETER(Driver);
     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&Callbacks);
@@ -470,7 +495,14 @@ QcaAdd(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
     Callbacks.EvtDeviceD0Exit = QcaStop;
     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &Callbacks);
     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&Attributes, QCA_DEVICE);
-    return WdfDeviceCreate(&Init, &Attributes, &Device);
+    Status = WdfDeviceCreate(&Init, &Attributes, &Device);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    WDF_WORKITEM_CONFIG_INIT(&Config, QcaOpenLater);
+    Config.AutomaticSerialization = FALSE;
+    WDF_OBJECT_ATTRIBUTES_INIT(&Attributes);
+    Attributes.ParentObject = Device;
+    return WdfWorkItemCreate(&Config, &Attributes, &QcaDevice(Device)->Opener);
 }
 
 NTSTATUS NTAPI

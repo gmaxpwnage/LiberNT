@@ -34,3 +34,10 @@ add_executable(qcah4_tx t_qcah4_tx.c ${CMAKE_CURRENT_BINARY_DIR}/qcah4_tx.h)
 target_include_directories(qcah4_tx PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
     ${REACTOS_HOST_SOURCE_ROOT}/drivers/bluetooth/qcah4)
 add_test(NAME bluetooth.qcah4_tx COMMAND qcah4_tx)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcah4_start.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bluetooth/qcah4/transport.c
+    FUNCTIONS QcaOpenLater? QcaStart QcaStop)
+add_executable(qcah4_start t_qcah4_start.c ${CMAKE_CURRENT_BINARY_DIR}/qcah4_start.h)
+target_include_directories(qcah4_start PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME bluetooth.qcah4_start COMMAND qcah4_start)

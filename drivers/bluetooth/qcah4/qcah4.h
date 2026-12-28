@@ -21,6 +21,7 @@ typedef struct _QCA_DEVICE
     ULONG Sampling, AddedVotes;
     BOOLEAN ClockSaved, Configured;
     WDFDEVICE Child;
+    WDFWORKITEM Opener;
 } QCA_DEVICE;
 
 WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(QCA_DEVICE, QcaDevice)
