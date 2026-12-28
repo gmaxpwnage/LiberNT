@@ -7,19 +7,7 @@
 
 #include "qcmodem.h"
 
-/* Power requests: the second request set of this processor's block, one command at a time */
-#define QCM_REQUEST_SET             (0xd00 + 672)
-#define QCM_REQUEST_WAIT            (QCM_REQUEST_SET + 0x10)
-#define QCM_REQUEST_CONTROL         (QCM_REQUEST_SET + 0x14)
-#define QCM_REQUEST_ENABLE          (QCM_REQUEST_SET + 0x1c)
-#define QCM_REQUEST_KIND            (QCM_REQUEST_SET + 0x30)
-#define QCM_REQUEST_ADDRESS         (QCM_REQUEST_SET + 0x34)
-#define QCM_REQUEST_DATA            (QCM_REQUEST_SET + 0x38)
-#define QCM_REQUEST_STATUS          (QCM_REQUEST_SET + 0x3c)
-#define QCM_REQUEST_WRITE           0x10108
-#define QCM_REQUEST_ACTIVE          0x10000
-#define QCM_REQUEST_START           0x1000000
-#define QCM_REQUEST_DONE            0x10000
+#include <libernt/drivers/sdm670power.h>
 
 /* Resources and their highest levels, from the command database of the chip */
 #define QCM_POWER_CX                0x30000
@@ -30,7 +18,6 @@
 #define QCM_POWER_MODEM_TOP         8
 #define QCM_POWER_CRYSTAL           0x30080
 #define QCM_POWER_CRYSTAL_ON        3
-#define QCM_RADIO_CLOCK             0x4c400
 
 /* Mailbox of the always-on processor */
 #define QCM_MAILBOX_MAGIC           0x4d41494c
@@ -162,22 +149,7 @@ QcmRequestPower(
     _In_ ULONG Resource,
     _In_ ULONG Value)
 {
-    PUCHAR Requests = Link->Hardware.PowerRequests;
-    NTSTATUS Status;
-
-    QcmWrite(Requests, QCM_REQUEST_CONTROL, 0);
-    QcmWrite(Requests, QCM_REQUEST_ENABLE, 0);
-    QcmWrite(Requests, QCM_REQUEST_KIND, QCM_REQUEST_WRITE);
-    QcmWrite(Requests, QCM_REQUEST_ADDRESS, Resource);
-    QcmWrite(Requests, QCM_REQUEST_DATA, Value);
-    QcmWrite(Requests, QCM_REQUEST_WAIT, 1);
-    QcmWrite(Requests, QCM_REQUEST_ENABLE, 1);
-    QcmWrite(Requests, QCM_REQUEST_CONTROL, QCM_REQUEST_ACTIVE);
-    QcmWrite(Requests, QCM_REQUEST_CONTROL, QCM_REQUEST_ACTIVE | QCM_REQUEST_START);
-    Status = QcmWait(Requests, QCM_REQUEST_STATUS, QCM_REQUEST_DONE, QCM_REQUEST_DONE, 20, "power request");
-    QcmWrite(Requests, QCM_REQUEST_CONTROL, 0);
-    QcmWrite(Requests, QCM_REQUEST_ENABLE, 0);
-    return Status;
+    return Sdm670RequestPower(Link->Hardware.PowerRequests, Resource, Value);
 }
 
 NTSTATUS
@@ -185,35 +157,7 @@ QcmSetRadioPower(
     _In_ PQCM_LINK Link,
     _In_ BOOLEAN On)
 {
-    /* Supplies of the WCN3990, in the order they are turned on, and their millivolts */
-    static const struct
-    {
-        ULONG Resource;
-        ULONG Millivolts;
-    } Supplies[] =
-    {
-        { 0x40a00, 800 },
-        { 0x40c00, 1800 },
-        { 0x40600, 1304 },
-        { 0x41600, 3312 },
-    };
-    NTSTATUS Status = STATUS_SUCCESS;
-    ULONG Index;
-
-    for (Index = 0; Index < RTL_NUMBER_OF(Supplies) && NT_SUCCESS(Status); ++Index)
-    {
-        if (On)
-        {
-            Status = QcmRequestPower(Link, Supplies[Index].Resource, Supplies[Index].Millivolts);
-            if (NT_SUCCESS(Status))
-                Status = QcmRequestPower(Link, Supplies[Index].Resource + QCM_SUPPLY_MODE, QCM_SUPPLY_FULL_POWER);
-        }
-        if (NT_SUCCESS(Status))
-            Status = QcmRequestPower(Link, Supplies[Index].Resource + QCM_SUPPLY_ENABLE, On);
-    }
-    if (NT_SUCCESS(Status))
-        Status = QcmRequestPower(Link, QCM_RADIO_CLOCK + QCM_SUPPLY_ENABLE, On);
-    return Status;
+    return Sdm670RadioPower(Link->Hardware.PowerRequests, On);
 }
 
 /* Tells the always-on processor that another one starts */

@@ -6,6 +6,7 @@
  */
 
 #include <ntddk.h>
+#include <libernt/drivers/sdm670power.h>
 #include <hidport.h>
 #include <libernt/drivers/fdtdrv.h>
 
@@ -658,6 +659,7 @@ TouchStartClocks(
     const UCHAR *Clocks;
     ULONG Length, Controller, Size;
     PULONG Vote;
+    NTSTATUS Status = STATUS_DEVICE_CONFIGURATION_ERROR;
     PUCHAR Gcc;
 
     Clocks = FdtGetProperty(&Tree->Fdt, Bus, "clocks", &Length);
@@ -672,12 +674,11 @@ TouchStartClocks(
     if (Size >= GCC_APCS_CLOCK_VOTE + sizeof(ULONG))
     {
         Vote = (PULONG)(Gcc + GCC_APCS_CLOCK_VOTE);
-        WRITE_REGISTER_ULONG(Vote, READ_REGISTER_ULONG(Vote) | GCC_QUP1_AHB_VOTES | GCC_QUP1_ENGINE_VOTE(EngineIndex));
-        (VOID)READ_REGISTER_ULONG(Vote);
+        Status = Sdm670ClockVote(Vote, GCC_QUP1_AHB_VOTES | GCC_QUP1_ENGINE_VOTE(EngineIndex), 0, NULL);
         KeStallExecutionProcessor(200);
     }
     MmUnmapIoSpace(Gcc, Size);
-    return Size >= GCC_APCS_CLOCK_VOTE + sizeof(ULONG) ? STATUS_SUCCESS : STATUS_DEVICE_CONFIGURATION_ERROR;
+    return Status;
 }
 
 /* TODO: the firmware has to leave the touch supply, reset line and I2C pins on: they need PMIC and pin drivers */

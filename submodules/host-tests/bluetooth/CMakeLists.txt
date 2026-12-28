@@ -14,3 +14,23 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/rtk_core_code.h
 add_executable(rtk_core t_rtk_core.c ${CMAKE_CURRENT_BINARY_DIR}/rtk_core_code.h)
 target_include_directories(rtk_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME bluetooth.rtk_core COMMAND rtk_core)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcah4_command.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bluetooth/qcah4/driver.c
+    FUNCTIONS QcaCommand)
+add_executable(qcah4_test t_qcah4.c ${CMAKE_CURRENT_BINARY_DIR}/qcah4_command.h)
+target_include_directories(qcah4_test PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bluetooth/qcah4)
+add_test(NAME bluetooth.qcah4 COMMAND qcah4_test)
+
+add_executable(sdm670_power t_sdm670_power.c)
+target_include_directories(sdm670_power PRIVATE ${REACTOS_HOST_SOURCE_ROOT}/sdk/include/libernt/drivers)
+add_test(NAME bluetooth.sdm670_power COMMAND sdm670_power)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcah4_tx.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bluetooth/qcah4/transport.c
+    FUNCTIONS QcaTransmit)
+add_executable(qcah4_tx t_qcah4_tx.c ${CMAKE_CURRENT_BINARY_DIR}/qcah4_tx.h)
+target_include_directories(qcah4_tx PRIVATE ${CMAKE_CURRENT_BINARY_DIR}
+    ${REACTOS_HOST_SOURCE_ROOT}/drivers/bluetooth/qcah4)
+add_test(NAME bluetooth.qcah4_tx COMMAND qcah4_tx)

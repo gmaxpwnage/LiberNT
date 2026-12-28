@@ -1,0 +1,40 @@
+; PROJECT:     LiberNT Qualcomm Bluetooth
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Sargo WCN3990 UART transport
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature="$Windows NT$"
+Class=System
+ClassGUID={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%Provider%
+DriverVer=12/27/2026,1.0.0.0
+
+[DestinationDirs]
+Transport.Files=12
+
+[Manufacturer]
+%Provider%=Qualcomm,NTARM64
+
+[Qualcomm.NTARM64]
+%Description%=Transport,FDT\qca_wcn3990
+
+[Transport.NT]
+CopyFiles=Transport.Files
+
+[Transport.Files]
+qcah4.sys
+
+[Transport.NT.Services]
+AddService=qcah4,0x00000002,Transport.Service
+
+[Transport.Service]
+DisplayName=%Description%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\qcah4.sys
+
+[Strings]
+Provider="LiberNT"
+Description="Qualcomm WCN3990 Bluetooth UART"

@@ -6,6 +6,7 @@
  */
 
 #include "qcmodem.h"
+#include <libernt/drivers/sdm670power.h>
 
 /* Votes for the clocks of the serial engine: its two bus clocks, and engine 2 of the second group */
 #define QCM_BUS_CLOCK_VOTES             0x5200c
@@ -406,7 +407,8 @@ QcmSoundPrepare(
     ULONG Pin;
     NTSTATUS Status;
 
-    WRITE_REGISTER_ULONG(Votes, READ_REGISTER_ULONG(Votes) | QCM_BUS_CLOCKS);
+    if (!NT_SUCCESS(Sdm670ClockVote(Votes, QCM_BUS_CLOCKS, 0, NULL)))
+        return;
     KeStallExecutionProcessor(200);
 
     QcmSetPin(North, 55, QCM_PIN_FUNCTION(1));
