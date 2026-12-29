@@ -29,9 +29,11 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Arrow Clockwise/SVG/ic_fluent_arrow_clockwise_16_regular.svg
 - assets/Arrow Counterclockwise/SVG/ic_fluent_arrow_counterclockwise_16_regular.svg
 - assets/Arrow Counterclockwise/SVG/ic_fluent_arrow_counterclockwise_20_regular.svg
+- assets/Arrow Down/SVG/ic_fluent_arrow_down_16_regular.svg
 - assets/Arrow Download/SVG/ic_fluent_arrow_download_16_regular.svg
 - assets/Arrow Download/SVG/ic_fluent_arrow_download_20_regular.svg
 - assets/Arrow Eject/SVG/ic_fluent_arrow_eject_20_regular.svg
+- assets/Arrow Enter Left/SVG/ic_fluent_arrow_enter_left_20_regular.svg
 - assets/Arrow Exit/SVG/ic_fluent_arrow_exit_20_regular.svg
 - assets/Arrow Export LTR/SVG/ic_fluent_arrow_export_ltr_20_regular.svg
 - assets/Arrow Import/SVG/ic_fluent_arrow_import_16_regular.svg
@@ -90,6 +92,8 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Calculator/SVG/ic_fluent_calculator_24_regular.svg
 - assets/Calendar Clock/SVG/ic_fluent_calendar_clock_16_regular.svg
 - assets/Calendar Clock/SVG/ic_fluent_calendar_clock_20_regular.svg
+- assets/Camera/SVG/ic_fluent_camera_20_regular.svg
+- assets/Camera Switch/SVG/ic_fluent_camera_switch_20_regular.svg
 - assets/CD/SVG/ic_fluent_cd_16_regular.svg
 - assets/Checkbox Checked/SVG/ic_fluent_checkbox_checked_16_regular.svg
 - assets/Checkmark/SVG/ic_fluent_checkmark_16_regular.svg
@@ -155,6 +159,9 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Fast Forward/SVG/ic_fluent_fast_forward_16_regular.svg
 - assets/Filter/SVG/ic_fluent_filter_20_regular.svg
 - assets/Flash/SVG/ic_fluent_flash_16_regular.svg
+- assets/Flash/SVG/ic_fluent_flash_20_regular.svg
+- assets/Flash Auto/SVG/ic_fluent_flash_auto_20_regular.svg
+- assets/Flash Off/SVG/ic_fluent_flash_off_20_regular.svg
 - assets/Folder/SVG/ic_fluent_folder_20_regular.svg
 - assets/Folder Add/SVG/ic_fluent_folder_add_16_regular.svg
 - assets/Folder Arrow Right/SVG/ic_fluent_folder_arrow_right_16_regular.svg
@@ -192,6 +199,8 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Keyboard/SVG/ic_fluent_keyboard_20_regular.svg
 - assets/Keyboard/SVG/ic_fluent_keyboard_24_regular.svg
 - assets/Keyboard Shift/SVG/ic_fluent_keyboard_shift_20_regular.svg
+- assets/Keyboard Shift Uppercase/SVG/ic_fluent_keyboard_shift_uppercase_20_regular.svg
+- assets/Keyboard Tab/SVG/ic_fluent_keyboard_tab_20_regular.svg
 - assets/Laptop/SVG/ic_fluent_laptop_20_regular.svg
 - assets/Laptop/SVG/ic_fluent_laptop_32_regular.svg
 - assets/Laptop/SVG/ic_fluent_laptop_48_regular.svg
@@ -310,6 +319,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Subtract/SVG/ic_fluent_subtract_16_regular.svg
 - assets/Tab Add/SVG/ic_fluent_tab_add_20_regular.svg
 - assets/Tab Desktop Copy/SVG/ic_fluent_tab_desktop_copy_20_regular.svg
+- assets/Target/SVG/ic_fluent_target_20_regular.svg
 - assets/Text Align Left/SVG/ic_fluent_text_align_left_16_regular.svg
 - assets/Text Bullet List/SVG/ic_fluent_text_bullet_list_20_regular.svg
 - assets/Text Bullet List LTR/SVG/ic_fluent_text_bullet_list_ltr_16_regular.svg
