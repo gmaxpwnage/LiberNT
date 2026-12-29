@@ -235,10 +235,10 @@ HalpFdtWalkAttachedDevices(
     }
 }
 
-/* Most of what is on a power chip belongs to the chip's own drivers, but a battery is a device for the system */
+/* Most of what is on a power chip belongs to the chip's own drivers, but a battery and a flash are devices for the system */
 static
 VOID
-HalpFdtWalkBatteries(
+HalpFdtWalkPowerChips(
     _In_ ULONG Arbiter,
     _Out_writes_(MaximumCount) PHALP_FDT_DEVICE_NODE Devices,
     _In_ ULONG MaximumCount,
@@ -253,7 +253,9 @@ HalpFdtWalkBatteries(
         for (Node = FdtFirstChild(&HalpFdt, Chip); Node != FDT_NO_NODE && *Count < MaximumCount;
              Node = FdtNextSibling(&HalpFdt, Node))
         {
-            if (!HalpFdtHasProperty(Node, "monitored-battery") || !HalpFdtIsDevice(Node))
+            if (!HalpFdtHasProperty(Node, "monitored-battery") && !HalpFdtIsCompatible(Node, "qcom,spmi-flash-led"))
+                continue;
+            if (!HalpFdtIsDevice(Node))
                 continue;
             Devices[*Count].Node = Node;
             Devices[*Count].Parent = Chip;
@@ -294,7 +296,7 @@ HalpFdtWalk(
         else if (HalpFdtIsCompatible(Node, "qcom,geni-se-qup") && Depth + 1 < HALP_FDT_MAX_DEPTH)
             HalpFdtWalk(Node, Depth + 1, Devices, MaximumCount, Count);
         else if (HalpFdtIsCompatible(Node, HALP_FDT_SPMI_ARBITER))
-            HalpFdtWalkBatteries(Node, Devices, MaximumCount, Count);
+            HalpFdtWalkPowerChips(Node, Devices, MaximumCount, Count);
     }
 }
 

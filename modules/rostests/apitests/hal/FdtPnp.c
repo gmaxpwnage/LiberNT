@@ -254,6 +254,15 @@ BuildTree(VOID)
     FdtCells("reg", 1, 0x1100);
     FdtCells("monitored-battery", 1, 2);
     FdtEndNode();
+    FdtBeginNode("led-controller@d300");
+    FdtStrings("compatible", LIST("qcom,pm660l-flash-led\0qcom,spmi-flash-led"));
+    FdtCells("reg", 1, 0xd300);
+    FdtEndNode();
+    FdtBeginNode("led-controller@d400");
+    FdtStrings("compatible", LIST("qcom,pm660l-flash-led\0qcom,spmi-flash-led"));
+    FdtStrings("status", LIST("disabled"));
+    FdtCells("reg", 1, 0xd400);
+    FdtEndNode();
     FdtEndNode();
     FdtEndNode();
 
@@ -515,10 +524,30 @@ TestBattery(PHALP_FDT_DEVICE_NODE Device)
     HeapFree(GetProcessHeap(), 0, List);
 }
 
+static
+VOID
+TestFlash(PHALP_FDT_DEVICE_NODE Device)
+{
+    PCM_RESOURCE_LIST List = (PCM_RESOURCE_LIST)(ULONG_PTR)1;
+    PWCHAR Id;
+    NTSTATUS Status;
+
+    Status = HalpFdtQueryId(Device->Node, Device->Parent, BusQueryDeviceID, &Id);
+    ok_hex(Status, STATUS_SUCCESS);
+    if (NT_SUCCESS(Status))
+    {
+        ok(!wcscmp(Id, L"FDT\\qcom_pm660l-flash-led"), "Device ID is '%ls'\n", Id);
+        HeapFree(GetProcessHeap(), 0, Id);
+    }
+    Status = HalpFdtQueryResources(Device->Node, Device->Parent, &List);
+    ok_hex(Status, STATUS_NOT_SUPPORTED);
+    ok(List == NULL, "Resources are %p\n", List);
+}
+
 START_TEST(FdtPnp)
 {
     HALP_FDT_DEVICE_NODE Devices[16];
-    ULONG Count, Usb, Fifo, Child, Keys, Pci, Charger;
+    ULONG Count, Usb, Fifo, Child, Keys, Pci, Charger, Flash;
 
     BuildTree();
     MockBlob = Builder.Blob;
@@ -528,7 +557,7 @@ START_TEST(FdtPnp)
     ok_int(MockDeviceTreeWriteSize, Builder.BlobSize);
 
     Count = HalpFdtEnumerateDevices(Devices, RTL_NUMBER_OF(Devices));
-    ok_int(Count, 7);
+    ok_int(Count, 8);
     Usb = FindDevice(Devices, Count, "usb@702280000");
     Fifo = FindDevice(Devices, Count, "fifo@37ab30000");
     Keys = FindDevice(Devices, Count, "gpio-keys");
@@ -541,6 +570,9 @@ START_TEST(FdtPnp)
     ok_int(Pci, 4);
     Charger = FindDevice(Devices, Count, "charger@1000");
     ok_int(Charger, 6);
+    Flash = FindDevice(Devices, Count, "led-controller@d300");
+    ok_int(Flash, 7);
+    ok(FindDevice(Devices, Count, "led-controller@d400") == MAXULONG, "A disabled flash was enumerated\n");
     ok(FindDevice(Devices, Count, "temp-alarm@2400") == MAXULONG, "A device on a power chip was enumerated\n");
     ok(FindDevice(Devices, Count, "charger@1100") == MAXULONG, "A disabled charger was enumerated\n");
     ok(FindDevice(Devices, Count, "interrupt-controller@28e100000") == MAXULONG, "The root interrupt controller was enumerated\n");
@@ -563,4 +595,6 @@ START_TEST(FdtPnp)
         TestPciHost(&Devices[Pci]);
     if (Charger < Count)
         TestBattery(&Devices[Charger]);
+    if (Flash < Count)
+        TestFlash(&Devices[Flash]);
 }
