@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Qualcomm I2C Touch Screen Driver
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Synaptics RMI4 touch screens behind an SDM670 GENI I2C controller, as an absolute pointer
+ * PURPOSE:     Synaptics RMI4 touch screens behind an SDM670 GENI I2C controller, as a HID touch screen
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -9,6 +9,7 @@
 #include <libernt/drivers/sdm670power.h>
 #include <hidport.h>
 #include <libernt/drivers/fdtdrv.h>
+#include "report.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -82,25 +83,10 @@
 #define RMI_F01_CTRL_NO_SLEEP       0x04
 #define RMI_F01_CTRL_CONFIGURED     0x80
 #define RMI_F12_HAS_DESCRIPTORS     0x01
-#define RMI_F12_OBJECT_SIZE         8
-#define RMI_F12_FINGER              0x01
-#define RMI_F12_GLOVED_FINGER       0x06
 #define RMI_MAX_BLOCK               255
 
-#define TOUCH_MAX_OBJECTS           10
-#define TOUCH_NO_OBJECT             MAXULONG
 #define TOUCH_POLL_MS               10
 #define TOUCH_QUEUED_REPORTS        32
-
-#pragma pack(push, 1)
-typedef struct _TOUCH_REPORT
-{
-    UCHAR Buttons;
-    USHORT X;
-    USHORT Y;
-} TOUCH_REPORT, *PTOUCH_REPORT;
-#pragma pack(pop)
-C_ASSERT(sizeof(TOUCH_REPORT) == 5);
 
 typedef struct _RMI_REGISTER_MAP
 {
@@ -134,8 +120,7 @@ typedef struct _TOUCH_DEVICE
     USHORT MaxY;
     RMI_REGISTER_MAP Map;
 
-    ULONG Tracked;
-    TOUCH_REPORT Last;
+    TOUCH_CONTACTS Contacts;
     ULONG Errors;
 
     PKTHREAD Thread;
@@ -150,20 +135,6 @@ typedef struct _TOUCH_DEVICE
 } TOUCH_DEVICE, *PTOUCH_DEVICE;
 
 DRIVER_INITIALIZE DriverEntry;
-
-/* One finger as an absolute pointer; the X and Y maxima are filled in from the controller */
-static const UCHAR TouchDescriptor[] =
-{
-    0x05, 0x01, 0x09, 0x02, 0xA1, 0x01, 0x09, 0x01, 0xA1, 0x00,
-    0x05, 0x09, 0x19, 0x01, 0x29, 0x01, 0x15, 0x00, 0x25, 0x01, 0x95, 0x01, 0x75, 0x01, 0x81, 0x02,
-    0x95, 0x01, 0x75, 0x07, 0x81, 0x03,
-    0x05, 0x01, 0x15, 0x00, 0x75, 0x10, 0x95, 0x01,
-    0x09, 0x30, 0x26, 0x00, 0x00, 0x81, 0x02,
-    0x09, 0x31, 0x26, 0x00, 0x00, 0x81, 0x02,
-    0xC0, 0xC0
-};
-#define TOUCH_DESCRIPTOR_MAX_X      43
-#define TOUCH_DESCRIPTOR_MAX_Y      50
 
 static
 PTOUCH_DEVICE
@@ -510,7 +481,6 @@ RmiInitialize(
         return STATUS_NOT_SUPPORTED;
     Device->ObjectRegister = Device->F12Data + Offset;
     Device->ObjectCount = min(Size / RMI_F12_OBJECT_SIZE, TOUCH_MAX_OBJECTS);
-    Device->Tracked = TOUCH_NO_OBJECT;
     return RmiConfigure(Device);
 }
 
@@ -566,50 +536,13 @@ TouchQueueReport(
 }
 
 static
-VOID
-TouchHandleObjects(
-    _Inout_ PTOUCH_DEVICE Device,
-    _In_reads_bytes_(Device->ObjectCount * RMI_F12_OBJECT_SIZE) const UCHAR *Objects)
-{
-    TOUCH_REPORT Report = Device->Last;
-    const UCHAR *Object;
-    ULONG Index;
-
-#define TOUCH_IS_FINGER(Type) ((Type) == RMI_F12_FINGER || (Type) == RMI_F12_GLOVED_FINGER)
-    if (Device->Tracked != TOUCH_NO_OBJECT && !TOUCH_IS_FINGER(Objects[Device->Tracked * RMI_F12_OBJECT_SIZE]))
-    {
-        /* Lift where the finger last was, before any other finger can take over */
-        Device->Tracked = TOUCH_NO_OBJECT;
-        Report.Buttons = 0;
-        Device->Last = Report;
-        TouchQueueReport(Device, &Report);
-        return;
-    }
-    for (Index = 0; Device->Tracked == TOUCH_NO_OBJECT && Index < Device->ObjectCount; ++Index)
-    {
-        if (TOUCH_IS_FINGER(Objects[Index * RMI_F12_OBJECT_SIZE]))
-            Device->Tracked = Index;
-    }
-    if (Device->Tracked == TOUCH_NO_OBJECT)
-        return;
-#undef TOUCH_IS_FINGER
-
-    Object = Objects + Device->Tracked * RMI_F12_OBJECT_SIZE;
-    Report.Buttons = 1;
-    Report.X = min((USHORT)(Object[1] | (Object[2] << 8)), Device->MaxX);
-    Report.Y = min((USHORT)(Object[3] | (Object[4] << 8)), Device->MaxY);
-    if (RtlEqualMemory(&Report, &Device->Last, sizeof(Report)))
-        return;
-    Device->Last = Report;
-    TouchQueueReport(Device, &Report);
-}
-
-static
 NTSTATUS
 TouchPoll(
     _Inout_ PTOUCH_DEVICE Device)
 {
     UCHAR State[5], Objects[TOUCH_MAX_OBJECTS * RMI_F12_OBJECT_SIZE];
+    TOUCH_REPORT Report;
+    BOOLEAN News;
     NTSTATUS Status;
 
     Status = RmiRead(Device, Device->F01Data, State, 1 + Device->InterruptBytes);
@@ -618,14 +551,22 @@ TouchPoll(
     if (State[0] & RMI_F01_STATUS_UNCONFIGURED)
     {
         DPRINT1("qcomtouch: the controller restarted, setting it up again\n");
+        Device->Contacts.Held = 0;
         return RmiConfigure(Device);
     }
-    if (!(State[1 + Device->F12InterruptByte] & Device->F12InterruptMask))
-        return STATUS_SUCCESS;
-    Status = RmiRead(Device, Device->ObjectRegister, Objects, Device->ObjectCount * RMI_F12_OBJECT_SIZE);
-    if (NT_SUCCESS(Status))
-        TouchHandleObjects(Device, Objects);
-    return Status;
+    News = (State[1 + Device->F12InterruptByte] & Device->F12InterruptMask) != 0;
+    if (News)
+    {
+        Status = RmiRead(Device, Device->ObjectRegister, Objects, Device->ObjectCount * RMI_F12_OBJECT_SIZE);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    if (TouchBuildReport(&Device->Contacts, News ? Objects : NULL, Device->ObjectCount, Device->MaxX, Device->MaxY,
+                         KeQueryInterruptTime(), &Report))
+    {
+        TouchQueueReport(Device, &Report);
+    }
+    return STATUS_SUCCESS;
 }
 
 /* TODO: wait for the attention line instead of polling once a driver for the SDM670 pin controller exists */
@@ -783,7 +724,7 @@ TouchStart(
     KeInitializeEvent(&Device->StopEvent, NotificationEvent, FALSE);
     Device->Errors = 0;
     Device->QueueHead = Device->QueueCount = 0;
-    RtlZeroMemory(&Device->Last, sizeof(Device->Last));
+    RtlZeroMemory(&Device->Contacts, sizeof(Device->Contacts));
     Status = PsCreateSystemThread(&Thread, THREAD_ALL_ACCESS, NULL, NULL, NULL, TouchWorker, Device);
     if (!NT_SUCCESS(Status))
         goto Failed;
@@ -913,19 +854,15 @@ TouchInternalDeviceControl(
             Descriptor.bcdHID = 0x0111;
             Descriptor.bNumDescriptors = 1;
             Descriptor.DescriptorList[0].bReportType = HID_REPORT_DESCRIPTOR_TYPE;
-            Descriptor.DescriptorList[0].wReportLength = sizeof(TouchDescriptor);
+            Descriptor.DescriptorList[0].wReportLength = TOUCH_DESCRIPTOR_SIZE;
             return TouchCompleteWithData(Irp, &Descriptor, sizeof(Descriptor));
         }
 
         case IOCTL_HID_GET_REPORT_DESCRIPTOR:
         {
-            UCHAR Descriptor[sizeof(TouchDescriptor)];
+            UCHAR Descriptor[TOUCH_DESCRIPTOR_SIZE];
 
-            RtlCopyMemory(Descriptor, TouchDescriptor, sizeof(Descriptor));
-            Descriptor[TOUCH_DESCRIPTOR_MAX_X] = (UCHAR)Device->MaxX;
-            Descriptor[TOUCH_DESCRIPTOR_MAX_X + 1] = (UCHAR)(Device->MaxX >> 8);
-            Descriptor[TOUCH_DESCRIPTOR_MAX_Y] = (UCHAR)Device->MaxY;
-            Descriptor[TOUCH_DESCRIPTOR_MAX_Y + 1] = (UCHAR)(Device->MaxY >> 8);
+            TouchBuildDescriptor(Device->MaxX, Device->MaxY, Descriptor);
             return TouchCompleteWithData(Irp, Descriptor, sizeof(Descriptor));
         }
 
@@ -937,6 +874,22 @@ TouchInternalDeviceControl(
             Attributes.Size = sizeof(Attributes);
             Attributes.VendorID = 0x06CB; /* Synaptics */
             return TouchCompleteWithData(Irp, &Attributes, sizeof(Attributes));
+        }
+
+        case IOCTL_HID_GET_FEATURE:
+        {
+            PHID_XFER_PACKET Packet = Irp->UserBuffer;
+            PTOUCH_LIMIT_REPORT Limit;
+
+            if (!Packet || !Packet->reportBuffer || Packet->reportId != TOUCH_LIMIT_REPORT_ID ||
+                Packet->reportBufferLen < sizeof(*Limit))
+            {
+                return TouchComplete(Irp, STATUS_INVALID_PARAMETER, 0);
+            }
+            Limit = (PTOUCH_LIMIT_REPORT)Packet->reportBuffer;
+            Limit->ReportId = TOUCH_LIMIT_REPORT_ID;
+            Limit->MaximumCount = (UCHAR)Device->ObjectCount;
+            return TouchComplete(Irp, STATUS_SUCCESS, sizeof(*Limit));
         }
 
         case IOCTL_HID_ACTIVATE_DEVICE:
