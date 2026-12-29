@@ -16,6 +16,7 @@
 #include "appbar.h"
 #include "quicklinks.h"
 #include <dwmapi.h>
+#include <libernt/autorotation.h>
 #include <libernt/dwmframe.h>
 #include <libernt/shelltoast.h>
 #include <libernt/windowrefit.h>
@@ -72,6 +73,7 @@ HRESULT TrayWindowCtxMenuCreator(ITrayWindow * TrayWnd, IContextMenu ** ppCtxMen
 #define IDHK_ACCESSIBILITY 0x20c
 #define IDHK_SCREENSHOT 0x20d
 #define IDHK_QUICK_LINKS 0x20e
+#define IDHK_ROTATION_LOCK 0x20f
 
 enum { NONE, TILED, CASCADED } g_Arrangement = NONE;
 
@@ -2714,6 +2716,14 @@ public:
         case IDHK_SCREENSHOT:
             TrayScreenshot_Capture();
             break;
+        case IDHK_ROTATION_LOCK:
+        {
+            AR_STATE State;
+
+            if (GetAutoRotationState(&State) && !(State & (AR_NOSENSOR | AR_NOT_SUPPORTED)))
+                NtUserSetAutoRotation((State & AR_DISABLED) != 0);
+            break;
+        }
         case IDHK_QUICK_LINKS:
             ShowQuickLinks(NULL);
             break;
@@ -5303,6 +5313,7 @@ ChangePos:
             MAKELONG(IDHK_ACCESSIBILITY,  MAKEWORD('U', MOD_WIN)),
             MAKELONG(IDHK_SCREENSHOT,     MAKEWORD(VK_SNAPSHOT, MOD_WIN)),
             MAKELONG(IDHK_QUICK_LINKS,    MAKEWORD('X', MOD_WIN)),
+            MAKELONG(IDHK_ROTATION_LOCK,  MAKEWORD('O', MOD_WIN)),
         };
         static const UINT taskmods[] =
         {

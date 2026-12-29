@@ -729,6 +729,7 @@
 #define IDS_SHOW_SOUNDS_DESC           1067
 #define IDS_ACCESS_TIMEOUT             1068
 #define IDS_ACCESS_TIMEOUT_MS          1069
+#define IDS_ROTATION_LOCK              1070
 #define IDS_CONTRAST_THEMES            730
 #define IDS_CONTRAST_THEMES_DESC       731
 #define IDS_CONTRAST_KEYWORDS          732

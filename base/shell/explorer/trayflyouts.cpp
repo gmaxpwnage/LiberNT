@@ -2,6 +2,7 @@
 #include <math.h>
 #include <commctrl.h>
 #include <windowsx.h>
+#include <libernt/autorotation.h>
 #include <libernt/dwmframe.h>
 #include <libernt/nlaprobe.h>
 #include <shellframe.h>
@@ -11677,7 +11678,8 @@ enum
     TFY_QSTILE_WIFI,
     TFY_QSTILE_ETHERNET,
     TFY_QSTILE_BLUETOOTH,
-    TFY_QSTILE_POWER
+    TFY_QSTILE_POWER,
+    TFY_QSTILE_ROTATION
 };
 
 #define TFY_QSHIT_NONE      -1
@@ -12012,6 +12014,7 @@ public:
     VOID BuildTiles()
     {
         BOOL bRestore = TRUE, bOn;
+        AR_STATE Rotation = AR_NOT_SUPPORTED;
         WCHAR szStatus[64];
 
         m_cTiles = 0;
@@ -12028,6 +12031,11 @@ public:
                 L"Not connected")->bEnabled = m_Wired.cDevices != 0;
         m_bAirplane = CTrayNetworkWnd::LoadAirplane(&bRestore);
         AddTile(TFY_QSTILE_POWER, FALSE, TRUE, FALSE, m_szPowerPlan);
+        if (GetAutoRotationState(&Rotation) && !(Rotation & (AR_NOSENSOR | AR_NOT_SUPPORTED)))
+        {
+            bOn = (Rotation & AR_DISABLED) != 0;
+            AddTile(TFY_QSTILE_ROTATION, TRUE, FALSE, bOn, bOn ? L"On" : L"Off");
+        }
     }
 
     VOID QueryDevices()
@@ -13298,6 +13306,7 @@ public:
             case TFY_QSTILE_WIFI: return pTile->bOn ? L"wifi_1_20_regular" : L"wifi_off_20_regular";
             case TFY_QSTILE_ETHERNET: return L"plug_connected_20_regular";
             case TFY_QSTILE_BLUETOOTH: return L"bluetooth_20_regular";
+            case TFY_QSTILE_ROTATION: return L"lock_closed_20_regular";
             default: return L"battery_saver_20_regular";
         }
     }
@@ -13309,6 +13318,7 @@ public:
             case TFY_QSTILE_WIFI: return L"Wi-Fi";
             case TFY_QSTILE_ETHERNET: return L"Ethernet";
             case TFY_QSTILE_BLUETOOTH: return L"Bluetooth";
+            case TFY_QSTILE_ROTATION: return L"Rotation lock";
             default: return L"Power mode";
         }
     }
@@ -13619,6 +13629,10 @@ public:
                 FadeOut();
                 TrayPower_Toggle(hwndOwner, &rcAnchor);
                 return;
+            case TFY_QSTILE_ROTATION:
+                if (!NtUserSetAutoRotation(pTile->bOn))
+                    return;
+                break;
             case TFY_QSTILE_ETHERNET:
                 if (bMore)
                 {

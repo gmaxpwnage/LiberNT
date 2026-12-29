@@ -14,6 +14,7 @@
 #include <winioctl.h>
 #include <ntddvdeo.h>
 #include <algorithm>
+#include <libernt/autorotation.h>
 extern "C"
 {
 #include <libernt/monitordpi.h>
@@ -998,6 +999,7 @@ BuildDisplay(PageBuilder &page)
     DISPLAY_DEVICEW adapter = { sizeof(adapter) };
     SettingsHost *host = page.Host;
     int selected = 0, frequencyIndex = -1;
+    AR_STATE rotation = AR_NOT_SUPPORTED;
 
     if (page.Indexing)
     {
@@ -1005,6 +1007,7 @@ BuildDisplay(PageBuilder &page)
         page.Choice(Str(IDS_SCALE), Str(IDS_SCALE_DESC), L"zoom_in_20_regular", options, -1, nullptr);
         page.Choice(Str(IDS_RESOLUTION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
         page.Choice(Str(IDS_ORIENTATION), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
+        page.Toggle(Str(IDS_ROTATION_LOCK), std::wstring(), L"lock_closed_20_regular", false, nullptr);
         page.Choice(Str(IDS_MULTIPLE_DISPLAYS), std::wstring(), L"desktop_20_regular", options, -1, nullptr);
         page.Toggle(Str(IDS_MAKE_MAIN_DISPLAY), std::wstring(), L"desktop_20_regular", false, nullptr);
         page.Choice(Str(IDS_REFRESH_RATE), std::wstring(), L"desktop_pulse_20_regular", options, -1, nullptr);
@@ -1162,6 +1165,11 @@ BuildDisplay(PageBuilder &page)
                     mode.dmFields = DM_DISPLAYORIENTATION | DM_PELSWIDTH | DM_PELSHEIGHT;
                     ApplyDisplayMode(host->Window(), device, mode);
                 });
+    if (GetAutoRotationState(&rotation) && !(rotation & (AR_NOSENSOR | AR_NOT_SUPPORTED)))
+    {
+        page.Toggle(Str(IDS_ROTATION_LOCK), std::wstring(), L"lock_closed_20_regular", (rotation & AR_DISABLED) != 0,
+                    [](int locked) { NtUserSetAutoRotation(!locked); });
+    }
 
     page.Group(Str(IDS_ADVANCED_DISPLAY));
     {
