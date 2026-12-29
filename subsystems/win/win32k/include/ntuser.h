@@ -3068,6 +3068,43 @@ NtUserInjectTouchInput(
     _In_ UINT32 Count,
     _In_reads_(Count) const POINTER_TOUCH_INFO *Contacts);
 
+BOOL
+NTAPI
+NtUserAutoRotateScreen(
+    _In_ ULONG Direction);
+
+BOOL
+NTAPI
+NtUserSetSensorPresence(
+    _In_ BOOL Present);
+
+BOOL
+NTAPI
+NtUserSetAutoRotation(
+    _In_ BOOL Enable);
+
+BOOL
+NTAPI
+NtUserGetAutoRotationState(
+    _Out_ PAR_STATE State);
+
+BOOL
+NTAPI
+NtUserSetDisplayAutoRotationPreferences(
+    _In_ ORIENTATION_PREFERENCE Preferences);
+
+BOOL
+NTAPI
+NtUserGetDisplayAutoRotationPreferences(
+    _Out_ ORIENTATION_PREFERENCE *Preferences);
+
+BOOL
+NTAPI
+NtUserGetDisplayAutoRotationPreferencesByProcessId(
+    _In_ DWORD ProcessId,
+    _Out_ ORIENTATION_PREFERENCE *Preferences,
+    _Out_ PBOOL Rotated);
+
 ULONG
 NTAPI
 NtUserSetProcessDpiAwarenessContext(

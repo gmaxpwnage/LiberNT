@@ -27,6 +27,20 @@ NtUserSetDisplayConfig(
     DISPLAYCONFIG_MODE_INFO *modeInfoArray,
     UINT32 flags);
 
+BOOL NTAPI
+NtUserSetDisplayAutoRotationPreferences(
+    ORIENTATION_PREFERENCE Preferences);
+
+BOOL NTAPI
+NtUserGetDisplayAutoRotationPreferences(
+    ORIENTATION_PREFERENCE *Preferences);
+
+BOOL NTAPI
+NtUserGetDisplayAutoRotationPreferencesByProcessId(
+    DWORD ProcessId,
+    ORIENTATION_PREFERENCE *Preferences,
+    BOOL *Rotated);
+
 /* Only define DISPLAYCONFIG types locally when system headers do not provide them. */
 
 
@@ -1025,9 +1039,12 @@ LONG WINAPI DisplayConfigSetDeviceInfo( DISPLAYCONFIG_DEVICE_INFO_HEADER *packet
  */
 BOOL WINAPI GetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE *orientation )
 {
-    FIXME("(%p): stub\n", orientation);
-    *orientation = ORIENTATION_PREFERENCE_NONE;
-    return TRUE;
+    return NtUserGetDisplayAutoRotationPreferences(orientation);
+}
+
+BOOL WINAPI GetDisplayAutoRotationPreferencesByProcessId( DWORD process, ORIENTATION_PREFERENCE *orientation, BOOL *rotated )
+{
+    return NtUserGetDisplayAutoRotationPreferencesByProcessId(process, orientation, rotated);
 }
 
 /***********************************************************************
@@ -1317,6 +1334,5 @@ Done:
  */
 BOOL WINAPI SetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE orientation )
 {
-    FIXME("(%d): stub\n", orientation);
-    return TRUE;
+    return NtUserSetDisplayAutoRotationPreferences(orientation);
 }

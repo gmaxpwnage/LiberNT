@@ -336,6 +336,7 @@ typedef struct _PROCESSINFO
     PRAWINPUTDEVICE pRawInputDevices;
     UINT cRawInputDevices;
     PVOID TouchInjection;
+    ULONG AutoRotationPreferences;
 
     /* ReactOS */
     FAST_MUTEX PrivateFontListLock;

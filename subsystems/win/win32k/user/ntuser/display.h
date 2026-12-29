@@ -13,3 +13,10 @@ UserAttachConsole(VOID);
 LONG
 NTAPI
 UserDetachConsole(VOID);
+
+LONG
+UserChangeDisplaySettings(
+    PUNICODE_STRING pustrDevice,
+    LPDEVMODEW pdm,
+    DWORD flags,
+    LPVOID lParam);

@@ -295,6 +295,7 @@
 @ stdcall -version=0xA00+ GetDialogControlDpiChangeBehavior(ptr)
 @ stdcall -version=0xA00+ GetDialogDpiChangeBehavior(ptr)
 @ stdcall -version=0x602+ GetDisplayAutoRotationPreferences(ptr)
+@ stdcall -version=0x602+ GetDisplayAutoRotationPreferencesByProcessId(long ptr ptr)
 @ stdcall -version=0x600+ GetDisplayConfigBufferSizes(long ptr ptr)
 @ stdcall -version=0xA00+ GetAwarenessFromDpiAwarenessContext(long)
 @ stdcall GetDlgCtrlID(long)

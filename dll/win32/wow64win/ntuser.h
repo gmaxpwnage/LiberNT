@@ -938,6 +938,14 @@ W32KAPI NTSTATUS WINAPI NtUserInitializeClientPfnArrays( const ntuser_client_fun
                                                          const ntuser_client_func_ptr *client_procsW,
                                                          const ntuser_client_func_ptr *client_workers, HINSTANCE user_module );
 W32KAPI BOOL    WINAPI NtUserInitializeTouchInjection( UINT max_count, UINT mode );
+W32KAPI BOOL    WINAPI NtUserAutoRotateScreen( ULONG direction );
+W32KAPI BOOL    WINAPI NtUserSetSensorPresence( BOOL present );
+W32KAPI BOOL    WINAPI NtUserSetAutoRotation( BOOL enable );
+W32KAPI BOOL    WINAPI NtUserGetAutoRotationState( AR_STATE *state );
+W32KAPI BOOL    WINAPI NtUserSetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE preferences );
+W32KAPI BOOL    WINAPI NtUserGetDisplayAutoRotationPreferences( ORIENTATION_PREFERENCE *preferences );
+W32KAPI BOOL    WINAPI NtUserGetDisplayAutoRotationPreferencesByProcessId( DWORD process, ORIENTATION_PREFERENCE *preferences,
+                                                                           BOOL *rotated );
 W32KAPI BOOL    WINAPI NtUserInjectTouchInput( UINT32 count, const POINTER_TOUCH_INFO *contacts );
 W32KAPI HICON   WINAPI NtUserInternalGetWindowIcon( HWND hwnd, UINT type );
 W32KAPI INT     WINAPI NtUserInternalGetWindowText( HWND hwnd, WCHAR *text, INT count );

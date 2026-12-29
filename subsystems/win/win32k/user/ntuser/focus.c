@@ -77,6 +77,7 @@ IntSetForegroundThread(PTHREADINFO pti)
    }
 
    gptiForeground = pti;
+   UserAutoRotationForeground(pti ? pti->ppi : NULL);
 }
 
 VOID FASTCALL

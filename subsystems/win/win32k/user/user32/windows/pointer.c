@@ -229,14 +229,7 @@ WINAPI
 GetAutoRotationState(
     _Out_ PAR_STATE pState)
 {
-    if (pState == NULL)
-    {
-        SetLastError(ERROR_INVALID_PARAMETER);
-        return FALSE;
-    }
-
-    *pState = AR_NOT_SUPPORTED;
-    return TRUE;
+    return NtUserGetAutoRotationState(pState);
 }
 
 BOOL

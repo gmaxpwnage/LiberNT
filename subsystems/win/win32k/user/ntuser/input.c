@@ -1089,6 +1089,7 @@ RawInputThreadMain(VOID)
     ULONG cWaitObjects = 0, cExpectedWaitObjects;
     PVOID ShutdownEvent;
     PKEVENT AssistKey;
+    PKEVENT AutoRotation;
     HWINSTA hWinSta;
     BOOL SyncDisplay;
     PUSER_SESSION Session;
@@ -1136,6 +1137,7 @@ RawInputThreadMain(VOID)
     ConsoleInputApply();
 
     AssistKey = AssistKeyOpen();
+    AutoRotation = UserWatchAutoRotation();
     PoRequestShutdownEvent(&ShutdownEvent);
     for (;;)
     {
@@ -1148,6 +1150,8 @@ RawInputThreadMain(VOID)
         WaitObjects[cWaitObjects++] = &gConsoleInputChange->Request;
         if (AssistKey)
             WaitObjects[cWaitObjects++] = AssistKey;
+        if (AutoRotation)
+            WaitObjects[cWaitObjects++] = AutoRotation;
         cExpectedWaitObjects = cWaitObjects;
         cExpectedWaitObjects += HidInputPrepareWait(WaitObjects, &cWaitObjects);
         cExpectedWaitObjects += TouchInputPrepareWait(WaitObjects, &cWaitObjects);
@@ -1197,6 +1201,11 @@ RawInputThreadMain(VOID)
                     UserEnterExclusive();
                     UserRedrawDesktopPicture();
                     UserLeave();
+                    continue;
+                }
+                else if (pSignaledObject == AutoRotation)
+                {
+                    UserAutoRotationChanged();
                     continue;
                 }
                 else if (!InputDevicesSignaled(pSignaledObject) &&

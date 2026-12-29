@@ -3861,6 +3861,57 @@ NTSTATUS WINAPI wow64_NtUserInitializeTouchInjection( UINT *args )
     return NtUserInitializeTouchInjection( max_count, mode );
 }
 
+NTSTATUS WINAPI wow64_NtUserAutoRotateScreen( UINT *args )
+{
+    ULONG direction = get_ulong( &args );
+
+    return NtUserAutoRotateScreen( direction );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetSensorPresence( UINT *args )
+{
+    BOOL present = get_ulong( &args );
+
+    return NtUserSetSensorPresence( present );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetAutoRotation( UINT *args )
+{
+    BOOL enable = get_ulong( &args );
+
+    return NtUserSetAutoRotation( enable );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetAutoRotationState( UINT *args )
+{
+    AR_STATE *state = get_ptr( &args );
+
+    return NtUserGetAutoRotationState( state );
+}
+
+NTSTATUS WINAPI wow64_NtUserSetDisplayAutoRotationPreferences( UINT *args )
+{
+    ORIENTATION_PREFERENCE preferences = get_ulong( &args );
+
+    return NtUserSetDisplayAutoRotationPreferences( preferences );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDisplayAutoRotationPreferences( UINT *args )
+{
+    ORIENTATION_PREFERENCE *preferences = get_ptr( &args );
+
+    return NtUserGetDisplayAutoRotationPreferences( preferences );
+}
+
+NTSTATUS WINAPI wow64_NtUserGetDisplayAutoRotationPreferencesByProcessId( UINT *args )
+{
+    DWORD process = get_ulong( &args );
+    ORIENTATION_PREFERENCE *preferences = get_ptr( &args );
+    BOOL *rotated = get_ptr( &args );
+
+    return NtUserGetDisplayAutoRotationPreferencesByProcessId( process, preferences, rotated );
+}
+
 NTSTATUS WINAPI wow64_NtUserInjectTouchInput( UINT *args )
 {
     UINT count = get_ulong( &args );

@@ -163,6 +163,28 @@ VOID
 NTAPI
 UserQueueDisplayDetach(VOID);
 
+/* autorotate.c */
+
+VOID
+UserQueueAutoRotation(VOID);
+
+VOID
+co_UserProcessAutoRotation(VOID);
+
+PKEVENT
+UserWatchAutoRotation(VOID);
+
+VOID
+UserAutoRotationChanged(VOID);
+
+VOID
+UserAutoRotationForeground(
+    _In_opt_ struct _PROCESSINFO *ppi);
+
+ULONG
+UserGetPanelDirection(
+    _In_ struct _PDEVOBJ *ppdev);
+
 VOID
 UserForgetDepartedWindow(
     _In_ HWND hwnd);

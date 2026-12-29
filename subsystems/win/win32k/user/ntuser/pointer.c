@@ -9,6 +9,7 @@
 #include <windowsx.h>
 #include <hidusage.h>
 #include "dcomposition.h"
+#include "autorotate.h"
 
 #define POINTER_MOUSE_ID 1
 #define POINTER_FIRST_TOUCH_ID 2
@@ -199,6 +200,8 @@ PointerMapToScreen(
 {
     PMONITOR Monitor;
     LONG Width = 1, Height = 1, Left = 0, Top = 0;
+    ULONG X = min(Contact->X, POINTER_COORDINATE_MAX);
+    ULONG Y = min(Contact->Y, POINTER_COORDINATE_MAX);
 
     if (Contact->Screen)
     {
@@ -214,9 +217,11 @@ PointerMapToScreen(
         Top = Monitor->rcMonitor.top;
         Width = max(Monitor->rcMonitor.right - Monitor->rcMonitor.left, 1);
         Height = max(Monitor->rcMonitor.bottom - Monitor->rcMonitor.top, 1);
+        /* The panel does not turn with the picture */
+        UserTurnPanelPosition(UserGetPanelDirection((PPDEVOBJ)Monitor->hDev), POINTER_COORDINATE_MAX, &X, &Y);
     }
-    Pt->x = Left + (LONG)(((ULONGLONG)min(Contact->X, POINTER_COORDINATE_MAX) * (ULONG)(Width - 1)) / POINTER_COORDINATE_MAX);
-    Pt->y = Top + (LONG)(((ULONGLONG)min(Contact->Y, POINTER_COORDINATE_MAX) * (ULONG)(Height - 1)) / POINTER_COORDINATE_MAX);
+    Pt->x = Left + (LONG)(((ULONGLONG)X * (ULONG)(Width - 1)) / POINTER_COORDINATE_MAX);
+    Pt->y = Top + (LONG)(((ULONGLONG)Y * (ULONG)(Height - 1)) / POINTER_COORDINATE_MAX);
 }
 
 /* Scales by the rectangle of NtUserGetPointerDeviceRects and rounds to the nearest unit */
