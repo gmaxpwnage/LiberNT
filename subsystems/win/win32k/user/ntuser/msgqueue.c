@@ -2630,6 +2630,7 @@ MsqPeekMessage(IN PTHREADINFO pti,
    PUSER_MESSAGE CurrentMessage;
    PLIST_ENTRY ListHead;
    DWORD QS_Flags;
+   UINT Retrieved;
    BOOL Ret = FALSE;
 
    *Delegated = NULL;
@@ -2649,8 +2650,9 @@ MsqPeekMessage(IN PTHREADINFO pti,
       if (CurrentMessage->dwQEvent == POSTEVENT_NWE && !(QSflags & QS_SENDMESSAGE))
          continue;
 
+      Retrieved = PointerRetrievedMessage(&CurrentMessage->Msg, CurrentMessage->ExtraInfo);
       if ( ( ( ( MsgFilterLow == 0 && MsgFilterHigh == 0 ) && CurrentMessage->QS_Flags & QSflags ) ||
-              ( MsgFilterLow <= CurrentMessage->Msg.message && MsgFilterHigh >= CurrentMessage->Msg.message ) ) &&
+              ( MsgFilterLow <= Retrieved && MsgFilterHigh >= Retrieved ) ) &&
            MsqMatchesPostedWindow(Window, CurrentMessage) )
       {
          *Message   = CurrentMessage->Msg;

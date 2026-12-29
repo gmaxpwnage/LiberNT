@@ -541,6 +541,36 @@ PointerProcessTouchFrame(
     PointerCommitFrame(Source, FALSE);
 }
 
+/* The message a retrieval gives for a posted one: a contact that went down on the frame of a window has nonclient messages */
+UINT
+FASTCALL
+PointerRetrievedMessage(
+    _In_ const MSG *Msg,
+    _In_ LONG_PTR ExtraInfo)
+{
+    PPOINTER_ROUTE Route;
+    UINT Message;
+
+    switch (Msg->message)
+    {
+        case WM_POINTERDOWN:
+            Message = WM_NCPOINTERDOWN;
+            break;
+        case WM_POINTERUPDATE:
+            Message = WM_NCPOINTERUPDATE;
+            break;
+        case WM_POINTERUP:
+            Message = WM_NCPOINTERUP;
+            break;
+        default:
+            return Msg->message;
+    }
+    Route = PointerTouchRoute(GET_POINTERID_WPARAM(Msg->wParam));
+    if (!Route || !Route->Resolved || Route->HitTest == HTCLIENT || !PointerFindFrame(ExtraInfo))
+        return Msg->message;
+    return Message;
+}
+
 VOID
 FASTCALL
 co_PointerRouteMessage(
@@ -551,6 +581,7 @@ co_PointerRouteMessage(
     PPOINTER_ROUTE Route;
     USHORT HitTest = HTCLIENT;
     UINT32 PointerId;
+    UINT Message;
     PWND pwnd;
     POINT Pt;
 
@@ -593,25 +624,11 @@ co_PointerRouteMessage(
     if (Route->Resolved)
     {
         Msg->hwnd = Route->hwndTarget;
-        if (Route->HitTest != HTCLIENT)
+        Message = PointerRetrievedMessage(Msg, ExtraInfo);
+        if (Message != Msg->message)
         {
-            switch (Msg->message)
-            {
-                case WM_POINTERDOWN:
-                    Msg->message = WM_NCPOINTERDOWN;
-                    Msg->wParam = MAKEWPARAM(PointerId, Route->HitTest);
-                    break;
-                case WM_POINTERUPDATE:
-                    Msg->message = WM_NCPOINTERUPDATE;
-                    Msg->wParam = MAKEWPARAM(PointerId, Route->HitTest);
-                    break;
-                case WM_POINTERUP:
-                    Msg->message = WM_NCPOINTERUP;
-                    Msg->wParam = MAKEWPARAM(PointerId, Route->HitTest);
-                    break;
-                default:
-                    break;
-            }
+            Msg->message = Message;
+            Msg->wParam = MAKEWPARAM(PointerId, Route->HitTest);
         }
     }
 

@@ -204,6 +204,7 @@ VOID NTAPI TouchInputClearRawTarget(HANDLE hDevice);
 struct _POINTER_TOUCH_SOURCE * NTAPI PointerCreateTouchSource(ULONG Capacity);
 VOID NTAPI PointerDestroyTouchSource(struct _POINTER_TOUCH_SOURCE *Source);
 VOID NTAPI PointerProcessTouchFrame(struct _POINTER_TOUCH_SOURCE *Source, const TOUCH_CONTACT *Contacts, ULONG Count);
+UINT FASTCALL PointerRetrievedMessage(const MSG *Msg, LONG_PTR ExtraInfo);
 VOID FASTCALL co_PointerRouteMessage(PTHREADINFO pti, MSG *Msg, LONG_PTR ExtraInfo);
 VOID FASTCALL PointerDefWindowProc(PWND Wnd, UINT Msg, WPARAM wParam);
 BOOLEAN FASTCALL co_PointerMouseToSink(PWND TopLevel, PWND Window, const MSG *Msg, LONG_PTR ExtraInfo);

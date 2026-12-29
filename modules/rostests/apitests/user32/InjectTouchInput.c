@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Injected touch contacts tap, double tap and pan a list view with one or two fingers
+ * PURPOSE:     Injected touch contacts tap, double tap and pan a list view with one or two fingers, and tap a window frame
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -198,6 +198,42 @@ DoubleTap(
         ok(LastActivated == 3, "Second tap %ld,%ld away activated item %ld\n", Dx, Dy, LastActivated);
 }
 
+/* A menu looks at a message first and then removes that kind of message */
+static
+VOID
+TapFrame(
+    _In_ HWND Window)
+{
+    static const UINT Expected[] = { WM_NCPOINTERDOWN, WM_NCPOINTERUP };
+    RECT Rect;
+    LONG X, Y;
+    ULONG Tries, Found = 0;
+    MSG Msg, Removed;
+
+    GetWindowRect(Window, &Rect);
+    X = (Rect.left + Rect.right) / 2;
+    Y = Rect.top + GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CYCAPTION) / 2;
+    ok(Inject(1, X, Y, POINTER_FLAG_DOWN | POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT), "Down: error %lu\n", GetLastError());
+    ok(Inject(1, X, Y, POINTER_FLAG_UP), "Up: error %lu\n", GetLastError());
+
+    for (Tries = 0; Tries < 200 && Found < ARRAYSIZE(Expected); Tries++)
+    {
+        if (!PeekMessageW(&Msg, NULL, 0, 0, PM_NOREMOVE))
+        {
+            Sleep(5);
+            continue;
+        }
+        if (Msg.message == Expected[Found])
+        {
+            ok(!PeekMessageW(&Removed, NULL, WM_POINTERDOWN, WM_POINTERUP, PM_NOREMOVE), "Client message 0x%x\n", Removed.message);
+            Found++;
+        }
+        ok(PeekMessageW(&Removed, NULL, Msg.message, Msg.message, PM_REMOVE), "Message 0x%x stays in the queue\n", Msg.message);
+    }
+    ok(Found == ARRAYSIZE(Expected), "%lu nonclient messages after %lu tries\n", Found, Tries);
+    Pump(100);
+}
+
 START_TEST(InjectTouchInput)
 {
     WNDCLASSW Class = { 0 };
@@ -262,6 +298,7 @@ START_TEST(InjectTouchInput)
     Pump(500);
 
     Tap(List);
+    TapFrame(Window);
     DoubleTap(List, DOUBLE_TAP_TOLERANCE, 0, 1);
     DoubleTap(List, DOUBLE_TAP_TOLERANCE + 1, 0, 0);
     DoubleTap(List, DOUBLE_TAP_TOLERANCE, DOUBLE_TAP_TOLERANCE, 1);
