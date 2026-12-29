@@ -6,6 +6,9 @@
  */
 
 #include "qcomcam.h"
+#include <acpitabl.h>
+#include <devpropdef.h>
+#include <devpkey.h>
 
 /* Upright pictures. The first uses every sample, the second is cut for video, the others make one pixel from four samples. */
 static const CAM_MODE CamModes[CAM_COUNT][CAM_MODE_COUNT] =
@@ -14,15 +17,16 @@ static const CAM_MODE CamModes[CAM_COUNT][CAM_MODE_COUNT] =
     { { 1232, 1640, 1 }, { 1080, 1440, 1 }, { 600, 800, 2 }, { 480, 640, 2 } },
 };
 
-/* The name of the interface, and the one that people see */
+/* The name of the interface, the one that people see, and the side of the phone */
 static const struct
 {
     PWSTR Reference;
     PCWSTR Friendly;
+    ACPI_PLD_PANEL Panel;
 } CamNames[CAM_COUNT] =
 {
-    { L"rear", L"Rear Camera" },
-    { L"front", L"Front Camera" },
+    { L"rear", L"Rear Camera", AcpiPldPanelBack },
+    { L"front", L"Front Camera", AcpiPldPanelFront },
 };
 
 static
@@ -38,15 +42,22 @@ CamLinkHasReference(
 
 static
 VOID
-CamPublishName(
+CamDescribeInterfaces(
     _In_ PCAM_CAMERA Camera)
 {
     UNICODE_STRING Value = RTL_CONSTANT_STRING(L"FriendlyName"), Name;
     ULONG Category, Index = Camera->Unit->Index;
+    ACPI_PLD_V2_BUFFER Location = { 0 };
     PWSTR Links, Link;
+    NTSTATUS Status;
     HANDLE Key;
 
     PAGED_CODE();
+    /* No rotation: the driver turns the pictures itself */
+    Location.Revision = 2;
+    Location.IgnoreColor = 1;
+    Location.UserVisible = 1;
+    Location.Panel = CamNames[Index].Panel;
     for (Category = 0; Category < Camera->Filter->CategoriesCount; ++Category)
     {
         if (!NT_SUCCESS(IoGetDeviceInterfaces(&Camera->Filter->Categories[Category], Camera->Device->KsDevice->PhysicalDeviceObject,
@@ -59,6 +70,10 @@ CamPublishName(
             if (!CamLinkHasReference(Link, CamNames[Index].Reference))
                 continue;
             RtlInitUnicodeString(&Name, Link);
+            Status = IoSetDeviceInterfacePropertyData(&Name, &DEVPKEY_Device_PhysicalDeviceLocation, LOCALE_NEUTRAL, 0,
+                                                      DEVPROP_TYPE_BINARY, sizeof(Location), &Location);
+            if (!NT_SUCCESS(Status))
+                DPRINT1("qcomcam: the location of the %S camera is not stored, 0x%08lx\n", CamNames[Index].Reference, Status);
             if (!NT_SUCCESS(IoOpenDeviceInterfaceRegistryKey(&Name, KEY_SET_VALUE, &Key)))
                 continue;
             ZwSetValueKey(Key, &Value, 0, REG_SZ, (PVOID)CamNames[Index].Friendly, (ULONG)(wcslen(CamNames[Index].Friendly) + 1) * sizeof(WCHAR));
@@ -113,7 +128,7 @@ CamPublish(
     if (!NT_SUCCESS(Status))
         return Status;
     Camera->Factory->Context = Camera;
-    CamPublishName(Camera);
+    CamDescribeInterfaces(Camera);
     DPRINT1("qcomcam: %s ready (%s)\n", Camera->Unit->Index == CAM_REAR ? "rear camera" : "front camera", Camera->Unit->Sensor->Name);
     return STATUS_SUCCESS;
 }

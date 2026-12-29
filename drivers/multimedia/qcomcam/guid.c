@@ -8,6 +8,8 @@
 #include <initguid.h>
 #include <ntifs.h>
 #include <windef.h>
+#include <devpropdef.h>
+#include <devpkey.h>
 #include <ks.h>
 #include <ksmedia.h>
 #include "camguid.h"

@@ -69,4 +69,6 @@ BOOL CaptureFocusAt(POINT Point);
 
 /* Where the picture goes in the window */
 void CaptureSetArea(const RECT *Area);
+/* A DMDO_ value: pictures of the cameras of this device stay upright on a turned screen */
+void CaptureSetOrientation(DWORD Orientation);
 void CapturePaint(HDC Dc, HBRUSH Around, int MarkerWidth);

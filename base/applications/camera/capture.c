@@ -20,8 +20,11 @@
 #include <ksmedia.h>
 #include <strmif.h>
 #include <wchar.h>
+#include <cfgmgr32.h>
+#include <devpkey.h>
 #include "capture.h"
 #include "point.h"
+#include "turn.h"
 
 #define MAX_CAMERAS     16
 #define CAMERA_RETRY_MS 1000
@@ -68,6 +71,8 @@ static CRITICAL_SECTION FrameLock;
 static BYTE *FramePixels;
 static UINT32 FrameWidth;
 static UINT32 FrameHeight;
+static UINT FrameTurns;
+static volatile LONG ScreenOrientation;
 static RECT PictureArea;
 static UINT StatusId = IDS_SEARCHING;
 static volatile LONG StopRequested;
@@ -98,6 +103,8 @@ static LONG FocusMaximum;
 static IAMCameraControl *CameraControl;
 static KS_CONTROL *Controls;
 static ULONGLONG TorchModes;
+static BYTE CameraLocation[LOCATION_BYTES];
+static ULONG LocationSize;
 /* The camera sets it when it has focused on a point */
 static HANDLE PointDone;
 static BOOL PointSent;
@@ -502,10 +509,11 @@ WritePhoto(IWICImagingFactory *Factory, const WCHAR *Path, UINT32 Width, UINT32 
 
 /* The folder and the names of the Windows Camera app */
 static BOOL
-SavePhoto(IWICImagingFactory *Factory, const CAMERA_FORMAT *Format, BYTE *Pixels)
+SavePhoto(IWICImagingFactory *Factory, const CAMERA_FORMAT *Format, BYTE *Pixels, UINT Turns)
 {
     WCHAR Path[MAX_PATH], Name[ARRAYSIZE(PhotoName)];
     PWSTR Pictures = NULL;
+    BYTE *Turned = NULL;
     SYSTEMTIME Time;
     BOOL Saved;
     int Length;
@@ -535,7 +543,16 @@ SavePhoto(IWICImagingFactory *Factory, const CAMERA_FORMAT *Format, BYTE *Pixels
     if (Copy == 100)
         return FALSE;
 
-    Saved = WritePhoto(Factory, Path, Format->Width, Format->Height, Pixels);
+    if (Turns)
+    {
+        Turned = malloc((SIZE_T)Format->Width * Format->Height * 4);
+        if (!Turned)
+            return FALSE;
+        TurnPicture(Pixels, Format->Width, Format->Height, Turns, Turned);
+        Pixels = Turned;
+    }
+    Saved = WritePhoto(Factory, Path, Turns % 2 ? Format->Height : Format->Width, Turns % 2 ? Format->Width : Format->Height, Pixels);
+    free(Turned);
     if (!Saved)
         DeleteFileW(Path);
     EnterCriticalSection(&FrameLock);
@@ -648,8 +665,13 @@ PublishFrame(const CAMERA_FORMAT *Format, const BYTE *Data, DWORD Length, IWICIm
         return FALSE;
 
     EnterCriticalSection(&FrameLock);
-    if (FramePixels && FrameWidth == Format->Width && FrameHeight == Format->Height)
-        memcpy(FramePixels, Work, Format->Width * Format->Height * 4);
+    if (FramePixels)
+    {
+        FrameTurns = PictureTurns(CameraLocation, LocationSize, ScreenOrientation);
+        FrameWidth = FrameTurns % 2 ? Format->Height : Format->Width;
+        FrameHeight = FrameTurns % 2 ? Format->Width : Format->Height;
+        TurnPicture(Work, Format->Width, Format->Height, FrameTurns, FramePixels);
+    }
     Area = PictureArea;
     LeaveCriticalSection(&FrameLock);
     InvalidateRect(MainWindow, &Area, FALSE);
@@ -676,6 +698,7 @@ PrepareFrameBuffers(const CAMERA_FORMAT *Format, BYTE **Work)
     FramePixels = Pixels;
     FrameWidth = Format->Width;
     FrameHeight = Format->Height;
+    FrameTurns = 0;
     LeaveCriticalSection(&FrameLock);
     return TRUE;
 }
@@ -694,7 +717,7 @@ HandlePhoto(SHOT *Shot, const CAMERA_FORMAT *Format, IWICImagingFactory *Factory
 
         case ShotSave:
             SwitchLight(FALSE);
-            PostMessageW(MainWindow, WM_APP_PHOTO, SavePhoto(Factory, Format, Work), 0);
+            PostMessageW(MainWindow, WM_APP_PHOTO, SavePhoto(Factory, Format, Work, FrameTurns), 0);
             break;
 
         default:
@@ -811,6 +834,43 @@ LoadCameras(IMFActivate **Devices, UINT32 Count)
     LeaveCriticalSection(&FrameLock);
 }
 
+/* An interface of its own for each camera of a device that has several, otherwise the device has the location */
+static void
+LoadLocation(IMFActivate *Activate)
+{
+    WCHAR Instance[MAX_DEVICE_ID_LEN];
+    DEVPROPTYPE Type;
+    DEVINST Device;
+    WCHAR *Link;
+    UINT32 Length;
+    ULONG Size;
+
+    LocationSize = 0;
+    if (FAILED(IMFActivate_GetAllocatedString(Activate, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, &Link, &Length)))
+        return;
+    Size = sizeof(CameraLocation);
+    if (CM_Get_Device_Interface_PropertyW(Link, &DEVPKEY_Device_PhysicalDeviceLocation, &Type, CameraLocation, &Size, 0) == CR_SUCCESS &&
+        Type == DEVPROP_TYPE_BINARY)
+    {
+        LocationSize = Size;
+    }
+    else
+    {
+        Size = sizeof(Instance);
+        if (CM_Get_Device_Interface_PropertyW(Link, &DEVPKEY_Device_InstanceId, &Type, (BYTE *)Instance, &Size, 0) == CR_SUCCESS &&
+            CM_Locate_DevNodeW(&Device, Instance, CM_LOCATE_DEVNODE_NORMAL) == CR_SUCCESS)
+        {
+            Size = sizeof(CameraLocation);
+            if (CM_Get_DevNode_PropertyW(Device, &DEVPKEY_Device_PhysicalDeviceLocation, &Type, CameraLocation, &Size, 0) == CR_SUCCESS &&
+                Type == DEVPROP_TYPE_BINARY)
+            {
+                LocationSize = Size;
+            }
+        }
+    }
+    CoTaskMemFree(Link);
+}
+
 static DWORD WINAPI
 CaptureThread(PVOID Parameter)
 {
@@ -846,6 +906,7 @@ CaptureThread(PVOID Parameter)
         if (Count != 0 &&
             SUCCEEDED(IMFActivate_ActivateObject(Devices[CurrentCamera], &IID_IMFMediaSource, (void **)&Source)))
         {
+            LoadLocation(Devices[CurrentCamera]);
             RunCamera(Source, Factory, &Work);
             IMFMediaSource_Shutdown(Source);
             IMFMediaSource_Release(Source);
@@ -1050,6 +1111,7 @@ CaptureFocusAt(POINT Point)
     }
     if (Chosen)
     {
+        TurnRegion(&Region, (4 - FrameTurns) % 4);
         FocusMode = FocusPoint;
         FocusRegion = Region;
         PointState = PointSearches;
@@ -1057,6 +1119,13 @@ CaptureFocusAt(POINT Point)
     }
     LeaveCriticalSection(&FrameLock);
     return Chosen;
+}
+
+/* From the next picture on */
+void
+CaptureSetOrientation(DWORD Orientation)
+{
+    InterlockedExchange(&ScreenOrientation, Orientation);
 }
 
 void
@@ -1073,12 +1142,13 @@ PaintPoint(HDC Dc, const RECT *Picture, int Thin)
 {
     static const COLORREF Colors[] = { RGB(255, 255, 255), RGB(0, 200, 80), RGB(230, 40, 40) };
     HBRUSH Brush;
-    RECT Place, Side;
+    RECT Place, Side, Region = FocusRegion;
     int Line, Index;
 
     if (!HasFocus || FocusMode != FocusPoint || (PointState != PointSearches && GetTickCount() - PointTime > MARKER_MS))
         return;
-    RegionToWindow(Picture, &FocusRegion, &Place);
+    TurnRegion(&Region, FrameTurns);
+    RegionToWindow(Picture, &Region, &Place);
     Line = max(Thin, (Place.right - Place.left) / MARKER_SHARE);
     Brush = CreateSolidBrush(Colors[PointState]);
     for (Index = 0; Index < 4; Index++)

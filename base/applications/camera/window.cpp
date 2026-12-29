@@ -65,6 +65,7 @@ private:
     void AddControl(LPCWSTR Class, int Id, UINT Text, DWORD Style);
     void ShowPart(int Id, const RECT &Place, BOOL Visible);
     void Arrange();
+    void ReadOrientation();
     void ShowTip(int Id, LPCWSTR Text);
     void ShowFlash();
     void ShowFocus();
@@ -217,6 +218,21 @@ CameraWindow::ShowPart(int Id, const RECT &Place, BOOL Visible)
 }
 
 void
+CameraWindow::ReadOrientation()
+{
+    MONITORINFOEXW Monitor = {};
+    DEVMODEW Mode = {};
+
+    Monitor.cbSize = sizeof(Monitor);
+    Mode.dmSize = sizeof(Mode);
+    if (GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), (MONITORINFO *)&Monitor) &&
+        EnumDisplaySettingsW(Monitor.szDevice, ENUM_CURRENT_SETTINGS, &Mode))
+    {
+        CaptureSetOrientation((Mode.dmFields & DM_DISPLAYORIENTATION) ? Mode.dmDisplayOrientation : DMDO_DEFAULT);
+    }
+}
+
+void
 CameraWindow::Arrange()
 {
     CAMERA_VIEW View = {};
@@ -233,6 +249,7 @@ CameraWindow::Arrange()
     View.Focus = CanFocus && Focus.Mode == FocusManual;
     CameraArrange(&View, &m_Places);
     CaptureSetArea(&m_Places.Picture);
+    ReadOrientation();
     ShowPart(ID_SETTINGS, m_Places.Settings, TRUE);
     ShowPart(ID_FLASH, m_Places.Flash, TRUE);
     ShowPart(ID_PHOTO, m_Places.Photo, TRUE);
@@ -668,6 +685,11 @@ CameraWindow::HandleMessage(UINT Message, WPARAM WParam, LPARAM LParam)
             KillTimer(m_hwnd, TIMER_MESSAGE);
             ShowWindow(Control(ID_MESSAGE), SW_HIDE);
             return 0;
+
+        case WM_DISPLAYCHANGE:
+        case WM_EXITSIZEMOVE:
+            ReadOrientation();
+            break;
 
         case WM_GETMINMAXINFO:
         {
