@@ -32,6 +32,40 @@ DwmGpuLayoutKept(LONG Width, LONG Height, LONG NewWidth, LONG NewHeight, const R
     return TRUE;
 }
 
+/* Where a part of a Width x Height monitor lies on its panel, for DMDO_* as Orientation */
+static __inline void
+DwmGpuTurnRect(RECT *Rect, LONG Width, LONG Height, ULONG Orientation)
+{
+    const RECT Part = *Rect;
+
+    switch (Orientation)
+    {
+        case DMDO_90:
+            SetRect(Rect, Part.top, Width - Part.right, Part.bottom, Width - Part.left);
+            break;
+        case DMDO_180:
+            SetRect(Rect, Width - Part.right, Height - Part.bottom, Width - Part.left, Height - Part.top);
+            break;
+        case DMDO_270:
+            SetRect(Rect, Height - Part.bottom, Part.left, Height - Part.top, Part.right);
+            break;
+        default:
+            break;
+    }
+}
+
+/* The way back: the monitor shows Matrix * p + Origin at the point p of its panel */
+static __inline void
+DwmGpuTurnedSource(LONG Width, LONG Height, ULONG Orientation, FLOAT Matrix[4], FLOAT Origin[2])
+{
+    Matrix[0] = Orientation == DMDO_DEFAULT ? 1.0f : Orientation == DMDO_180 ? -1.0f : 0.0f;
+    Matrix[1] = Orientation == DMDO_90 ? -1.0f : Orientation == DMDO_270 ? 1.0f : 0.0f;
+    Matrix[2] = -Matrix[1];
+    Matrix[3] = Matrix[0];
+    Origin[0] = Orientation == DMDO_90 || Orientation == DMDO_180 ? (FLOAT)Width : 0.0f;
+    Origin[1] = Orientation == DMDO_180 || Orientation == DMDO_270 ? (FLOAT)Height : 0.0f;
+}
+
 /* Duplicated displays are one monitor: an adapter scans the main display out only when the output it lists is that display. */
 static __inline BOOL
 DwmGpuScansOutMainDisplay(BOOL ScansOut, const WCHAR *OutputDevice, const WCHAR *MainDevice)

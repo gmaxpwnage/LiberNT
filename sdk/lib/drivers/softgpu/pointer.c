@@ -8,6 +8,9 @@
 /* INCLUDES ******************************************************************/
 
 #include "softgpu.h"
+#include "vidpn_policy_core.h"
+
+C_ASSERT(SOFTGPU_POINTER_MAX_WIDTH == SOFTGPU_POINTER_MAX_HEIGHT);
 
 /* PRIVATE FUNCTIONS *********************************************************/
 
@@ -43,14 +46,27 @@ SoftGpuPointerSprite(
     _In_ ULONG X,
     _In_ ULONG Y)
 {
-    ASSERT(X < Device->PointerWidth);
-    ASSERT(Y < Device->PointerHeight);
-    if (Device->PointerRotation == D3DKMDT_VPPR_ROTATE180)
+    ULONG Column = X;
+    ULONG Row = Y;
+
+    switch (SoftGpuVidPnQuarterTurns(Device->PointerRotation))
     {
-        X = Device->PointerWidth - 1 - X;
-        Y = Device->PointerHeight - 1 - Y;
+        case 1:
+            Column = Device->PointerWidth - 1 - Y;
+            Row = X;
+            break;
+        case 2:
+            Column = Device->PointerWidth - 1 - X;
+            Row = Device->PointerHeight - 1 - Y;
+            break;
+        case 3:
+            Column = Y;
+            Row = Device->PointerHeight - 1 - X;
+            break;
     }
-    return Device->PointerPixels[Y * SOFTGPU_POINTER_MAX_WIDTH + X];
+    ASSERT(Column < Device->PointerWidth);
+    ASSERT(Row < Device->PointerHeight);
+    return Device->PointerPixels[Row * SOFTGPU_POINTER_MAX_WIDTH + Column];
 }
 
 static BOOLEAN
@@ -60,22 +76,20 @@ SoftGpuPointerClip(
     _Out_ PULONG SourceX,
     _Out_ PULONG SourceY)
 {
-    LONGLONG Left = (LONGLONG)Device->PointerX - Device->PointerHotX;
-    LONGLONG Top = (LONGLONG)Device->PointerY - Device->PointerHotY;
+    LONGLONG Left;
+    LONGLONG Top;
+    ULONG Width;
+    ULONG Height;
     LONGLONG Right;
     LONGLONG Bottom;
     LONGLONG OriginX;
     LONGLONG OriginY;
 
-    if (Device->PointerRotation == D3DKMDT_VPPR_ROTATE180)
-    {
-        Left = (LONGLONG)Device->Width - Left - Device->PointerWidth;
-        Top = (LONGLONG)Device->Height - Top - Device->PointerHeight;
-    }
+    SoftGpuPointerPlace(Device, &Left, &Top, &Width, &Height);
     OriginX = Left;
     OriginY = Top;
-    Right = Left + Device->PointerWidth;
-    Bottom = Top + Device->PointerHeight;
+    Right = Left + Width;
+    Bottom = Top + Height;
 
     *SourceX = 0;
     *SourceY = 0;
@@ -106,6 +120,42 @@ SoftGpuPointerClip(
 }
 
 /* PUBLIC FUNCTIONS **********************************************************/
+
+/* Where the turned pointer image lies on the panel, also partly or fully outside of it */
+VOID
+SoftGpuPointerPlace(
+    _In_ PSOFTGPU_DEVICE Device,
+    _Out_ PLONGLONG Left,
+    _Out_ PLONGLONG Top,
+    _Out_ PULONG Width,
+    _Out_ PULONG Height)
+{
+    const ULONG QuarterTurns = SoftGpuVidPnQuarterTurns(Device->PointerRotation);
+    const LONGLONG X = (LONGLONG)Device->PointerX - Device->PointerHotX;
+    const LONGLONG Y = (LONGLONG)Device->PointerY - Device->PointerHotY;
+
+    *Width = QuarterTurns % 2 ? Device->PointerHeight : Device->PointerWidth;
+    *Height = QuarterTurns % 2 ? Device->PointerWidth : Device->PointerHeight;
+    switch (QuarterTurns)
+    {
+        case 1:
+            *Left = Y;
+            *Top = (LONGLONG)Device->Height - X - Device->PointerWidth;
+            break;
+        case 2:
+            *Left = (LONGLONG)Device->Width - X - Device->PointerWidth;
+            *Top = (LONGLONG)Device->Height - Y - Device->PointerHeight;
+            break;
+        case 3:
+            *Left = (LONGLONG)Device->Width - Y - Device->PointerHeight;
+            *Top = X;
+            break;
+        default:
+            *Left = X;
+            *Top = Y;
+            break;
+    }
+}
 
 VOID
 SoftGpuPointerRestoreLocked(

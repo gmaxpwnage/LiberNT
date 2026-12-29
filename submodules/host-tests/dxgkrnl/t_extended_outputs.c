@@ -44,7 +44,8 @@ typedef enum _SET_FAILURE { SetWorks, DriverRefuses, DriverFails, NoPrimary, NoS
 static const D3DKMDT_2DREGION MonitorSize[OUTPUTS] = { { 1024, 600 }, { 3840, 2160 } };
 static DRIVER_KIND Kind;
 static RASTERS Rasters;
-static BOOLEAN Portrait, TurnsOver, RefusesSmall;
+static BOOLEAN Portrait, TurnsOver, TurnsSideways, RefusesSmall;
+static ULONG Direction;
 static SET_FAILURE Failure;
 static ULONG ScanOuts, LivePrimaries;
 static D3DKMDT_2DREGION ScannedOut;
@@ -314,8 +315,9 @@ DriverEnumerate(IN_CONST_HANDLE Context, IN_CONST_PDXGKARG_ENUMVIDPNCOFUNCMODALI
         Path->ContentTransformation.ScalingSupport.Identity = Path->ContentTransformation.ScalingSupport.Centered = 1;
         Path->ContentTransformation.ScalingSupport.Stretched = Path->ContentTransformation.ScalingSupport.AspectRatioCenteredMax = 1;
         Path->ContentTransformation.RotationSupport.Identity = !Portrait;
-        Path->ContentTransformation.RotationSupport.Rotate90 = Portrait;
+        Path->ContentTransformation.RotationSupport.Rotate90 = Portrait || TurnsSideways;
         Path->ContentTransformation.RotationSupport.Rotate180 = TurnsOver;
+        Path->ContentTransformation.RotationSupport.Rotate270 = TurnsSideways;
         if (PinnedTarget(v, t) == NULL)
         {
             v->TargetModeSets[t]->NumModes = v->TargetModeSets[t]->NextModeId = 0;
@@ -368,7 +370,7 @@ DriverSetTimings(IN_CONST_HANDLE Context, IN_OUT_PDXGKARG_SETTIMINGSFROMVIDPN Ar
         HOST_CHECK(Source != NULL);
         if (Timing == NULL || Source == NULL)
             return STATUS_UNSUCCESSFUL;
-        HOST_CHECK(v->Paths[i].ContentTransformation.Rotation == (Portrait ? D3DKMDT_VPPR_ROTATE90 : D3DKMDT_VPPR_IDENTITY));
+        HOST_CHECK(v->Paths[i].ContentTransformation.Rotation == (Portrait ? D3DKMDT_VPPR_ROTATE90 : D3DKMDT_VPPR_IDENTITY + Direction));
         Update[Target - TARGET_BASE] = Args->pSetTimingPathInfo[i].Input.VidPnPathUpdates;
         Args->pSetTimingPathInfo[i].TargetState.ConnectionStatus = LinkAnswer[Target - TARGET_BASE];
         Output->Target = Target;
@@ -938,6 +940,75 @@ LostLinks(VOID)
     StopOutputs("lost links");
 }
 
+/* A mode on its side has the width and height of its output exchanged, and each direction is listed once whichever is set */
+static VOID
+CheckDirections(ULONG Orientation, BOOLEAN Fresh)
+{
+    VIDEO_MODE_INFORMATION Modes[32];
+    ULONG i, Count, Listed[4] = { 0 };
+
+    Count = ListModes(0, Modes, RTL_NUMBER_OF(Modes));
+    for (i = 0; i < Count; i++)
+    {
+        const ULONG Turned = DXGK_DISP_DRIVERSPEC_ORIENTATION(Modes[i].DriverSpecificAttributeFlags);
+        const ULONG Long = max(Modes[i].VisScreenWidth, Modes[i].VisScreenHeight);
+
+        Listed[Turned]++;
+        HOST_CHECK_MSG((Turned % 2 ? Modes[i].VisScreenHeight : Modes[i].VisScreenWidth) == Long, "orientation %u lists %ux%u", Turned,
+                       Modes[i].VisScreenWidth, Modes[i].VisScreenHeight);
+        HOST_CHECK(Modes[i].ScreenStride == Modes[i].VisScreenWidth * 4);
+    }
+    HOST_CHECK_MSG(Listed[0] == 6 && Listed[1] == 6 && Listed[2] == 6 && Listed[3] == 6, "set to %u: %u, %u, %u and %u modes are listed",
+                   Orientation, Listed[0], Listed[1], Listed[2], Listed[3]);
+    if (Fresh)
+        HOST_CHECK_MSG(Count != 0 && DXGK_DISP_DRIVERSPEC_ORIENTATION(Modes[0].DriverSpecificAttributeFlags) == Orientation,
+                       "a new list starts with the mode that is set");
+}
+
+static VOID
+SetDirections(VOID)
+{
+    static const ULONG Order[] = { 1, 3, 2, 1, 0, 3, 0, 2, 0 };
+    const D3DKMDT_2DREGION Native = MonitorSize[1];
+    VIDEO_MODE_INFORMATION Modes[32], Mode;
+    ULONG Step, i, Count;
+    NTSTATUS Status;
+
+    TurnsOver = TurnsSideways = TRUE;
+    StartOutputs(AnySource, 1);
+    CheckDirections(0, TRUE);
+    for (Step = 0; Step < RTL_NUMBER_OF(Order); Step++)
+    {
+        const UINT Width = Order[Step] % 2 ? Native.cy : Native.cx, Height = Order[Step] % 2 ? Native.cx : Native.cy;
+
+        Count = ListModes(0, Modes, RTL_NUMBER_OF(Modes));
+        for (i = 0; i < Count; i++)
+        {
+            if (Modes[i].VisScreenWidth == Width && Modes[i].VisScreenHeight == Height && Modes[i].Frequency == 60 &&
+                DXGK_DISP_DRIVERSPEC_ORIENTATION(Modes[i].DriverSpecificAttributeFlags) == Order[Step])
+                break;
+        }
+        HOST_CHECK_MSG(i < Count, "step %u: %ux%u is not listed for orientation %u", Step, Width, Height, Order[Step]);
+        if (i == Count)
+            continue;
+        Direction = Order[Step];
+        Status = DxgkVidPnSetVideoMode(&Adapter, 0, Modes[i].ModeIndex);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS, "step %u: orientation %u is refused, 0x%08X", Step, Order[Step], Status);
+        HOST_CHECK_MSG(Adapter.CommittedWidth == Width && Adapter.CommittedHeight == Height, "step %u: the desktop is %ux%u", Step,
+                       Adapter.CommittedWidth, Adapter.CommittedHeight);
+        HOST_CHECK(((PDXGKP_VIDPN)Adapter.VidPn)->Paths[0].ContentTransformation.Rotation == D3DKMDT_VPPR_IDENTITY + Order[Step]);
+        Status = DxgkVidPnQueryVideoModes(&Adapter, 0, &Mode, 1, &Count, TRUE);
+        HOST_CHECK_MSG(Status == STATUS_SUCCESS && Mode.VisScreenWidth == Width &&
+                       DXGK_DISP_DRIVERSPEC_ORIENTATION(Mode.DriverSpecificAttributeFlags) == Order[Step], "step %u: %u wide is reported", Step,
+                       Mode.VisScreenWidth);
+        CheckDirections(Order[Step], FALSE);
+        DxgkVidPnForgetDesktopModes(&Adapter);
+        CheckDirections(Order[Step], TRUE);
+    }
+    StopOutputs("directions");
+    TurnsOver = TurnsSideways = FALSE;
+}
+
 int
 main(void)
 {
@@ -946,6 +1017,7 @@ main(void)
     PinFitting();
     ListDisplayModes();
     SetModes();
+    SetDirections();
     SetFormats();
     LostLinks();
     for (Kind = ListsOneOutput; Kind <= AnySource; Kind++)

@@ -118,7 +118,7 @@
 #define RXGK_RESOLVESHAREDRESOURCENTHANDLE_PACKET_V1_SIZE 24U
 #define RXGK_OPENSHAREDBUNDLE_PACKET_V1_SIZE 40U
 #define RXGK_VALIDATESHAREDRESOURCEOWNER_PACKET_V1_SIZE 24U
-#define RXGK_SETCOMPOSITORSOURCEOWNER_PACKET_V1_SIZE 56U
+#define RXGK_SETCOMPOSITORSOURCEOWNER_PACKET_V1_SIZE 64U
 #define RXGK_COMPOSITOR_SOURCE_CLAIM             1U
 #define RXGK_COMPOSITOR_SOURCE_RELEASE           2U
 #if (REACTOS_WDDM_TARGET_LEVEL >= 2000)
@@ -593,6 +593,8 @@ typedef struct _RXGK_VALIDATESHAREDRESOURCEOWNER_PACKET
  * later output from queued work belonging to an earlier registration.
  * Release uses the saved identity and may run on a watchdog thread after
  * the compositor has exited. No process lookup is required to release it.
+ * A claim with another D3DDDI_ROTATION than identity is for frames that are
+ * already turned for the path: Width and Height are those of the target.
  * This packet is accepted only through the internal kernel bridge. */
 typedef struct _RXGK_SETCOMPOSITORSOURCEOWNER_PACKET
 {
@@ -607,6 +609,8 @@ typedef struct _RXGK_SETCOMPOSITORSOURCEOWNER_PACKET
     ULONGLONG   Generation;
     ULONG       Width;
     ULONG       Height;
+    ULONG       Rotation;
+    ULONG       Reserved;
 } RXGK_SETCOMPOSITORSOURCEOWNER_PACKET,
  *PRXGK_SETCOMPOSITORSOURCEOWNER_PACKET;
 

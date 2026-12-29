@@ -10,13 +10,14 @@
 
 START_TEST(canvas)
 {
-    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, 0, 0), FALSE);
-    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, -640, 0), TRUE);
-    ok_int(DwmCanvasMoved(4480, 2160, -640, 0, 4480, 2160, 0, 0), TRUE);
-    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, 0, -1080), TRUE);
-    ok_int(DwmCanvasMoved(640, 480, 0, 0, 4480, 2160, 0, 0), TRUE);
-    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 3840, 2160, 0, 0), TRUE);
-    ok_int(DwmCanvasMoved(3840, 2160, 0, 0, 3840, 2400, 0, 0), TRUE);
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, 0, 0, DMDO_90, DMDO_90), FALSE);
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, -640, 0, DMDO_90, DMDO_90), TRUE);
+    ok_int(DwmCanvasMoved(4480, 2160, -640, 0, 4480, 2160, 0, 0, DMDO_90, DMDO_90), TRUE);
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 4480, 2160, 0, -1080, DMDO_90, DMDO_90), TRUE);
+    ok_int(DwmCanvasMoved(640, 480, 0, 0, 4480, 2160, 0, 0, DMDO_90, DMDO_90), TRUE);
+    ok_int(DwmCanvasMoved(4480, 2160, 0, 0, 3840, 2160, 0, 0, DMDO_90, DMDO_90), TRUE);
+    ok_int(DwmCanvasMoved(3840, 2160, 0, 0, 3840, 2400, 0, 0, DMDO_90, DMDO_90), TRUE);
+    ok(DwmCanvasMoved(2220, 1080, 0, 0, 2220, 1080, 0, 0, DMDO_90, DMDO_270), "a display that was turned over left the canvas as it was\n");
 
     {
         POINT Viewport = DwmCanvasViewportOrigin(-1920, 0);

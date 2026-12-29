@@ -2062,6 +2062,21 @@ DxgkpGetSourceScanoutSize(
                                       SourceSizeKnown, SourceWidth, SourceHeight, Width, Height);
 }
 
+/* The caller holds the programming lease of the compositor until the driver has the address */
+static NTSTATUS
+DxgkpAnnounceTurnedFlip(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ ULONG64 CompositorGeneration)
+{
+    D3DDDI_ROTATION Rotation;
+
+    if (CompositorGeneration == 0)
+        return STATUS_SUCCESS;
+    Rotation = DxgkVidPnGetCompositorRotation(Adapter, VidPnSourceId);
+    return Rotation == D3DDDI_ROTATION_IDENTITY ? STATUS_SUCCESS : DxgkpNextFlipTurned(Adapter, VidPnSourceId, Rotation);
+}
+
 NTSTATUS
 DxgkpProgramSharedPrimaryScanout(
     _In_ PDXGKRNL_ADAPTER Adapter,
@@ -2200,6 +2215,9 @@ DxgkpProgramSharedPrimaryScanout(
                       PrimaryAddress.QuadPart);
     }
 
+    Status = DxgkpAnnounceTurnedFlip(Adapter, VidPnSourceId, CompositorGeneration);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
     if (!DxgkAcquireKmdCall(Adapter))
     {
         Status = STATUS_DELETE_PENDING;
@@ -2838,6 +2856,12 @@ DxgkpCaptureDesktop(
     if (SharedSurface.HeadlessDesktop)
     {
         ASSERT(!SharedSurface.VidPnCommitted);
+        Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
+        goto Cleanup;
+    }
+    if (DxgkVidPnGetCompositorRotation(Adapter, SharedSurface.VidPnSourceId) != D3DDDI_ROTATION_IDENTITY)
+    {
+        /* The frame on the screen is turned; the compositor has the desktop upright. */
         Capture->Flags = DXGK_DESKTOP_CAPTURE_NEEDS_COMPOSITOR;
         goto Cleanup;
     }
@@ -6458,6 +6482,9 @@ DxgkpExecuteMmioFlipOnce(
         Status = STATUS_GRAPHICS_PRESENT_OCCLUDED;
         goto Cleanup;
     }
+    Status = DxgkpAnnounceTurnedFlip(Adapter, Entry->VidPnSourceId, Entry->CompositorGeneration);
+    if (!NT_SUCCESS(Status))
+        goto Cleanup;
     ModeSetGeneration = InterlockedCompareExchange64(&Adapter->ScanoutModeSetGeneration[Queue->VidPnSourceId], 0, 0);
     Queue->MmioPendingAllocation = Allocation;
     Queue->MmioPendingHandle = Entry->hSource;

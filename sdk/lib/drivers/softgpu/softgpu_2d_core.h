@@ -499,14 +499,22 @@ SoftGpu2dCopyRect(
     return STATUS_SUCCESS;
 }
 
+/* Quarter turns are counted counterclockwise, as the rotation of a present path is */
+#define SOFTGPU_2D_QUARTER_TURNS 4
+#define SOFTGPU_2D_TILE_WIDTH    16
+
+/* Where a rectangle of a Width x Height picture lies on the turned one */
 FORCEINLINE BOOLEAN
-SoftGpu2dRotateRect180(
+SoftGpu2dRotateRect(
     _In_ ULONG Width,
     _In_ ULONG Height,
+    _In_ ULONG QuarterTurns,
     _In_ const RECT *Rect,
     _Out_ RECT *Rotated)
 {
-    if (Rect == NULL || Rotated == NULL ||
+    RECT Input;
+
+    if (Rect == NULL || Rotated == NULL || QuarterTurns >= SOFTGPU_2D_QUARTER_TURNS ||
         Width > MAXLONG || Height > MAXLONG ||
         Rect->left < 0 || Rect->top < 0 ||
         Rect->left >= Rect->right || Rect->top >= Rect->bottom ||
@@ -515,19 +523,104 @@ SoftGpu2dRotateRect180(
         return FALSE;
     }
 
-    Rotated->left = (LONG)Width - Rect->right;
-    Rotated->top = (LONG)Height - Rect->bottom;
-    Rotated->right = (LONG)Width - Rect->left;
-    Rotated->bottom = (LONG)Height - Rect->top;
+    Input = *Rect;
+    switch (QuarterTurns)
+    {
+        case 1:
+            Rotated->left = Input.top;
+            Rotated->top = (LONG)Width - Input.right;
+            Rotated->right = Input.bottom;
+            Rotated->bottom = (LONG)Width - Input.left;
+            break;
+        case 2:
+            Rotated->left = (LONG)Width - Input.right;
+            Rotated->top = (LONG)Height - Input.bottom;
+            Rotated->right = (LONG)Width - Input.left;
+            Rotated->bottom = (LONG)Height - Input.top;
+            break;
+        case 3:
+            Rotated->left = (LONG)Height - Input.bottom;
+            Rotated->top = Input.left;
+            Rotated->right = (LONG)Height - Input.top;
+            Rotated->bottom = Input.right;
+            break;
+        default:
+            *Rotated = Input;
+            break;
+    }
     return TRUE;
 }
 
+/* Fills a Width x Height block with the turned pixels of SourceRect, from row FirstRow of the turned rectangle on */
+FORCEINLINE VOID
+SoftGpu2dRotatePixels(
+    _In_ const VOID *Source,
+    _In_ ULONG SourcePitch,
+    _In_ const RECT *SourceRect,
+    _In_ ULONG QuarterTurns,
+    _In_ LONG FirstRow,
+    _Out_ VOID *Destination,
+    _In_ ULONG DestinationPitch,
+    _In_ LONG Width,
+    _In_ LONG Height)
+{
+    const LONG_PTR SourceStep = (LONG_PTR)(SourcePitch / sizeof(ULONG));
+    const ULONG *Pixels = (const ULONG *)Source;
+    const ULONG *First;
+    LONG_PTR ColumnStep;
+    LONG_PTR RowStep;
+    LONG Tile;
+    LONG Row;
+    LONG Column;
+
+    ASSERT(SourcePitch % sizeof(ULONG) == 0);
+    ASSERT(QuarterTurns < SOFTGPU_2D_QUARTER_TURNS);
+    switch (QuarterTurns)
+    {
+        case 1:
+            First = Pixels + SourceRect->top * SourceStep + SourceRect->right - 1;
+            ColumnStep = SourceStep;
+            RowStep = -1;
+            break;
+        case 2:
+            First = Pixels + (SourceRect->bottom - 1) * SourceStep + SourceRect->right - 1;
+            ColumnStep = -1;
+            RowStep = -SourceStep;
+            break;
+        case 3:
+            First = Pixels + (SourceRect->bottom - 1) * SourceStep + SourceRect->left;
+            ColumnStep = -SourceStep;
+            RowStep = 1;
+            break;
+        default:
+            First = Pixels + SourceRect->top * SourceStep + SourceRect->left;
+            ColumnStep = 1;
+            RowStep = SourceStep;
+            break;
+    }
+
+    for (Tile = 0; Tile < Width; Tile += SOFTGPU_2D_TILE_WIDTH)
+    {
+        const LONG TileEnd = min(Tile + SOFTGPU_2D_TILE_WIDTH, Width);
+
+        for (Row = 0; Row < Height; ++Row)
+        {
+            PULONG DestinationRow = (PULONG)((PUCHAR)Destination + (SIZE_T)Row * DestinationPitch);
+            LONG_PTR Offset = (FirstRow + Row) * RowStep + Tile * ColumnStep;
+
+            for (Column = Tile; Column < TileEnd; ++Column, Offset += ColumnStep)
+                DestinationRow[Column] = First[Offset];
+        }
+    }
+}
+
 FORCEINLINE NTSTATUS
-SoftGpu2dCopyRectRotate180(
+SoftGpu2dCopyRectRotated(
     _In_reads_bytes_(SourceSize) const VOID *Source,
     _In_ SIZE_T SourceSize,
     _In_ ULONG SourcePitch,
     _In_ const RECT *SourceRect,
+    _In_ ULONG QuarterTurns,
     _Out_writes_bytes_(DestinationSize) VOID *Destination,
     _In_ SIZE_T DestinationSize,
     _In_ ULONG DestinationPitch,
@@ -543,20 +636,19 @@ SoftGpu2dCopyRectRotate180(
     PUCHAR DestinationBytes;
     LONG Width;
     LONG Height;
-    LONG Row;
-    LONG Column;
     NTSTATUS Status;
 
     if (Source == NULL || Destination == NULL ||
-        SourceRect == NULL || DestinationRect == NULL)
+        SourceRect == NULL || DestinationRect == NULL ||
+        QuarterTurns >= SOFTGPU_2D_QUARTER_TURNS)
     {
         return STATUS_INVALID_PARAMETER;
     }
 
     Width = DestinationRect->right - DestinationRect->left;
     Height = DestinationRect->bottom - DestinationRect->top;
-    if (Width != SourceRect->right - SourceRect->left ||
-        Height != SourceRect->bottom - SourceRect->top)
+    if (Width != (QuarterTurns % 2 ? SourceRect->bottom - SourceRect->top : SourceRect->right - SourceRect->left) ||
+        Height != (QuarterTurns % 2 ? SourceRect->right - SourceRect->left : SourceRect->bottom - SourceRect->top))
     {
         return STATUS_NOT_SUPPORTED;
     }
@@ -577,8 +669,8 @@ SoftGpu2dCopyRectRotate180(
                                 &DestinationSpan);
     if (!NT_SUCCESS(Status))
         return Status;
-    if (SourceRowBytes != DestinationRowBytes)
-        return STATUS_INVALID_BUFFER_SIZE;
+    if (SourcePitch % sizeof(ULONG) != 0)
+        return STATUS_INVALID_PARAMETER;
 
     SourceBytes = (const UCHAR *)Source + SourceOffset;
     DestinationBytes = (PUCHAR)Destination + DestinationOffset;
@@ -588,17 +680,8 @@ SoftGpu2dCopyRectRotate180(
         return STATUS_NOT_SUPPORTED;
     }
 
-    for (Row = 0; Row < Height; ++Row)
-    {
-        const ULONG *SourceRow =
-            (const ULONG *)(SourceBytes + (SIZE_T)Row * SourcePitch);
-        PULONG DestinationRow =
-            (PULONG)(DestinationBytes + (SIZE_T)(Height - 1 - Row) * DestinationPitch);
-
-        for (Column = 0; Column < Width; ++Column)
-            DestinationRow[Width - 1 - Column] = SourceRow[Column];
-    }
-
+    SoftGpu2dRotatePixels(Source, SourcePitch, SourceRect, QuarterTurns, 0,
+                          DestinationBytes, DestinationPitch, Width, Height);
     return STATUS_SUCCESS;
 }
 

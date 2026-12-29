@@ -71,6 +71,7 @@ enum DwmGpuShader
     DwmShaderFilterInner,
     DwmShaderPictureLayer,
     DwmShaderBackdropPlain,
+    DwmShaderTurned,
     DwmShaderCount
 };
 

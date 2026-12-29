@@ -213,6 +213,8 @@ static volatile LONG g_PointerFailureCount = 0;
 #define DXGK_DIRTY_RECT_SLOTS DXGKP_PRESENT_RECT_COUNT
 static const GUID g_RxgkShadowPresentInterfaceGuid =
     RXGK_SHADOW_PRESENT_INTERFACE_GUID_INIT;
+static const GUID g_RxgkTurnedFlipInterfaceGuid =
+    RXGK_TURNED_FLIP_INTERFACE_GUID_INIT;
 
 FORCEINLINE ULONGLONG
 DxgkpDisplayTraceNow100ns(VOID)
@@ -4555,6 +4557,8 @@ DxgkpDisplayCommitVidPnCandidateWithTarget(
             if (SourceId < RTL_NUMBER_OF(Adapter->ScanoutModeSetGeneration))
             {
                 InterlockedExchange64(&Adapter->ScanoutSourceSize[SourceId], DxgkpPinnedScanoutSize(VidPn, SourceId));
+                InterlockedExchange(&Adapter->ScanoutSourceRotation[SourceId],
+                                    DxgkpOrientationFromRotation(VidPn->Paths[i].ContentTransformation.Rotation));
                 InterlockedIncrement64(&Adapter->ScanoutModeSetGeneration[SourceId]);
             }
         }
@@ -4952,6 +4956,46 @@ Cleanup:
         _SEH2_END;
     }
     DxgkReleaseMiniportCallback(Adapter);
+    return Status;
+}
+
+/* D3DDDI_ROTATION_IDENTITY only asks whether the driver scans out frames that are already turned */
+NTSTATUS
+DxgkpNextFlipTurned(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ D3DDDI_ROTATION Rotation)
+{
+    RXGK_TURNED_FLIP_INTERFACE Interface;
+    QUERY_INTERFACE QueryInterface;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(Adapter != NULL);
+    ASSERT(Rotation >= D3DDDI_ROTATION_IDENTITY && Rotation <= D3DDDI_ROTATION_270);
+    if (Adapter->MiniportContext->UseDodLayout || DXGK_CB_FULL(Adapter, DxgkDdiQueryInterface) == NULL)
+        return STATUS_NOT_SUPPORTED;
+    if (!DxgkAcquireKmdCall(Adapter))
+        return STATUS_DELETE_PENDING;
+
+    RtlZeroMemory(&Interface, sizeof(Interface));
+    RtlZeroMemory(&QueryInterface, sizeof(QueryInterface));
+    QueryInterface.InterfaceType = &g_RxgkTurnedFlipInterfaceGuid;
+    QueryInterface.Size = sizeof(Interface);
+    QueryInterface.Version = RXGK_TURNED_FLIP_INTERFACE_VERSION_1;
+    QueryInterface.Interface = (PINTERFACE)&Interface;
+    QueryInterface.DeviceUid = DISPLAY_ADAPTER_HW_ID;
+    Status = DXGK_CB_FULL(Adapter, DxgkDdiQueryInterface)(Adapter->MiniportDeviceContext, &QueryInterface);
+    if (NT_SUCCESS(Status))
+    {
+        ASSERT(Interface.Size == sizeof(Interface));
+        ASSERT(Interface.NextFlipTurned != NULL);
+        ASSERT(Interface.InterfaceDereference != NULL);
+        if (Rotation != D3DDDI_ROTATION_IDENTITY)
+            Status = Interface.NextFlipTurned(Interface.Context, VidPnSourceId, Rotation);
+        Interface.InterfaceDereference(Interface.Context);
+    }
+    DxgkReleaseKmdCall(Adapter);
     return Status;
 }
 

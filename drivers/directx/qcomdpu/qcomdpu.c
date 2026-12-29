@@ -7,6 +7,7 @@
 
 #include "softgpu.h"
 #include "softgpu_2d_core.h"
+#include "vidpn_policy_core.h"
 #include <libernt/drivers/fdtdrv.h>
 #include "qcomdpu.h"
 
@@ -16,6 +17,8 @@
 #define QCOM_DPU_FRAME_WAITS    50
 #define QCOM_DPU_POINTER_STRIDE (SOFTGPU_POINTER_MAX_WIDTH * sizeof(ULONG))
 #define QCOM_DPU_POINTER_SIZE   (QCOM_DPU_POINTER_STRIDE * SOFTGPU_POINTER_MAX_HEIGHT)
+#define QCOM_DPU_TURNED_FRAMES  2
+#define QCOM_DPU_STAGE_ROWS     32
 
 typedef struct _QCOM_DPU
 {
@@ -36,6 +39,14 @@ typedef struct _QCOM_DPU
     PHYSICAL_ADDRESS PointerPhysical;
     ULONG PointerImage;
     ULONG PointerGeneration;
+    ULONG PointerTurns;
+
+    /* The pipe cannot turn a picture: a turned desktop is shown from copies of its primaries. */
+    PUCHAR TurnedFrames;
+    PHYSICAL_ADDRESS TurnedPhysical;
+    SIZE_T TurnedFrameSize;
+    PULONG TurnStage;
+    ULONG TurnedPrimary[QCOM_DPU_TURNED_FRAMES];
 
     ULONG BootAddress;
     ULONG BootPitch;
@@ -112,6 +123,151 @@ QcomDpuShownAddress(
     return Dpu->FrameShown && !Dpu->Dark ? QcomDpuRead(Dpu, DPU_PIPE_VIG0 + DPU_PIPE_SHOWN_ADDRESS) : Dpu->Address;
 }
 
+/* The frame a turned copy lies in, or QCOM_DPU_TURNED_FRAMES */
+static
+ULONG
+QcomDpuTurnedFrame(
+    _In_ PQCOM_DPU Dpu,
+    _In_ ULONG Address)
+{
+    ULONG Frame;
+
+    for (Frame = 0; Dpu->TurnedFrames && Frame < QCOM_DPU_TURNED_FRAMES; ++Frame)
+    {
+        if (Address == Dpu->TurnedPhysical.LowPart + Frame * Dpu->TurnedFrameSize)
+            return Frame;
+    }
+    return QCOM_DPU_TURNED_FRAMES;
+}
+
+static
+NTSTATUS
+QcomDpuTurnRows(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ const ULONG *Pixels,
+    _In_ ULONG Pitch,
+    _In_ ULONG QuarterTurns,
+    _In_ const RECT *Rect,
+    _In_ ULONG Frame)
+{
+    PQCOM_DPU Dpu = Device->PlatformContext;
+    const ULONG Width = QuarterTurns % 2 ? Device->Height : Device->Width;
+    const ULONG Height = QuarterTurns % 2 ? Device->Width : Device->Height;
+    const RECT Staged = { 0, 0, Rect->right - Rect->left, Rect->bottom - Rect->top };
+    RECT Turned;
+
+    ASSERT(Frame < QCOM_DPU_TURNED_FRAMES);
+    if (!SoftGpu2dRotateRect(Width, Height, QuarterTurns, Rect, &Turned))
+        return STATUS_INVALID_PARAMETER;
+    SoftGpu2dRotatePixels(Pixels, Pitch, &Staged, QuarterTurns, 0,
+                          Dpu->TurnedFrames + Frame * Dpu->TurnedFrameSize + (SIZE_T)Turned.top * Dpu->BootPitch +
+                              Turned.left * sizeof(ULONG),
+                          Dpu->BootPitch, Turned.right - Turned.left, Turned.bottom - Turned.top);
+    return STATUS_SUCCESS;
+}
+
+/* Surfaces are not in the CPU's cache, so their rows are fetched in one go before their pixels are spread. */
+static
+NTSTATUS
+QcomDpuCopyTurned(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONG Primary,
+    _In_ ULONG Pitch,
+    _In_ ULONG QuarterTurns,
+    _In_ const RECT *Rect,
+    _In_ ULONG Frame)
+{
+    PQCOM_DPU Dpu = Device->PlatformContext;
+    const ULONG Width = QuarterTurns % 2 ? Device->Height : Device->Width;
+    const ULONG Height = QuarterTurns % 2 ? Device->Width : Device->Height;
+    const ULONGLONG Offset = Primary - Device->FrameBufferPhys.QuadPart;
+    const ULONG RowBytes = (Rect->right - Rect->left) * sizeof(ULONG);
+    RECT Rows;
+    LONG Row;
+    NTSTATUS Status;
+
+    ASSERT(Rect->left >= 0 && Rect->left < Rect->right && Rect->right <= (LONG)Width);
+    ASSERT(Rect->top >= 0 && Rect->top < Rect->bottom && Rect->bottom <= (LONG)Height);
+    if (Pitch < Width * sizeof(ULONG) || Offset > Device->FrameBufferSize ||
+        (ULONGLONG)Pitch * (Height - 1) + Width * sizeof(ULONG) > Device->FrameBufferSize - Offset)
+        return STATUS_INVALID_BUFFER_SIZE;
+
+    Rows = *Rect;
+    for (Rows.top = Rect->top; Rows.top < Rect->bottom; Rows.top = Rows.bottom)
+    {
+        Rows.bottom = min(Rows.top + QCOM_DPU_STAGE_ROWS, Rect->bottom);
+        for (Row = Rows.top; Row < Rows.bottom; ++Row)
+        {
+            RtlCopyMemory((PUCHAR)Dpu->TurnStage + (SIZE_T)(Row - Rows.top) * RowBytes,
+                          (PUCHAR)Device->FrameBuffer + Offset + (SIZE_T)Row * Pitch + Rows.left * sizeof(ULONG),
+                          RowBytes);
+        }
+        Status = QcomDpuTurnRows(Device, Dpu->TurnStage, RowBytes, QuarterTurns, &Rows, Frame);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    KeMemoryBarrier();
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+QcomDpuShowTurned(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ ULONG Primary,
+    _In_ ULONG Pitch,
+    _In_ ULONG QuarterTurns,
+    _In_ BOOLEAN Visible)
+{
+    PQCOM_DPU Dpu = Device->PlatformContext;
+    LARGE_INTEGER Delay;
+    RECT Picture;
+    ULONG Frame, Waits;
+    NTSTATUS Status;
+
+    /* The frame that is not on the panel is free once the last one is. */
+    Delay.QuadPart = -10000;
+    for (Waits = 0; Waits < QCOM_DPU_FRAME_WAITS && QcomDpuShownAddress(Dpu) != Dpu->Address; ++Waits)
+        KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+    Frame = QcomDpuTurnedFrame(Dpu, Dpu->Address) == 0 ? 1 : 0;
+
+    Picture.left = 0;
+    Picture.top = 0;
+    Picture.right = QuarterTurns % 2 ? Device->Height : Device->Width;
+    Picture.bottom = QuarterTurns % 2 ? Device->Width : Device->Height;
+    if (Visible)
+    {
+        Status = QcomDpuCopyTurned(Device, Primary, Pitch, QuarterTurns, &Picture, Frame);
+        if (!NT_SUCCESS(Status))
+            return Status;
+    }
+    Dpu->TurnedPrimary[Frame] = Primary;
+    KeMemoryBarrier();
+    QcomDpuShow(Dpu, Dpu->TurnedPhysical.LowPart + (ULONG)(Frame * Dpu->TurnedFrameSize), Dpu->BootPitch, Visible);
+    return STATUS_SUCCESS;
+}
+
+/* A frame that shows another primary by now gets the rows with that primary. */
+static
+VOID
+QcomDpuTurnNewRows(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _In_ ULONGLONG PrimaryOffset,
+    _In_ const ULONG *Pixels,
+    _In_ ULONG Pitch,
+    _In_ const RECT *Rect)
+{
+    PQCOM_DPU Dpu = Device->PlatformContext;
+    const ULONG QuarterTurns = SoftGpuVidPnQuarterTurns(Device->ScanoutRotation);
+    const ULONG Frame = QcomDpuTurnedFrame(Dpu, Dpu->Address);
+
+    if (QuarterTurns && Frame < QCOM_DPU_TURNED_FRAMES &&
+        Dpu->TurnedPrimary[Frame] == (ULONG)(Device->FrameBufferPhys.QuadPart + PrimaryOffset))
+    {
+        (VOID)QcomDpuTurnRows(Device, Pixels, Pitch, QuarterTurns, Rect, Frame);
+    }
+}
+
 /* Comes when the panel starts to take a frame, also at times when dxgkrnl doesn't pass interrupts on. */
 static
 BOOLEAN
@@ -123,12 +279,16 @@ QcomDpuInterrupt(
     PSOFTGPU_DEVICE Device = ServiceContext;
     PQCOM_DPU Dpu = Device->PlatformContext;
     PHYSICAL_ADDRESS Address;
+    ULONG Frame;
 
     UNREFERENCED_PARAMETER(Interrupt);
     if (!(QcomDpuRead(Dpu, DPU_INTERRUPT_STATUS) & DPU_INTERRUPT_READ_POINTER0))
         return FALSE;
     QcomDpuWrite(Dpu, DPU_INTERRUPT_CLEAR, DPU_INTERRUPT_READ_POINTER0);
     Address.QuadPart = QcomDpuShownAddress(Dpu);
+    Frame = QcomDpuTurnedFrame(Dpu, Address.LowPart);
+    if (Frame < QCOM_DPU_TURNED_FRAMES)
+        Address.QuadPart = Dpu->TurnedPrimary[Frame];
     SoftGpuNotifyVsync(Device, Address);
     return TRUE;
 }
@@ -296,6 +456,22 @@ SoftGpuPlatformDmaBufferSegmentSet(VOID)
     return 0;
 }
 
+static
+VOID
+QcomDpuFreeImages(
+    _Inout_ PQCOM_DPU Dpu)
+{
+    MmFreeContiguousMemorySpecifyCache(Dpu->PointerImages, 2 * QCOM_DPU_POINTER_SIZE, MmWriteCombined);
+    Dpu->PointerImages = NULL;
+    if (Dpu->TurnedFrames)
+        MmFreeContiguousMemorySpecifyCache(Dpu->TurnedFrames, QCOM_DPU_TURNED_FRAMES * Dpu->TurnedFrameSize,
+                                           MmWriteCombined);
+    Dpu->TurnedFrames = NULL;
+    if (Dpu->TurnStage)
+        ExFreePoolWithTag(Dpu->TurnStage, QCOM_DPU_TAG);
+    Dpu->TurnStage = NULL;
+}
+
 NTSTATUS
 SoftGpuPlatformStartScanout(
     _Inout_ PSOFTGPU_DEVICE Device)
@@ -322,6 +498,19 @@ SoftGpuPlatformStartScanout(
         return STATUS_INSUFFICIENT_RESOURCES;
     Dpu->PointerPhysical = MmGetPhysicalAddress(Dpu->PointerImages);
 
+    /* Without room for turned frames the desktop only stands upright. */
+    Dpu->TurnedFrameSize = ROUND_TO_PAGES((SIZE_T)Dpu->BootPitch * Device->Height);
+    Dpu->TurnStage = ExAllocatePoolWithTag(NonPagedPool,
+                                           max(Device->Width, Device->Height) * QCOM_DPU_STAGE_ROWS * sizeof(ULONG),
+                                           QCOM_DPU_TAG);
+    if (Dpu->TurnStage)
+        Dpu->TurnedFrames = MmAllocateContiguousMemorySpecifyCache(QCOM_DPU_TURNED_FRAMES * Dpu->TurnedFrameSize,
+                                                                   Low, High, Boundary, MmWriteCombined);
+    if (Dpu->TurnedFrames)
+        Dpu->TurnedPhysical = MmGetPhysicalAddress(Dpu->TurnedFrames);
+    else
+        DPRINT1("qcomdpu: no memory for turned frames\n");
+
     QcomDpuControlVsync(Device, FALSE);
     Status = IoConnectInterrupt(&Dpu->Interrupt, QcomDpuInterrupt, Device, NULL,
                                 Dpu->InterruptResource.u.Interrupt.Vector,
@@ -331,8 +520,7 @@ SoftGpuPlatformStartScanout(
                                 Dpu->InterruptResource.u.Interrupt.Affinity, FALSE);
     if (!NT_SUCCESS(Status))
     {
-        MmFreeContiguousMemorySpecifyCache(Dpu->PointerImages, 2 * QCOM_DPU_POINTER_SIZE, MmWriteCombined);
-        Dpu->PointerImages = NULL;
+        QcomDpuFreeImages(Dpu);
         return Status;
     }
 
@@ -345,6 +533,8 @@ SoftGpuPlatformStartScanout(
     Device->PlatformControlVsync = QcomDpuControlVsync;
     Device->PlatformDirectScanout = TRUE;
     Device->PlatformHardwarePointer = TRUE;
+    Device->PlatformRotatesScanout = Dpu->TurnedFrames != NULL;
+    Device->PlatformTurnRows = Dpu->TurnedFrames != NULL ? QcomDpuTurnNewRows : NULL;
     (VOID)KeRegisterBugCheckCallback(&Dpu->BugCheckRecord, QcomDpuBugCheck, Dpu, sizeof(*Dpu), (PUCHAR)"qcomdpu");
     DPRINT1("qcomdpu: %lux%lu, surfaces at %I64x, %Iu bytes\n", Device->Width, Device->Height,
             Device->FrameBufferPhys.QuadPart, Device->FrameBufferSize);
@@ -379,7 +569,9 @@ SoftGpuPlatformStopScanout(
             DPRINT1("qcomdpu: the boot frame did not come back\n");
         Device->PlatformDirectScanout = FALSE;
         Device->PlatformHardwarePointer = FALSE;
-        MmFreeContiguousMemorySpecifyCache(Dpu->PointerImages, 2 * QCOM_DPU_POINTER_SIZE, MmWriteCombined);
+        Device->PlatformRotatesScanout = FALSE;
+        Device->PlatformTurnRows = NULL;
+        QcomDpuFreeImages(Dpu);
     }
     Device->PlatformContext = NULL;
     MmUnmapIoSpace(Dpu->Registers, Dpu->RegistersSize);
@@ -397,8 +589,13 @@ SoftGpuPlatformSetPrimary(
     _In_ BOOLEAN Visible)
 {
     PQCOM_DPU Dpu = Device->PlatformContext;
+    const ULONG QuarterTurns = Device->ShownPrimaryTurned ? 0 : SoftGpuVidPnQuarterTurns(Device->ScanoutRotation);
 
-    ASSERT(Dpu && Dpu->Direct && Width == Device->Width && Height == Device->Height);
+    ASSERT(Dpu && Dpu->Direct);
+    ASSERT(Width == (QuarterTurns % 2 ? Device->Height : Device->Width));
+    ASSERT(Height == (QuarterTurns % 2 ? Device->Width : Device->Height));
+    if (QuarterTurns)
+        return QcomDpuShowTurned(Device, PrimaryAddress.LowPart, Pitch, QuarterTurns, Visible);
     QcomDpuShow(Dpu, PrimaryAddress.LowPart, Pitch, Visible);
     return STATUS_SUCCESS;
 }
@@ -418,24 +615,35 @@ SoftGpuPlatformUpdatePointer(
     _Inout_ PSOFTGPU_DEVICE Device)
 {
     PQCOM_DPU Dpu = Device->PlatformContext;
-    const LONGLONG Left = (LONGLONG)Device->PointerX - Device->PointerHotX;
-    const LONGLONG Top = (LONGLONG)Device->PointerY - Device->PointerHotY;
-    const LONGLONG Right = min(Left + Device->PointerWidth, Device->Width);
-    const LONGLONG Bottom = min(Top + Device->PointerHeight, Device->Height);
-    const ULONG X = (ULONG)max(Left, 0), Y = (ULONG)max(Top, 0);
+    const ULONG QuarterTurns = SoftGpuVidPnQuarterTurns(Device->PointerRotation);
+    LONGLONG Left, Top, Right, Bottom;
+    ULONG X, Y, Width, Height;
     PUCHAR Image;
+    RECT Shape;
     KIRQL OldIrql;
     BOOLEAN Shown;
 
     if (!Dpu || !Dpu->Direct)
         return STATUS_DEVICE_NOT_READY;
+    SoftGpuPointerPlace(Device, &Left, &Top, &Width, &Height);
+    Right = min(Left + Width, Device->Width);
+    Bottom = min(Top + Height, Device->Height);
+    X = (ULONG)max(Left, 0);
+    Y = (ULONG)max(Top, 0);
     Shown = Device->PointerVisible && Device->PointerShapeValid && Right > X && Bottom > Y;
-    if (Shown && Dpu->PointerGeneration != Device->PointerShapeGeneration)
+    if (Shown && (Dpu->PointerGeneration != Device->PointerShapeGeneration || Dpu->PointerTurns != QuarterTurns))
     {
         Dpu->PointerImage ^= 1;
         Image = Dpu->PointerImages + Dpu->PointerImage * QCOM_DPU_POINTER_SIZE;
-        RtlCopyMemory(Image, Device->PointerPixels, QCOM_DPU_POINTER_SIZE);
+        Shape.left = 0;
+        Shape.top = 0;
+        Shape.right = (LONG)Device->PointerWidth;
+        Shape.bottom = (LONG)Device->PointerHeight;
+        RtlZeroMemory(Image, QCOM_DPU_POINTER_SIZE);
+        SoftGpu2dRotatePixels(Device->PointerPixels, QCOM_DPU_POINTER_STRIDE, &Shape, QuarterTurns, 0,
+                              Image, QCOM_DPU_POINTER_STRIDE, (LONG)Width, (LONG)Height);
         Dpu->PointerGeneration = Device->PointerShapeGeneration;
+        Dpu->PointerTurns = QuarterTurns;
     }
 
     KeAcquireSpinLock(&Dpu->Lock, &OldIrql);
@@ -469,15 +677,23 @@ SoftGpuPlatformScanoutWritten(
     _In_ const RECT *Rect)
 {
     PQCOM_DPU Dpu = Device->PlatformContext;
+    ULONG QuarterTurns = SoftGpuVidPnQuarterTurns(Device->ScanoutRotation);
+    ULONG Frame, Primary, Pitch;
     KIRQL OldIrql;
     BOOLEAN Valid;
 
-    UNREFERENCED_PARAMETER(Rect);
     if (!Dpu || !Dpu->Direct)
         return;
     KeAcquireSpinLock(&Device->ScanoutLock, &OldIrql);
     Valid = Device->CurrentPrimaryValid;
+    Primary = (ULONG)(Device->FrameBufferPhys.QuadPart + Device->CurrentPrimaryOffset);
+    Pitch = Device->CurrentPrimaryPitch;
+    if (Device->CurrentPrimaryTurned)
+        QuarterTurns = 0;
     KeReleaseSpinLock(&Device->ScanoutLock, OldIrql);
+    Frame = QcomDpuTurnedFrame(Dpu, Dpu->Address);
+    if (Valid && QuarterTurns && Frame < QCOM_DPU_TURNED_FRAMES && Dpu->TurnedPrimary[Frame] == Primary)
+        (VOID)QcomDpuCopyTurned(Device, Primary, Pitch, QuarterTurns, Rect, Frame);
     if (!Valid && Dpu->Address != Dpu->BootAddress)
         QcomDpuShow(Dpu, Dpu->BootAddress, Dpu->BootPitch, TRUE);
 }

@@ -8,9 +8,10 @@
 
 static __inline BOOL
 DwmCanvasMoved(LONG CanvasW, LONG CanvasH, LONG OriginX, LONG OriginY,
-               LONG DesktopW, LONG DesktopH, LONG DesktopX, LONG DesktopY)
+               LONG DesktopW, LONG DesktopH, LONG DesktopX, LONG DesktopY,
+               ULONG CanvasOrientation, ULONG DesktopOrientation)
 {
-    return CanvasW != DesktopW || CanvasH != DesktopH || OriginX != DesktopX || OriginY != DesktopY;
+    return CanvasOrientation != DesktopOrientation || CanvasW != DesktopW || CanvasH != DesktopH || OriginX != DesktopX || OriginY != DesktopY;
 }
 
 /* Displays that change without moving the canvas: another main display, or a duplicate that joins or leaves */

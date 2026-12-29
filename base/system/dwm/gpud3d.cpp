@@ -249,6 +249,8 @@ struct Compositor
     /* The primary monitor's part of the canvas, which Window, SwapChain and BackBuffer show. */
     RECT OutputRect;
     WCHAR OutputDevice[CCHDEVICENAME];
+    /* DMDO_* of the primary monitor, and what the last copy into BackBuffer turns by itself, for the panel */
+    ULONG Orientation, OutputTurn;
     ExtraOutput Extras[DWM_MAX_GPU_OUTPUTS - 1];
     ULONG ExtraCount;
     BOOL Registered, Active, FrameValid, WorkPending, Software;
@@ -300,6 +302,8 @@ struct Compositor
     MissedPublication Missed[DWM_MAX_SURFACES][2];
     Texture Canvas, Backdrop, PointerImage, PointerInvert, EmptyTexture, ShadowTable;
     ID3D11Texture2D *BackBuffer, *Mirror;
+    /* Draws into BackBuffer while OutputTurn is set */
+    Texture TurnedOutput;
     Surface Surfaces[DWM_MAX_WINDOWS * 2];
     ClientSource ClientSources[DWM_MAX_WINDOWS * 2];
     DCompGpuSurface DCompSurfaces[256];
@@ -876,7 +880,8 @@ BOOL CreateShaders()
         "QuadVS", "VisualVS",
         "SolidPS", "CopyPS", "WindowPS", "FilterPS", "ShadowPS", "BlurCopyPS", "PointerPS", "VisualPS",
         "BackdropPS", "ChromePS", "BorderPS", "CopyPlainPS", "WindowPlainPS", "WindowOpaquePS",
-        "KawasePS", "ProgressivePS", "FilterInnerPS", "PictureLayerPS", "BackdropPlainPS"
+        "KawasePS", "ProgressivePS", "FilterInnerPS", "PictureLayerPS", "BackdropPlainPS",
+        "TurnedPS"
     };
     static_assert(ARRAYSIZE(Entries) == 2 + ShaderCount, "one entry point per shader");
     for (ULONG Index = 0; Index < ARRAYSIZE(Entries); ++Index)
@@ -1300,6 +1305,16 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
     return Success;
 }
 
+/* A turned output has the size of the panel */
+static void OutputBufferSize(LONG *Width, LONG *Height)
+{
+    RECT Output;
+    SetRect(&Output, 0, 0, State.OutputRect.right - State.OutputRect.left, State.OutputRect.bottom - State.OutputRect.top);
+    DwmGpuTurnRect(&Output, Output.right, Output.bottom, State.OutputTurn);
+    *Width = Output.right;
+    *Height = Output.bottom;
+}
+
 /* Frames compose into a canvas that always holds the complete frame, and
  * the repaired parts are copied into the swapchain's back buffer. Presenting
  * rotates the buffer identities under back buffer 0, which then holds the
@@ -1307,11 +1322,19 @@ BOOL CreateDevice(IDXGIAdapter1 **Selected)
 BOOL BindOutput()
 {
     Release(State.BackBuffer);
+    State.TurnedOutput.Reset();
     Release(State.Mirror);
     Release(State.ScanoutStaging);
     State.Canvas.Reset();
     if (!Result(State.SwapChain->GetBuffer(0, IID_ID3D11Texture2D, (void **)&State.BackBuffer), "GetBuffer"))
         return FALSE;
+    if (State.OutputTurn != DMDO_DEFAULT)
+    {
+        OutputBufferSize(&State.TurnedOutput.Width, &State.TurnedOutput.Height);
+        if (!Result(State.Device->CreateRenderTargetView(State.BackBuffer, NULL, &State.TurnedOutput.Target),
+                    "CreateRenderTargetView(turned output)"))
+            return FALSE;
+    }
     if (State.ScanoutDevice != NULL)
     {
         D3D11_TEXTURE2D_DESC Desc = {};
@@ -1352,8 +1375,11 @@ BOOL CreateOutputSwapChain(IDXGIAdapter1 *Adapter, ID3D11Device *Device, HWND Wi
 BOOL CreateSwapChain(IDXGIAdapter1 *Adapter)
 {
     if (State.ScanoutDevice == NULL)
-        return CreateOutputSwapChain(Adapter, State.Device, State.Window, State.OutputRect.right - State.OutputRect.left,
-                                     State.OutputRect.bottom - State.OutputRect.top, &State.SwapChain);
+    {
+        LONG Width, Height;
+        OutputBufferSize(&Width, &Height);
+        return CreateOutputSwapChain(Adapter, State.Device, State.Window, Width, Height, &State.SwapChain);
+    }
     assert(State.ScanoutAdapter != NULL);
     BOOL Success = CreateOutputSwapChain(State.ScanoutAdapter, State.ScanoutDevice, State.Window,
                                          State.OutputRect.right - State.OutputRect.left,
@@ -1368,6 +1394,8 @@ struct MonitorLayout
     RECT Screen[DWM_MAX_GPU_OUTPUTS];
     RECT Canvas[DWM_MAX_GPU_OUTPUTS];
     WCHAR Device[DWM_MAX_GPU_OUTPUTS][CCHDEVICENAME];
+    /* DMDO_* of the primary one */
+    ULONG Orientation;
     ULONG Count;
 };
 
@@ -1406,6 +1434,7 @@ static BOOL IsDuplicated(const MonitorLayout &Layout, ULONG Monitor)
 struct MonitorScan
 {
     MONITORINFOEXW Found[8];
+    ULONG Orientation;
     ULONG Count;
 };
 
@@ -1428,6 +1457,8 @@ static void AddDisplays(MonitorScan &Scan)
                 Mode.dmPosition.y + (LONG)Mode.dmPelsHeight);
         Info.dwFlags = Device.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE ? MONITORINFOF_PRIMARY : 0;
         lstrcpynW(Info.szDevice, Device.DeviceName, ARRAYSIZE(Info.szDevice));
+        if (Info.dwFlags & MONITORINFOF_PRIMARY)
+            Scan.Orientation = Mode.dmFields & DM_DISPLAYORIENTATION ? Mode.dmDisplayOrientation : DMDO_DEFAULT;
     }
 }
 
@@ -1459,6 +1490,7 @@ static void ReadMonitorLayout(MonitorLayout &Layout)
     for (ULONG Index = 0; Index < Scan.Count; ++Index)
         if (Scan.Found[Index].dwFlags & MONITORINFOF_PRIMARY)
             AddLayoutMonitor(Layout, Scan.Found[Index], OriginX, OriginY);
+    Layout.Orientation = Layout.Count != 0 ? Scan.Orientation : DMDO_DEFAULT;
     if (Layout.Count == 0)
     {
         /* Without the virtual screen's monitors the canvas is the primary monitor's. */
@@ -3028,6 +3060,7 @@ static const struct FramePipeline
     {DwmShaderPictureLayer, BlendPremultiplied, TRUE, TRUE, FALSE},
     {DwmShaderBorder, BlendPremultiplied, FALSE, FALSE, FALSE},
     {DwmShaderChrome, BlendPremultiplied, FALSE, TRUE, FALSE},
+    {DwmShaderTurned, BlendNone, FALSE, TRUE, FALSE},
 };
 
 static void SetFramePipelineConstants(Constants &Data, const FramePipeline &Pipeline, const Texture &Image)
@@ -3100,6 +3133,9 @@ static void SetFramePipelineConstants(Constants &Data, const FramePipeline &Pipe
             else
                 Data.Brush[3] = 1.0f;
             break;
+        case DwmShaderTurned:
+            DwmGpuTurnedSource(Image.Width, Image.Height, DMDO_90, Data.SampleExtent, Data.SourceOrigin);
+            break;
         case DwmShaderBorder:
         case DwmShaderChrome:
             Data.ClientRect[2] = Width;
@@ -3158,6 +3194,40 @@ PrepareDevice(void *Context)
     return FALSE;
 }
 
+static BOOL SetGpuOutput(ULONG Turn)
+{
+    DWM_GPU_OUTPUT Output = {};
+    LONG Width, Height;
+    State.OutputTurn = Turn;
+    OutputBufferSize(&Width, &Height);
+    Output.StructSize = sizeof(Output);
+    Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
+    Output.Width = Width;
+    Output.Height = Height;
+    Output.Rotation = D3DDDI_ROTATION_IDENTITY + Turn;
+    lstrcpynW(Output.Device, State.OutputDevice, ARRAYSIZE(Output.Device));
+    return (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
+}
+
+/* The GPU turns the frames of a turned monitor, or the display driver does if it cannot show those */
+static BOOL ClaimGpuOutput(ULONG Orientation)
+{
+    assert(Orientation <= DMDO_270);
+    State.Orientation = Orientation;
+    if (Orientation != DMDO_DEFAULT && State.ScanoutDevice == NULL &&
+        State.AdapterLuid.LowPart == State.OutputAdapterLuid.LowPart &&
+        State.AdapterLuid.HighPart == State.OutputAdapterLuid.HighPart)
+    {
+        if (SetGpuOutput(Orientation))
+        {
+            DwmGpuLog("DWM: the GPU turns the frames of the main display\n");
+            return TRUE;
+        }
+        DwmGpuLog("DWM: the display driver turns the frames of the main display\n");
+    }
+    return SetGpuOutput(DMDO_DEFAULT);
+}
+
 DWM_GPU_INITIALIZE_RESULT
 DwmD3dInitialize(LONG Width, LONG Height)
 {
@@ -3197,14 +3267,8 @@ DwmD3dInitialize(LONG Width, LONG Height)
     const LONG OutputWidth = Primary.right - Primary.left, OutputHeight = Primary.bottom - Primary.top;
     State.OutputRect = Layout.Canvas[0];
     lstrcpynW(State.OutputDevice, Layout.Device[0], ARRAYSIZE(State.OutputDevice));
-    DWM_GPU_OUTPUT Output = {};
-    Output.StructSize = sizeof(Output);
-    Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
-    Output.Width = OutputWidth;
-    Output.Height = OutputHeight;
-    lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
-    if (!SetWindowTextW(State.Window, Output.Device) || !SetPropW(State.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1) ||
-        (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) < 0)
+    if (!SetWindowTextW(State.Window, State.OutputDevice) || !SetPropW(State.Window, DWM_PROP_GPU_OUTPUT, (HANDLE)1) ||
+        !ClaimGpuOutput(Layout.Orientation))
     {
         DwmD3dShutdown();
         return DWM_GPU_INITIALIZE_OUTPUT_FAILED;
@@ -3279,6 +3343,7 @@ static void ReleaseSessionResources(void)
     State.PointerInvert.Reset();
     Release(State.Mirror);
     Release(State.ScanoutStaging);
+    State.TurnedOutput.Reset();
     Release(State.BackBuffer);
 }
 
@@ -3474,7 +3539,8 @@ static BOOL LayoutKept(LONG Width, LONG Height)
             return FALSE;
         lstrcpynW(ExtraDevices[Index], State.Extras[Index].DisplayName, CCHDEVICENAME);
     }
-    return DwmGpuLayoutKept(State.Width, State.Height, Width, Height, &State.OutputRect, State.OutputDevice, Extras,
+    return Current.Orientation == State.Orientation &&
+           DwmGpuLayoutKept(State.Width, State.Height, Width, Height, &State.OutputRect, State.OutputDevice, Extras,
                             ExtraDevices, State.ExtraCount, Current.Canvas, Current.Device, Current.Count);
 }
 
@@ -3514,14 +3580,11 @@ DwmD3dResize(LONG Width, LONG Height)
                      SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
     if (Success)
     {
-        Output.Window = (ULONGLONG)(ULONG_PTR)State.Window;
-        Output.Width = OutputWidth;
-        Output.Height = OutputHeight;
-        lstrcpynW(Output.Device, Layout.Device[0], ARRAYSIZE(Output.Device));
-        State.Registered = SetWindowTextW(State.Window, Output.Device) &&
-                           (LONG)NtUserCallOneParam((DWORD_PTR)&Output, DWM_ROUTINE_SETGPUOUTPUT) >= 0;
+        LONG BufferWidth, BufferHeight;
+        State.Registered = SetWindowTextW(State.Window, State.OutputDevice) && ClaimGpuOutput(Layout.Orientation);
+        OutputBufferSize(&BufferWidth, &BufferHeight);
         Success = State.Registered &&
-            Result(State.SwapChain->ResizeBuffers(0, OutputWidth, OutputHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
+            Result(State.SwapChain->ResizeBuffers(0, BufferWidth, BufferHeight, DXGI_FORMAT_UNKNOWN, 0), "ResizeBuffers");
     }
     if (Success)
     {
@@ -3780,7 +3843,7 @@ static void
 SelectOverlays(void)
 {
     State.OverlayCount = 0;
-    if (State.OverlayChain == NULL || !State.SceneCurrent || State.OverlayFailures >= 3)
+    if (State.OverlayChain == NULL || State.OutputTurn != DMDO_DEFAULT || !State.SceneCurrent || State.OverlayFailures >= 3)
         return;
     for (ULONG Index = 0; Index < State.Scene.Count; ++Index)
     {
@@ -5586,13 +5649,17 @@ DwmD3dDrawPointer(const RECT *Rect)
 }
 
 /* A canvas part in an output's coordinates, grown to whole 64-pixel blocks. */
-static BOOL OutputBlock(const RECT &Output, RECT Part, RECT *Block)
+static BOOL OutputBlock(const RECT &Output, RECT Part, RECT *Block, ULONG Turn = DMDO_DEFAULT)
 {
     if (!IntersectRect(&Part, &Part, &Output))
         return FALSE;
+    RECT Whole;
+    SetRect(&Whole, 0, 0, Output.right - Output.left, Output.bottom - Output.top);
     OffsetRect(&Part, -Output.left, -Output.top);
-    SetRect(Block, Part.left & ~63, Part.top & ~63, min((Part.right + 63) & ~63, Output.right - Output.left),
-            min((Part.bottom + 63) & ~63, Output.bottom - Output.top));
+    DwmGpuTurnRect(&Part, Whole.right, Whole.bottom, Turn);
+    DwmGpuTurnRect(&Whole, Whole.right, Whole.bottom, Turn);
+    SetRect(Block, Part.left & ~63, Part.top & ~63, min((Part.right + 63) & ~63, Whole.right),
+            min((Part.bottom + 63) & ~63, Whole.bottom));
     return TRUE;
 }
 
@@ -5609,20 +5676,21 @@ static void CopyBlock(ID3D11Texture2D *Target, const RECT &Output, const RECT &B
  * filled whole once. The canvas holds the complete frame, so copying whole
  * 64-pixel blocks is exact and lets tiled GPUs store whole tiles without
  * shading or loading the destination. */
-static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_SET &Copy)
+static void OutputBlocks(const RECT &Output, ULONG PresentedBuffers, DWM_REPAIR_SET &Copy, ULONG Turn = DMDO_DEFAULT)
 {
     RECT Block;
     Copy.Count = 0;
     if (PresentedBuffers < 2)
     {
         SetRect(&Block, 0, 0, Output.right - Output.left, Output.bottom - Output.top);
+        DwmGpuTurnRect(&Block, Block.right, Block.bottom, Turn);
         DwmRepairAdd(&Copy, Block);
     }
     for (ULONG Index = 0; Index < State.Repair.Count + State.PreviousRepair.Count; ++Index)
     {
         const RECT &Part = Index < State.Repair.Count ? State.Repair.Parts[Index] :
                                                         State.PreviousRepair.Parts[Index - State.Repair.Count];
-        if (OutputBlock(Output, Part, &Block))
+        if (OutputBlock(Output, Part, &Block, Turn))
             DwmRepairAdd(&Copy, Block);
     }
 }
@@ -5633,6 +5701,28 @@ static void CopyOutput(ID3D11Texture2D *Target, const RECT &Output, ULONG Presen
     OutputBlocks(Output, PresentedBuffers, Copy);
     for (ULONG Index = 0; Index < Copy.Count; ++Index)
         CopyBlock(Target, Output, Copy.Parts[Index]);
+}
+
+static BOOL DrawTurnedOutput(void)
+{
+    DWM_REPAIR_SET Changed;
+    const LONG Width = State.OutputRect.right - State.OutputRect.left, Height = State.OutputRect.bottom - State.OutputRect.top;
+    OutputBlocks(State.OutputRect, State.PresentedBuffers, Changed, State.OutputTurn);
+    for (ULONG Index = 0; Index < Changed.Count; ++Index)
+    {
+        Constants Data = {};
+        SetRectangle(Data, 0, 0, State.TurnedOutput.Width, State.TurnedOutput.Height);
+        Data.SourceSize[0] = (FLOAT)State.Width;
+        Data.SourceSize[1] = (FLOAT)State.Height;
+        Data.SourceSize[2] = 1.0f;
+        DwmGpuTurnedSource(Width, Height, State.OutputTurn, Data.SampleExtent, Data.SourceOrigin);
+        Data.SourceOrigin[0] += (FLOAT)State.OutputRect.left;
+        Data.SourceOrigin[1] += (FLOAT)State.OutputRect.top;
+        if (!Draw(State.TurnedOutput, DwmShaderTurned, Changed.Parts[Index], Data, State.Canvas.View))
+            return FALSE;
+    }
+    UnbindTextures();
+    return TRUE;
 }
 
 static BOOL CopyBlocksThroughStaging(ID3D11Texture2D *Staging, ID3D11DeviceContext *Context, ID3D11Texture2D *Target,
@@ -5761,7 +5851,12 @@ DwmD3dEnd(void)
     if (!State.Active)
         return DWM_GPU_FAILED;
     UnbindTextures();
-    if (State.ScanoutDevice == NULL)
+    if (State.OutputTurn != DMDO_DEFAULT)
+    {
+        if (!DrawTurnedOutput())
+            return DWM_GPU_FAILED;
+    }
+    else if (State.ScanoutDevice == NULL)
         CopyOutput(State.BackBuffer, State.OutputRect, State.PresentedBuffers);
     else if (!CopyThroughStaging(State.ScanoutStaging, State.ScanoutContext, State.BackBuffer, State.OutputRect,
                                  State.PresentedBuffers))
@@ -5775,6 +5870,9 @@ DwmD3dEnd(void)
     State.WorkPending = TRUE;
     DWM_REPAIR_SET Damage;
     OutputDamage(State.OutputRect, Damage);
+    for (ULONG Index = 0; Index < Damage.Count; ++Index)
+        DwmGpuTurnRect(&Damage.Parts[Index], State.OutputRect.right - State.OutputRect.left,
+                       State.OutputRect.bottom - State.OutputRect.top, State.OutputTurn);
     DXGI_PRESENT_PARAMETERS Present = {};
     Present.DirtyRectsCount = Damage.Count;
     Present.pDirtyRects = Damage.Parts;

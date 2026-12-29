@@ -94,7 +94,7 @@ TestCompositorSourceOwnerIoctlDenied(HANDLE Device)
         Packet.Window = 1;
         Packet.Generation = 1;
         if (Action == RXGK_COMPOSITOR_SOURCE_CLAIM)
-            Packet.Width = Packet.Height = 1;
+            Packet.Width = Packet.Height = Packet.Rotation = 1;
         Expected = Packet;
 
         /* Zero output length is required by this input-only kernel packet.

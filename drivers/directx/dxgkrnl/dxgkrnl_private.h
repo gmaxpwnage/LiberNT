@@ -1444,6 +1444,8 @@ struct _DXGKRNL_ADAPTER
     /* Mode sets the miniport accepted for each source. */
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutModeSetGeneration[32];
     DECLSPEC_ALIGN(8) volatile LONG64 ScanoutSourceSize[32];
+    /* D3DDDI_ROTATION of the committed path; 0 before the first */
+    volatile LONG               ScanoutSourceRotation[32];
     /* What each v-sync notification reported.  The sequence selects the
      * sample of the latest v-sync with its low bit; the ISR writes the other
      * one before the sequence advances. */
@@ -4459,6 +4461,12 @@ DxgkVidPnAnySourceExclusivelyOwned(VOID);
 /* ========================================================================
  * Function prototypes — display.c  (WDDM ↔ win32ss display bridge)
  * ====================================================================== */
+
+NTSTATUS
+DxgkpNextFlipTurned(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ D3DDDI_ROTATION Rotation);
 
 /*
  * DxgkDisplayRegister

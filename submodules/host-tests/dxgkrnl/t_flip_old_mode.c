@@ -37,6 +37,9 @@ static KEVENT DwmEvent;
 DPT_BANK g_DxgPresentTrace;
 
 static PCSTR Case;
+static ULONG AnnouncedTurn, InterfaceReferences;
+static BOOLEAN TurnsFrames;
+static D3DKMDT_VIDPN_PRESENT_PATH_ROTATION PathRotation;
 static ULONG DmaBuffers, Addresses, Presents, BindingsCreated, BindingsDestroyed;
 static LONG Pins, PinsTaken;
 static BOOLEAN TransactionHeld;
@@ -239,7 +242,35 @@ static NTSTATUS APIENTRY DriverSetAddress(IN_CONST_HANDLE Context, IN_CONST_PDXG
 {
     HOST_CHECK_MSG(TransactionHeld, "%s: the source is programmed outside the transaction", Case);
     HOST_CHECK_MSG(Args->PrimaryAddress.QuadPart == NEW_BUFFER, "%s: the source is programmed with another buffer", Case);
+    HOST_CHECK_MSG(AnnouncedTurn == (Claimed.Rotation == D3DDDI_ROTATION_IDENTITY ? 0 : Claimed.Rotation),
+                   "%s: the driver expects a frame turned for %u", Case, AnnouncedTurn);
+    AnnouncedTurn = 0;
     Addresses++;
+    return STATUS_SUCCESS;
+}
+
+static VOID NTAPI DriverReference(PVOID Context) { InterfaceReferences++; }
+static VOID NTAPI DriverDereference(PVOID Context) { InterfaceReferences--; }
+
+static NTSTATUS APIENTRY DriverNextFlipTurned(PVOID Context, D3DDDI_VIDEO_PRESENT_SOURCE_ID Source, D3DDDI_ROTATION Rotation)
+{
+    HOST_CHECK_MSG(TransactionHeld && Source == 0 && AnnouncedTurn == 0, "%s: a turned frame is announced at the wrong time", Case);
+    AnnouncedTurn = Rotation;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY DriverQueryInterface(IN_CONST_PVOID Context, IN_PQUERY_INTERFACE Query)
+{
+    PRXGK_TURNED_FLIP_INTERFACE Interface = (PRXGK_TURNED_FLIP_INTERFACE)Query->Interface;
+
+    if (!TurnsFrames || memcmp(Query->InterfaceType, &g_RxgkTurnedFlipInterfaceGuid, sizeof(GUID)))
+        return STATUS_NOT_SUPPORTED;
+    Interface->Size = sizeof(*Interface);
+    Interface->Version = Query->Version;
+    Interface->InterfaceReference = DriverReference;
+    Interface->InterfaceDereference = DriverDereference;
+    Interface->NextFlipTurned = DriverNextFlipTurned;
+    DriverReference(NULL);
     return STATUS_SUCCESS;
 }
 
@@ -281,7 +312,7 @@ static PDXGKP_VIDPN NewVidPn(ULONG Width, ULONG Height)
     Target->Preference = D3DKMDT_MP_PREFERRED;
     v->TargetModeSets[0]->NumModes = v->TargetModeSets[0]->NextModeId = 1;
     v->Paths[0].ContentTransformation.Scaling = D3DKMDT_VPPS_IDENTITY;
-    v->Paths[0].ContentTransformation.Rotation = D3DKMDT_VPPR_IDENTITY;
+    v->Paths[0].ContentTransformation.Rotation = PathRotation;
     return v;
 }
 
@@ -324,12 +355,14 @@ static VOID SetOwner(ULONG Action)
 
 static VOID Release(VOID)
 {
-    Claimed.Width = Claimed.Height = 0;
+    Claimed.Width = Claimed.Height = Claimed.Rotation = 0;
     SetOwner(RXGK_COMPOSITOR_SOURCE_RELEASE);
 }
 
-static VOID Claim(ULONG Width, ULONG Height)
+static VOID TurnedClaim(ULONG Width, ULONG Height, D3DDDI_ROTATION Rotation, NTSTATUS Expected)
 {
+    NTSTATUS Status;
+
     RtlZeroMemory(&Claimed, sizeof(Claimed));
     Claimed.Size = sizeof(Claimed);
     Claimed.Version = RXGK_WDDM_PACKET_VERSION_1;
@@ -339,7 +372,21 @@ static VOID Claim(ULONG Width, ULONG Height)
     Claimed.Generation = ++LastGeneration;
     Claimed.Width = Width;
     Claimed.Height = Height;
-    SetOwner(RXGK_COMPOSITOR_SOURCE_CLAIM);
+    Claimed.Rotation = Rotation;
+    Claimed.Action = RXGK_COMPOSITOR_SOURCE_CLAIM;
+    Status = DxgkpSetCompositorSourceOwner(&Claimed);
+    HOST_CHECK_MSG(Status == Expected, "%s: the claim returns 0x%08X", Case, Status);
+}
+
+static VOID Claim(ULONG Width, ULONG Height)
+{
+    TurnedClaim(Width, Height, D3DDDI_ROTATION_IDENTITY, STATUS_SUCCESS);
+}
+
+static VOID CommitTurned(ULONG Width, ULONG Height, D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
+{
+    PathRotation = Rotation;
+    Commit(Width, Height);
 }
 
 static VOID Start(PCSTR Name)
@@ -368,6 +415,10 @@ static VOID Start(PCSTR Name)
     Miniport.InitData.s.DxgkDdiSubmitCommand = DriverSubmit;
     Miniport.InitData.s.DxgkDdiSetVidPnSourceAddress = DriverSetAddress;
     Miniport.InitData.s.DxgkDdiPresent = DriverPresent;
+    Miniport.InitData.s.DxgkDdiQueryInterface = DriverQueryInterface;
+    TurnsFrames = TRUE;
+    PathRotation = D3DKMDT_VPPR_IDENTITY;
+    AnnouncedTurn = InterfaceReferences = 0;
     Device.Adapter = &Adapter;
     Device.OwnerProcess = PsGetCurrentProcess();
     Device.ExecutionState = D3DKMT_DEVICEEXECUTION_ACTIVE;
@@ -482,6 +533,7 @@ static VOID Finish(BOOLEAN OnScreen)
 
     HOST_CHECK_MSG(!OtherRuns, "%s: the flip still waits", Case);
     HOST_CHECK_MSG(!TransactionHeld, "%s: the transaction is still held", Case);
+    HOST_CHECK_MSG(InterfaceReferences == 0 && AnnouncedTurn == 0, "%s: the driver's interface stays referenced", Case);
     HOST_CHECK_MSG((Queue(0)->MmioCurrentAllocation != NULL) == OnScreen, "%s: the screen shows %p", Case, Queue(0)->MmioCurrentAllocation);
     HOST_CHECK_MSG((Pins != 0) == OnScreen, "%s: %d buffers stay pinned", Case, Pins);
     HOST_CHECK_MSG(BindingsDestroyed == BindingsCreated, "%s: %u bindings created, %u destroyed", Case, BindingsCreated, BindingsDestroyed);
@@ -598,5 +650,42 @@ int main(void)
     FlipIs(TRUE);
     HOST_CHECK_MSG(Pins == 1, "%s: %d buffers are pinned once a flip is shown", Case, Pins);
     Finish(TRUE);
+
+    Start("turned frames");
+    CommitTurned(8, 4, D3DKMDT_VPPR_ROTATE90);
+    TurnedClaim(4, 8, D3DDDI_ROTATION_90, STATUS_SUCCESS);
+    HOST_CHECK(DxgkVidPnGetCompositorRotation(&Adapter, 0) == D3DDDI_ROTATION_90);
+    FlipIs(TRUE);
+    CommitTurned(8, 4, D3DKMDT_VPPR_ROTATE90);
+    FlipIs(TRUE);
+    CommitTurned(8, 4, D3DKMDT_VPPR_ROTATE270);
+    FlipIs(FALSE);
+    CommitTurned(4, 8, D3DKMDT_VPPR_IDENTITY);
+    FlipIs(FALSE);
+    Finish(TRUE);
+
+    Start("frames turned upside down");
+    CommitTurned(8, 4, D3DKMDT_VPPR_ROTATE180);
+    TurnedClaim(8, 4, D3DDDI_ROTATION_180, STATUS_SUCCESS);
+    FlipIs(TRUE);
+    CommitTurned(8, 4, D3DKMDT_VPPR_IDENTITY);
+    FlipIs(FALSE);
+    Finish(TRUE);
+
+    Start("a turned mode with upright frames");
+    CommitTurned(8, 4, D3DKMDT_VPPR_ROTATE90);
+    Claim(8, 4);
+    FlipIs(TRUE);
+    Finish(TRUE);
+
+    Start("claims that do not fit the mode");
+    CommitTurned(8, 4, D3DKMDT_VPPR_ROTATE90);
+    TurnedClaim(8, 4, D3DDDI_ROTATION_90, STATUS_GRAPHICS_INVALID_VIDPN_PRESENT_PATH);
+    TurnedClaim(4, 8, D3DDDI_ROTATION_270, STATUS_GRAPHICS_INVALID_VIDPN_PRESENT_PATH);
+    TurnedClaim(4, 8, 0, STATUS_INVALID_PARAMETER);
+    TurnsFrames = FALSE;
+    TurnedClaim(4, 8, D3DDDI_ROTATION_90, STATUS_NOT_SUPPORTED);
+    Claim(8, 4);
+    Finish(FALSE);
     return HOST_CHECK_DONE();
 }

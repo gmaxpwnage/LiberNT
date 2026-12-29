@@ -87,6 +87,11 @@ static const char DwmD3dShaderSource[] =
     "}\n"
     "float4 CopyPS(Vertex v) : SV_Target { return float4(layerSample(v.uv).rgb, sourceSize.z); }\n"
     "float4 CopyPlainPS(Vertex v) : SV_Target { return float4(source.Sample(linearClamp, v.uv).rgb, sourceSize.z); }\n"
+    /* sampleExtent turns a pixel of the panel into one of the canvas */
+    "float4 TurnedPS(Vertex v) : SV_Target {\n"
+    "  float2 p = float2(dot(v.screenPos, sampleExtent.xy), dot(v.screenPos, sampleExtent.zw)) + sourceOrigin.xy;\n"
+    "  return float4(source.SampleLevel(pointClamp, p / sourceSize.xy, 0).rgb, sourceSize.z);\n"
+    "}\n"
     "float4 PointerPS(Vertex v) : SV_Target { return source.SampleLevel(linearClamp, v.uv, 0); }\n"
     "float2 extentUV(float2 uv) { return min(uv*sampleExtent.xy, sampleExtent.zw); }\n"
     "float4 BlurCopyPS(Vertex v) : SV_Target { return float4(source.SampleLevel(linearClamp, extentUV(v.uv), 0).rgb, sourceSize.z); }\n"

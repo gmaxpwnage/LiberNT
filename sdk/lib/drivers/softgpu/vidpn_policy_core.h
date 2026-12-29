@@ -71,9 +71,38 @@ BOOLEAN
 SoftGpuVidPnRotationSupported(
     _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
 {
-    /* TODO: 90 and 270 degree rotation, whose source mode swaps the target size */
     return Rotation == D3DKMDT_VPPR_IDENTITY ||
-           Rotation == D3DKMDT_VPPR_ROTATE180;
+           Rotation == D3DKMDT_VPPR_ROTATE90 ||
+           Rotation == D3DKMDT_VPPR_ROTATE180 ||
+           Rotation == D3DKMDT_VPPR_ROTATE270;
+}
+
+/* Counterclockwise, as the rotations are defined; one that is not pinned turns nothing */
+FORCEINLINE
+ULONG
+SoftGpuVidPnQuarterTurns(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
+{
+    switch (Rotation)
+    {
+        case D3DKMDT_VPPR_ROTATE90:
+            return 1;
+        case D3DKMDT_VPPR_ROTATE180:
+            return 2;
+        case D3DKMDT_VPPR_ROTATE270:
+            return 3;
+        default:
+            return 0;
+    }
+}
+
+/* The source mode has the width of the target as its height, and the height as its width */
+FORCEINLINE
+BOOLEAN
+SoftGpuVidPnRotationSwapsSize(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation)
+{
+    return SoftGpuVidPnQuarterTurns(Rotation) % 2 != 0;
 }
 
 FORCEINLINE

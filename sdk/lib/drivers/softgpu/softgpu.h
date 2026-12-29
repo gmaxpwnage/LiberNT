@@ -183,6 +183,15 @@ typedef VOID
     _Inout_ struct _SOFTGPU_DEVICE *Device,
     _In_ BOOLEAN Enable);
 
+/* New rows of the primary, still in the CPU's cache, for a platform that shows a turned copy of it */
+typedef VOID
+(*PSOFTGPU_PLATFORM_TURN_ROWS)(
+    _Inout_ struct _SOFTGPU_DEVICE *Device,
+    _In_ ULONGLONG PrimaryOffset,
+    _In_ const ULONG *Pixels,
+    _In_ ULONG Pitch,
+    _In_ const RECT *Rect);
+
 #ifndef SOFTGPU_MAX_OVERLAYS
 #define SOFTGPU_MAX_OVERLAYS            0UL
 #endif
@@ -346,10 +355,17 @@ typedef struct _SOFTGPU_DEVICE
     ULONG               CurrentPrimaryWidth;
     ULONG               CurrentPrimaryHeight;
     BOOLEAN             CurrentPrimaryValid;
+    /* The compositor has turned it for the path: it has the size of the panel */
+    BOOLEAN             CurrentPrimaryTurned;
+    /* The same of the primary given to SoftGpuPlatformSetPrimary; ScanoutMutex is held */
+    BOOLEAN             ShownPrimaryTurned;
+    /* Quarter turns of the primary that the next SetVidPnSourceAddress brings, 0 if the driver has to turn it */
+    volatile LONG       NextFlipTurns;
     BOOLEAN             ScanoutVisible;
     BOOLEAN             TimingActive;
     volatile LONG       ScanoutVBlankAvailable;
-    /* Pinned path rotation; written with ScanoutMutex and ScanoutLock held. */
+    /* Pinned path rotation; written with ScanoutMutex and ScanoutLock held.
+     * Width and Height stay those of the panel; the source swaps them when the picture lies on its side. */
     D3DKMDT_VIDPN_PRESENT_PATH_ROTATION ScanoutRotation;
 
     /*
@@ -361,6 +377,9 @@ typedef struct _SOFTGPU_DEVICE
     PVOID               PlatformContext;
     PVOID               PlatformServicesContext;
     BOOLEAN             PlatformDirectScanout;
+    /* A direct platform turns primaries and its pointer plane by ScanoutRotation and PointerRotation itself. */
+    BOOLEAN             PlatformRotatesScanout;
+    PSOFTGPU_PLATFORM_TURN_ROWS PlatformTurnRows;
 
     /*
      * A platform that owns its v-sync interrupt reports each v-sync and the
@@ -692,6 +711,14 @@ SoftGpuScanoutStop(
     _Inout_ PSOFTGPU_DEVICE Device);
 
 VOID
+SoftGpuPointerPlace(
+    _In_ PSOFTGPU_DEVICE Device,
+    _Out_ PLONGLONG Left,
+    _Out_ PLONGLONG Top,
+    _Out_ PULONG Width,
+    _Out_ PULONG Height);
+
+VOID
 SoftGpuPointerRestoreLocked(
     _Inout_ PSOFTGPU_DEVICE Device);
 
@@ -710,6 +737,13 @@ NTSTATUS
 SoftGpuPointerSetPlatformHardware(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN Hardware);
+
+NTSTATUS
+APIENTRY
+SoftGpuNextFlipTurned(
+    _In_ PVOID Context,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID VidPnSourceId,
+    _In_ D3DDDI_ROTATION Rotation);
 
 NTSTATUS
 APIENTRY

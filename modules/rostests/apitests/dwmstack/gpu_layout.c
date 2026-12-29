@@ -9,6 +9,22 @@
 #include <string.h>
 #include "dwm/gpulayout.h"
 
+static void
+TestTurn(ULONG Orientation, LONG Left, LONG Top, LONG Right, LONG Bottom)
+{
+    RECT Part = { 100, 30, 1100, 130 };
+    FLOAT Matrix[4], Origin[2];
+    LONG X, Y;
+
+    DwmGpuTurnRect(&Part, 2220, 1080, Orientation);
+    ok(Part.left == Left && Part.top == Top && Part.right == Right && Part.bottom == Bottom,
+       "orientation %lu: the part lies at %ld,%ld,%ld,%ld\n", Orientation, Part.left, Part.top, Part.right, Part.bottom);
+    DwmGpuTurnedSource(2220, 1080, Orientation, Matrix, Origin);
+    X = (LONG)(Matrix[0] * (Left + Right) / 2 + Matrix[1] * (Top + Bottom) / 2 + Origin[0]);
+    Y = (LONG)(Matrix[2] * (Left + Right) / 2 + Matrix[3] * (Top + Bottom) / 2 + Origin[1]);
+    ok(X == 600 && Y == 80, "orientation %lu: the panel shows %ld,%ld in the middle of the part\n", Orientation, X, Y);
+}
+
 START_TEST(gpu_layout)
 {
     RECT Output = { 0, 0, 1920, 1080 };
@@ -30,6 +46,11 @@ START_TEST(gpu_layout)
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, OutputDevice, Extras, ExtraDevices, 0, Single, SameDevices, 1), TRUE);
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, OutputDevice, Extras, ExtraDevices, 0, Single, SwappedDevices, 1), FALSE);
     ok_int(DwmGpuLayoutKept(1920, 1080, 1920, 1080, &Output, OutputDevice, Extras, ExtraDevices, 0, Single, SameDevices, 0), FALSE);
+
+    TestTurn(DMDO_DEFAULT, 100, 30, 1100, 130);
+    TestTurn(DMDO_90, 30, 1120, 130, 2120);
+    TestTurn(DMDO_180, 1120, 950, 2120, 1050);
+    TestTurn(DMDO_270, 950, 100, 1050, 1100);
 
     ok(!strcmp(DwmGpuBackendName(TRUE, TRUE), "software"), "Basic Render selected as hardware\n");
     ok(!strcmp(DwmGpuBackendName(TRUE, FALSE), "software"), "lost software fallback classification\n");

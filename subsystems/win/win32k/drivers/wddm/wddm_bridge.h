@@ -93,6 +93,7 @@ WddmBridgeSetCompositorSourceOwner(
     _In_ ULONGLONG Generation,
     _In_ ULONG Width,
     _In_ ULONG Height,
+    _In_ ULONG Rotation,
     _In_ BOOLEAN Claim);
 
 NTSTATUS

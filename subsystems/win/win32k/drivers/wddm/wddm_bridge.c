@@ -949,6 +949,7 @@ WddmBridgeSetCompositorSourceOwner(
     _In_ ULONGLONG Generation,
     _In_ ULONG Width,
     _In_ ULONG Height,
+    _In_ ULONG Rotation,
     _In_ BOOLEAN Claim)
 {
     RXGK_SETCOMPOSITORSOURCEOWNER_PACKET Packet;
@@ -972,6 +973,7 @@ WddmBridgeSetCompositorSourceOwner(
     Packet.Generation = Generation;
     Packet.Width = Claim ? Width : 0;
     Packet.Height = Claim ? Height : 0;
+    Packet.Rotation = Claim ? Rotation : 0;
     return WddmBridgeSendIoctl(IOCTL_RXGK_SETCOMPOSITORSOURCEOWNER,
                                &Packet, sizeof(Packet), NULL, 0);
 }

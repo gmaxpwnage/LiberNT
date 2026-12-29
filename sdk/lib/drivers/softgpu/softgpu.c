@@ -163,6 +163,8 @@
 
 static const GUID g_RxgkShadowPresentInterfaceGuid =
     RXGK_SHADOW_PRESENT_INTERFACE_GUID_INIT;
+static const GUID g_RxgkTurnedFlipInterfaceGuid =
+    RXGK_TURNED_FLIP_INTERFACE_GUID_INIT;
 
 C_ASSERT((ULONG)DXGK_VSYNC_ENABLE == (ULONG)SoftGpuVsyncEnable);
 C_ASSERT((ULONG)DXGK_VSYNC_DISABLE_KEEP_PHASE ==
@@ -920,6 +922,32 @@ SoftGpuDdiQueryInterface(
         Interface.Present = SoftGpuDdiPresentDisplayOnly;
         *(PRXGK_SHADOW_PRESENT_INTERFACE)QueryInterface->Interface =
             Interface;
+        return STATUS_SUCCESS;
+    }
+
+    if (RtlEqualMemory(QueryInterface->InterfaceType,
+                       &g_RxgkTurnedFlipInterfaceGuid,
+                       sizeof(g_RxgkTurnedFlipInterfaceGuid)))
+    {
+        RXGK_TURNED_FLIP_INTERFACE Interface;
+
+        if (QueryInterface->Version != RXGK_TURNED_FLIP_INTERFACE_VERSION_1)
+            return STATUS_NOT_SUPPORTED;
+        if (Device->PlatformDirectScanout && !Device->PlatformRotatesScanout)
+            return STATUS_NOT_SUPPORTED;
+        if (QueryInterface->Size < sizeof(Interface))
+            return STATUS_BUFFER_TOO_SMALL;
+        if (!SoftGpuAcquireShadowPresentInterface(Device))
+            return STATUS_DEVICE_NOT_READY;
+
+        RtlZeroMemory(&Interface, sizeof(Interface));
+        Interface.Size = sizeof(Interface);
+        Interface.Version = RXGK_TURNED_FLIP_INTERFACE_VERSION_1;
+        Interface.Context = Device;
+        Interface.InterfaceReference = SoftGpuShadowPresentInterfaceReference;
+        Interface.InterfaceDereference = SoftGpuShadowPresentInterfaceDereference;
+        Interface.NextFlipTurned = SoftGpuNextFlipTurned;
+        *(PRXGK_TURNED_FLIP_INTERFACE)QueryInterface->Interface = Interface;
         return STATUS_SUCCESS;
     }
 

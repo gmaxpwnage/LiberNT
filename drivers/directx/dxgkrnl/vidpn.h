@@ -179,6 +179,15 @@ DxgkVidPnGetCompositorOutputSize(
     _Out_ PULONG Width,
     _Out_ PULONG Height);
 
+D3DDDI_ROTATION
+DxgkVidPnGetCompositorRotation(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ D3DDDI_VIDEO_PRESENT_SOURCE_ID SourceId);
+
+D3DDDI_ROTATION
+DxgkpOrientationFromRotation(
+    _In_ D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation);
+
 BOOLEAN
 DxgkVidPnCompositorModeKept(
     _In_ PDXGKRNL_ADAPTER Adapter,

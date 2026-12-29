@@ -358,6 +358,7 @@ static VOID Start(PCSTR Name)
         Compositor[i].Generation = GENERATION;
         Compositor[i].Width = WIDTH;
         Compositor[i].Height = HEIGHT;
+        Compositor[i].Rotation = D3DDDI_ROTATION_IDENTITY;
         InsertTailList(&g_CompositorSourceOwnerList, &Compositor[i].Entry);
     }
     RefusesCalls = FALSE;
