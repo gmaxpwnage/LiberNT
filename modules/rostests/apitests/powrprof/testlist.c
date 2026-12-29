@@ -2,6 +2,7 @@
 #define STANDALONE
 #include <apitest.h>
 
+extern void func_AdaptiveBrightness(void);
 extern void func_BatteriesPresent(void);
 extern void func_BatterySettings(void);
 extern void func_EnergySaver(void);
@@ -24,6 +25,7 @@ extern void func_ThermalEvent(void);
 
 const struct test winetest_testlist[] =
 {
+    { "AdaptiveBrightness", func_AdaptiveBrightness },
     { "BatteriesPresent", func_BatteriesPresent },
     { "BatterySettings", func_BatterySettings },
     { "EnergySaver", func_EnergySaver },

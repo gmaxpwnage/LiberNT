@@ -61,6 +61,7 @@ static HANDLE PPRegSemaphore = NULL;
 static const GUID PowrProfVideoSubgroup = { 0x7516B95F, 0xF776, 0x4464, { 0x8C, 0x53, 0x06, 0x16, 0x7F, 0x40, 0xCC, 0x99 } };
 static const GUID PowrProfAcDcPowerSource = { 0x5D3E9A59, 0xE9D5, 0x4B00, { 0xA6, 0xBD, 0xFF, 0x34, 0xFF, 0x51, 0x65, 0x48 } };
 static const GUID PowrProfVideoPowerdownTimeout = { 0x3C0BC021, 0xC8A8, 0x4E07, { 0xA9, 0x73, 0x6B, 0x14, 0xCB, 0xCB, 0x2B, 0x7E } };
+static const GUID PowrProfVideoAdaptiveBrightness = { 0xFBD9AA66, 0x9553, 0x4097, { 0xBA, 0x44, 0xED, 0x6E, 0x9D, 0x65, 0xEA, 0xB8 } };
 static const GUID PowrProfSleepSubgroup = { 0x238C9FA8, 0x0AAD, 0x41ED, { 0x83, 0xF4, 0x97, 0xBE, 0x24, 0x2C, 0x8F, 0x20 } };
 static const GUID PowrProfStandbyTimeout = { 0x29F6C1DB, 0x86DA, 0x48C5, { 0x9F, 0xDB, 0xF2, 0xB6, 0x7B, 0x1F, 0x44, 0xDA } };
 static const GUID PowrProfHibernateTimeout = { 0x9D7815A6, 0x7EE4, 0x497E, { 0x88, 0x88, 0x51, 0x5A, 0x05, 0xF0, 0x23, 0x64 } };
@@ -206,6 +207,7 @@ static const POWRPROF_SETTING_INFO PowrProfSettings[] =
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, L"Processor performance autonomous mode", L"Specify whether the processor manages its own performance state.", POWER_ATTRIBUTE_HIDE},
     {&GUID_PROCESSOR_SETTINGS_SUBGROUP, &GUID_PROCESSOR_PERF_ENERGY_PERFORMANCE_PREFERENCE, L"Processor energy performance preference policy", L"Specify how much processor performance to trade for energy savings.", POWER_ATTRIBUTE_HIDE},
     {&PowrProfVideoSubgroup, &PowrProfVideoPowerdownTimeout, L"Turn off display after", L"Specify how long the computer is inactive before the display turns off.", POWER_ATTRIBUTE_SHOW_AOAC},
+    {&PowrProfVideoSubgroup, &PowrProfVideoAdaptiveBrightness, L"Enable adaptive brightness", L"Specify whether the display brightness follows the ambient light."},
     {&PowrProfSleepSubgroup, &PowrProfStandbyTimeout, L"Sleep after", L"Specify how long the computer is inactive before it sleeps.", POWER_ATTRIBUTE_SHOW_AOAC},
     {&PowrProfSleepSubgroup, &PowrProfHibernateTimeout, L"Hibernate after", L"Specify how long the computer is inactive before it hibernates."},
     {&PowrProfDiskSubgroup, &PowrProfDiskPowerdownTimeout, L"Turn off hard disk after", L"Specify how long the computer is inactive before the hard disk turns off."},
@@ -257,6 +259,8 @@ static const POWRPROF_SETTING_CHOICE PowrProfChoices[] =
     {&GUID_PROCESSOR_PERF_AUTONOMOUS_MODE, 1, 1, L"Enabled", L"The processor chooses its own performance state."},
     {&GUID_SYSTEM_COOLING_POLICY, 0, 1, L"Passive", L"Slow the processor down before speeding the fans up."},
     {&GUID_SYSTEM_COOLING_POLICY, 1, 0, L"Active", L"Speed the fans up before slowing the processor down."},
+    {&PowrProfVideoAdaptiveBrightness, 0, 0, L"Off", L"The brightness stays as it is."},
+    {&PowrProfVideoAdaptiveBrightness, 1, 1, L"On", L"The brightness follows the ambient light."},
     {&GUID_BATTERY_DISCHARGE_FLAGS_0, 0, 0, L"Off", L"No notification is shown."},
     {&GUID_BATTERY_DISCHARGE_FLAGS_0, 1, 1, L"On", L"A notification is shown."},
     {&GUID_BATTERY_DISCHARGE_ACTION_0, 0, 0, L"Do nothing", L"No action is taken at the critical battery level."},
@@ -518,9 +522,12 @@ POWRPROF_GetBuiltinSettingDefaults(
         return ERROR_FILE_NOT_FOUND;
     if (IsEqualGUID(Subgroup, &PowrProfVideoSubgroup))
     {
-        if (!IsEqualGUID(Setting, &PowrProfVideoPowerdownTimeout))
+        if (IsEqualGUID(Setting, &PowrProfVideoPowerdownTimeout))
+            *Value = AcValue ? Defaults->AcVideoTimeout : Defaults->DcVideoTimeout;
+        else if (IsEqualGUID(Setting, &PowrProfVideoAdaptiveBrightness))
+            *Value = TRUE;
+        else
             return ERROR_FILE_NOT_FOUND;
-        *Value = AcValue ? Defaults->AcVideoTimeout : Defaults->DcVideoTimeout;
         return ERROR_SUCCESS;
     }
     if (IsEqualGUID(Subgroup, &PowrProfSleepSubgroup))
@@ -1021,12 +1028,17 @@ POWRPROF_ApplyScheme(
     }
     for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
     {
-        DWORD VideoTimeout;
+        DWORD VideoTimeout, AdaptiveBrightness;
 
         Error = POWRPROF_ReadValueIndex(Scheme, &PowrProfVideoSubgroup, &PowrProfVideoPowerdownTimeout,
                                         PowerCondition == PoAc, &VideoTimeout);
         if (Error == ERROR_SUCCESS)
             Error = POWRPROF_ApplyPowerSetting(&PowrProfVideoPowerdownTimeout, PowerCondition, VideoTimeout);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ReadValueIndex(Scheme, &PowrProfVideoSubgroup, &PowrProfVideoAdaptiveBrightness,
+                                            PowerCondition == PoAc, &AdaptiveBrightness);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ApplyPowerSetting(&PowrProfVideoAdaptiveBrightness, PowerCondition, AdaptiveBrightness);
     }
     if (Error == ERROR_SUCCESS)
         Error = POWRPROF_PersistActiveScheme(Scheme, Defaults->LegacyId, UpdateLegacy);
