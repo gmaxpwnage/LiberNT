@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT API tests
  * LICENSE:     GPL-3.0-or-later (https://spdx.org/licenses/GPL-3.0-or-later)
- * PURPOSE:     Test that a window in a service process gets its power setting notifications
+ * PURPOSE:     Test that a service and a window in its process get their power setting notifications
  * COPYRIGHT:   Copyright 2026 Ahmed ARIF <arif.ing@outlook.com>
  */
 
@@ -23,6 +23,8 @@ static const GUID AcDcPowerSource = { 0x5d3e9a59, 0xe9d5, 0x4b00, { 0xa6, 0xbd, 
 
 static ULONG Received;
 static SERVICE_STATUS_HANDLE StatusHandle;
+static HANDLE ControlEvent;
+static DWORD ControlLength;
 
 static LRESULT CALLBACK PowerWindowProc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
@@ -85,13 +87,34 @@ static void ReportServiceStatus(DWORD CurrentState)
 
     Status.dwServiceType = SERVICE_WIN32_OWN_PROCESS;
     Status.dwCurrentState = CurrentState;
-    Status.dwControlsAccepted = (CurrentState == SERVICE_RUNNING) ? SERVICE_ACCEPT_STOP : 0;
+    Status.dwControlsAccepted = (CurrentState == SERVICE_RUNNING) ? SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_POWEREVENT : 0;
     service_ok(SetServiceStatus(StatusHandle, &Status), "SetServiceStatus(%lu) failed: %lu\n", CurrentState, GetLastError());
 }
 
-static VOID WINAPI ServiceHandler(DWORD Control)
+static DWORD WINAPI ServiceHandler(DWORD Control, DWORD EventType, PVOID EventData, PVOID Context)
 {
-    UNREFERENCED_PARAMETER(Control);
+    const POWERBROADCAST_SETTING *Setting = EventData;
+
+    UNREFERENCED_PARAMETER(Context);
+    if (Control == SERVICE_CONTROL_POWEREVENT && EventType == PBT_POWERSETTINGCHANGE && Setting != NULL &&
+        IsEqualGUID(&Setting->PowerSetting, &AcDcPowerSource))
+    {
+        ControlLength = Setting->DataLength;
+        SetEvent(ControlEvent);
+    }
+    return NO_ERROR;
+}
+
+static void TestServiceHandle(void)
+{
+    HPOWERNOTIFY Source = RegisterPowerSettingNotification(StatusHandle, &AcDcPowerSource, DEVICE_NOTIFY_SERVICE_HANDLE);
+
+    service_ok(Source != NULL, "RegisterPowerSettingNotification failed: %lu\n", GetLastError());
+    if (Source == NULL)
+        return;
+    service_ok(WaitForSingleObject(ControlEvent, 5000) == WAIT_OBJECT_0, "the service got no power setting\n");
+    service_ok(ControlLength == sizeof(DWORD), "the power setting has %lu bytes\n", ControlLength);
+    service_ok(UnregisterPowerSettingNotification(Source), "UnregisterPowerSettingNotification failed: %lu\n", GetLastError());
 }
 
 static void WINAPI ServiceMain(DWORD Argc, LPWSTR *Argv)
@@ -101,8 +124,9 @@ static void WINAPI ServiceMain(DWORD Argc, LPWSTR *Argv)
 
     UNREFERENCED_PARAMETER(Argc);
 
-    StatusHandle = RegisterServiceCtrlHandlerW(Argv[0], ServiceHandler);
-    service_ok(StatusHandle != NULL, "RegisterServiceCtrlHandlerW failed: %lu\n", GetLastError());
+    ControlEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    StatusHandle = RegisterServiceCtrlHandlerExW(Argv[0], ServiceHandler, NULL);
+    service_ok(StatusHandle != NULL, "RegisterServiceCtrlHandlerExW failed: %lu\n", GetLastError());
     if (StatusHandle == NULL)
         return;
     ReportServiceStatus(SERVICE_RUNNING);
@@ -112,6 +136,7 @@ static void WINAPI ServiceMain(DWORD Argc, LPWSTR *Argv)
 
     Got = ReceiveInitialPowerSettings();
     service_ok(Got == GOT_BOTH, "a service window got power settings 0x%lx, expected 0x%x\n", Got, GOT_BOTH);
+    TestServiceHandle();
 
     ReportServiceStatus(SERVICE_STOPPED);
 }

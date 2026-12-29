@@ -216,7 +216,7 @@ IopQueuePowerEvent(
 
     if (Payload != NULL && PayloadSize != 0)
     {
-        RtlCopyMemory(&Entry->Event + 1, Payload, PayloadSize);
+        RtlCopyMemory(&Entry->Event.PowerNotification + 1, Payload, PayloadSize);
     }
 
     IopPostPnpEvent(Entry);
