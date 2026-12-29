@@ -9,7 +9,6 @@
 #define WIN32_LEAN_AND_MEAN
 
 #include <windows.h>
-#include <commctrl.h>
 #include <initguid.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -21,44 +20,12 @@
 #include <ksmedia.h>
 #include <strmif.h>
 #include <wchar.h>
+#include "capture.h"
 #include "point.h"
-#include "shot.h"
 
-#define IDS_TITLE       100
-#define IDS_SEARCHING   101
-#define IDS_NO_CAMERA   102
-#define IDS_STOPPED     103
-#define IDS_FORMAT      104
-#define IDS_CAMERA      105
-#define IDS_FLASH_FIRST 106
-#define IDS_PHOTO       109
-#define IDS_NOT_SAVED   110
-#define IDS_POWER       111
-#define IDS_FOCUS_AUTO  112
-
-#define ID_FORMAT_FIRST 1000
-#define ID_FORMAT_LAST  1999
-#define ID_CAMERA_FIRST 2000
 #define MAX_CAMERAS     16
-#define ID_FLASH        3000
-#define ID_PHOTO        3001
-#define ID_POWER        3002
-#define ID_POWER_TEXT   3003
-#define ID_FOCUS        3004
-#define ID_FOCUS_MODE   3005
-#define WM_APP_FORMATS  (WM_APP + 1)
-#define WM_APP_STATUS   (WM_APP + 2)
-#define WM_APP_PHOTO    (WM_APP + 3)
-#define WM_APP_LIGHT    (WM_APP + 4)
-#define WM_APP_FOCUS    (WM_APP + 5)
 #define CAMERA_RETRY_MS 1000
-#define LIGHT_CLASS     L"LiberNTCameraLight"
-#define BAR_HEIGHT      56
-#define BAR_MARGIN      6
-#define POWER_WIDTH     130
 #define MAX_POWER       100
-#define POWER_STEP      10
-#define MARKER_WIDTH    2
 #define MARKER_SHARE    50
 #define MARKER_MS       1500
 
@@ -80,14 +47,6 @@ struct _KS_CONTROL
     const KS_CONTROL_VTBL *lpVtbl;
 };
 
-/* The order of the strings from IDS_FOCUS_AUTO on */
-typedef enum _FOCUS_MODE
-{
-    FocusAuto,
-    FocusManual,
-    FocusPoint
-} FOCUS_MODE;
-
 typedef enum _POINT_STATE
 {
     PointSearches,
@@ -105,11 +64,11 @@ typedef struct _CAMERA_FORMAT
 } CAMERA_FORMAT;
 
 static HWND MainWindow;
-static HINSTANCE Instance;
 static CRITICAL_SECTION FrameLock;
 static BYTE *FramePixels;
 static UINT32 FrameWidth;
 static UINT32 FrameHeight;
+static RECT PictureArea;
 static UINT StatusId = IDS_SEARCHING;
 static volatile LONG StopRequested;
 static volatile LONG RequestedFormat = -1;
@@ -121,17 +80,7 @@ static volatile LONG RequestedCamera = -1;
 static WCHAR CameraNames[MAX_CAMERAS][128];
 static LONG CameraCount;
 static LONG CurrentCamera;
-static HWND FlashButton;
-static HWND PhotoButton;
-static HWND PowerSlider;
-static HWND PowerText;
-static HWND ScreenLight;
-static HWND FocusButton;
-static HWND FocusSlider;
-static HFONT ButtonFont;
 static volatile LONG FlashMode = FlashAuto;
-static volatile LONG HasPower;
-static volatile LONG FlashPower = MAX_POWER;
 static volatile LONG PhotoRequested;
 static WCHAR PhotoName[64];
 /* The frame lock protects these */
@@ -296,7 +245,7 @@ CallTorch(ULONG Type, KSCAMERA_EXTENDEDPROP_HEADER *Header, ULONGLONG Mode)
     } Data = { { 0 } };
     HRESULT hr;
 
-    Data.Power.Value.ull = FlashPower;
+    Data.Power.Value.ull = MAX_POWER;
     hr = CallControl(Type, KSPROPERTY_CAMERACONTROL_EXTENDED_TORCHMODE, Mode, &Data.Header, sizeof(Data));
     if (Header)
         *Header = Data.Header;
@@ -334,13 +283,11 @@ OpenTorch(IMFMediaSource *Source)
         TorchModes = Header.Capability;
     else
         TorchModes = 0;
-    InterlockedExchange(&HasPower, (TorchModes & KSCAMERA_EXTENDEDPROP_VIDEOTORCH_ON_ADJUSTABLEPOWER) != 0);
 }
 
 static void
 CloseTorch(void)
 {
-    InterlockedExchange(&HasPower, FALSE);
     if (Controls)
         Controls->lpVtbl->Release(Controls);
     Controls = NULL;
@@ -674,6 +621,7 @@ static BOOL
 PublishFrame(const CAMERA_FORMAT *Format, const BYTE *Data, DWORD Length, IWICImagingFactory *Factory, BYTE *Work)
 {
     BOOL Converted = FALSE;
+    RECT Area;
 
     if (IsEqualGUID(&Format->Subtype, &MFVideoFormat_YUY2))
     {
@@ -702,8 +650,9 @@ PublishFrame(const CAMERA_FORMAT *Format, const BYTE *Data, DWORD Length, IWICIm
     EnterCriticalSection(&FrameLock);
     if (FramePixels && FrameWidth == Format->Width && FrameHeight == Format->Height)
         memcpy(FramePixels, Work, Format->Width * Format->Height * 4);
+    Area = PictureArea;
     LeaveCriticalSection(&FrameLock);
-    InvalidateRect(MainWindow, NULL, FALSE);
+    InvalidateRect(MainWindow, &Area, FALSE);
     return TRUE;
 }
 
@@ -855,7 +804,7 @@ LoadCameras(IMFActivate **Devices, UINT32 Count)
     for (Index = 0; Index < CameraCount; Index++)
     {
         if (FAILED(IMFActivate_GetString(Devices[Index], &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, CameraNames[Index], ARRAYSIZE(CameraNames[Index]), NULL)))
-            LoadStringW(Instance, IDS_TITLE, CameraNames[Index], ARRAYSIZE(CameraNames[Index]));
+            LoadStringW(GetModuleHandleW(NULL), IDS_TITLE, CameraNames[Index], ARRAYSIZE(CameraNames[Index]));
     }
     if (CurrentCamera >= CameraCount)
         CurrentCamera = 0;
@@ -934,116 +883,142 @@ SubtypeName(const GUID *Subtype)
     return L"MJPEG";
 }
 
-static void
-BuildMenu(HWND Window)
+void
+CaptureInitialize(void)
 {
-    HMENU Bar = CreateMenu(), Old = GetMenu(Window);
-    HMENU Cameras;
-    HMENU Popup = CreatePopupMenu();
-    WCHAR Title[64];
-    LONG Index;
+    InitializeCriticalSection(&FrameLock);
+}
 
-    for (Index = 0; Index < FormatCount && Index <= ID_FORMAT_LAST - ID_FORMAT_FIRST; Index++)
+BOOL
+CaptureStart(HWND Window, LONG Camera, LONG Format)
+{
+    MainWindow = Window;
+    RequestedCamera = Camera;
+    RequestedFormat = Format;
+    if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_FULL)))
+        return FALSE;
+    CaptureThreadHandle = CreateThread(NULL, 0, CaptureThread, NULL, 0, NULL);
+    return CaptureThreadHandle != NULL;
+}
+
+void
+CaptureStop(void)
+{
+    InterlockedExchange(&StopRequested, 1);
+    if (CaptureThreadHandle)
     {
-        const CAMERA_FORMAT *Format = &Formats[Index];
-        WCHAR Text[96];
-
-        _snwprintf(Text, ARRAYSIZE(Text), L"%ls %ux%u, %u fps", SubtypeName(&Format->Subtype), Format->Width, Format->Height,
-                   Format->RateDenominator ? Format->RateNumerator / Format->RateDenominator : 0);
-        Text[ARRAYSIZE(Text) - 1] = 0;
-        AppendMenuW(Popup, MF_STRING, ID_FORMAT_FIRST + Index, Text);
+        WaitForSingleObject(CaptureThreadHandle, 5000);
+        CloseHandle(CaptureThreadHandle);
     }
+    MFShutdown();
+}
 
-    LoadStringW(Instance, IDS_FORMAT, Title, ARRAYSIZE(Title));
-    AppendMenuW(Bar, MF_POPUP, (UINT_PTR)Popup, Title);
+UINT
+CaptureStatus(void)
+{
+    return StatusId;
+}
+
+void
+CaptureRunning(void)
+{
+    StatusId = 0;
+}
+
+BOOL
+CaptureFormatName(LONG Index, WCHAR *Name, UINT Size)
+{
+    const CAMERA_FORMAT *Format = &Formats[Index];
+
+    if (Index >= FormatCount)
+        return FALSE;
+    _snwprintf(Name, Size, L"%ls %ux%u, %u fps", SubtypeName(&Format->Subtype), Format->Width, Format->Height,
+               Format->RateDenominator ? Format->RateNumerator / Format->RateDenominator : 0);
+    Name[Size - 1] = 0;
+    return TRUE;
+}
+
+LONG
+CaptureCurrentFormat(void)
+{
+    return CurrentFormat;
+}
+
+void
+CaptureChooseFormat(LONG Index)
+{
+    InterlockedExchange(&RequestedFormat, Index);
+}
+
+BOOL
+CaptureCameraName(LONG Index, WCHAR *Name, UINT Size)
+{
+    BOOL Found;
 
     EnterCriticalSection(&FrameLock);
-    if (CameraCount > 1)
-    {
-        Cameras = CreatePopupMenu();
-        for (Index = 0; Index < CameraCount; Index++)
-            AppendMenuW(Cameras, MF_STRING | (Index == CurrentCamera ? MF_CHECKED : 0), ID_CAMERA_FIRST + Index, CameraNames[Index]);
-        LoadStringW(Instance, IDS_CAMERA, Title, ARRAYSIZE(Title));
-        AppendMenuW(Bar, MF_POPUP, (UINT_PTR)Cameras, Title);
-    }
+    Found = Index < CameraCount;
+    if (Found)
+        lstrcpynW(Name, CameraNames[Index], Size);
     LeaveCriticalSection(&FrameLock);
-
-    SetMenu(Window, Bar);
-    if (Old)
-        DestroyMenu(Old);
+    return Found;
 }
 
-static int
-Scale(int Value)
+LONG
+CaptureCurrentCamera(void)
 {
-    HDC Dc = GetDC(NULL);
-    int Result = MulDiv(Value, GetDeviceCaps(Dc, LOGPIXELSY), 96);
-
-    ReleaseDC(NULL, Dc);
-    return Result;
+    return CurrentCamera;
 }
 
-static void
-ShowFlashMode(void)
+void
+CaptureChooseCamera(LONG Index)
 {
-    WCHAR Text[64] = L"";
-
-    LoadStringW(Instance, IDS_FLASH_FIRST + FlashMode, Text, ARRAYSIZE(Text));
-    SetWindowTextW(FlashButton, Text);
-    EnableWindow(PowerSlider, FlashMode != FlashOff);
+    InterlockedExchange(&RequestedCamera, Index);
 }
 
-static void
-ShowScreenLight(HWND Window, BOOL On)
+FLASH_MODE
+CaptureFlashMode(void)
 {
-    MONITORINFO Monitor = { sizeof(Monitor) };
-
-    if (!On)
-    {
-        ShowWindow(ScreenLight, SW_HIDE);
-        return;
-    }
-    GetMonitorInfoW(MonitorFromWindow(Window, MONITOR_DEFAULTTONEAREST), &Monitor);
-    SetWindowPos(ScreenLight, HWND_TOPMOST, Monitor.rcMonitor.left, Monitor.rcMonitor.top, Monitor.rcMonitor.right - Monitor.rcMonitor.left,
-                 Monitor.rcMonitor.bottom - Monitor.rcMonitor.top, SWP_NOACTIVATE | SWP_SHOWWINDOW);
-    UpdateWindow(ScreenLight);
+    return (FLASH_MODE)FlashMode;
 }
 
-static void
-ShowPower(void)
+void
+CaptureChooseFlash(FLASH_MODE Mode)
 {
-    WCHAR Format[64] = L"", Text[80];
-
-    LoadStringW(Instance, IDS_POWER, Format, ARRAYSIZE(Format));
-    _snwprintf(Text, ARRAYSIZE(Text), Format, FlashPower);
-    Text[ARRAYSIZE(Text) - 1] = 0;
-    SetWindowTextW(PowerText, Text);
+    InterlockedExchange(&FlashMode, Mode);
 }
 
-static void
-ShowFocus(void)
+void
+CaptureRequestPhoto(BOOL Wanted)
 {
-    LONG Value, Minimum, Maximum;
-    WCHAR Text[64] = L"";
-    FOCUS_MODE Mode;
+    InterlockedExchange(&PhotoRequested, Wanted);
+}
+
+void
+CapturePhotoName(WCHAR *Name, UINT Size)
+{
+    EnterCriticalSection(&FrameLock);
+    lstrcpynW(Name, PhotoName, Size);
+    LeaveCriticalSection(&FrameLock);
+}
+
+BOOL
+CaptureFocus(CAPTURE_FOCUS *Focus)
+{
+    BOOL Found;
 
     EnterCriticalSection(&FrameLock);
-    Value = FocusValue;
-    Minimum = FocusMinimum;
-    Maximum = FocusMaximum;
-    Mode = FocusMode;
+    Found = HasFocus;
+    Focus->Mode = FocusMode;
+    Focus->Value = FocusValue;
+    Focus->Minimum = FocusMinimum;
+    Focus->Maximum = FocusMaximum;
     LeaveCriticalSection(&FrameLock);
-    LoadStringW(Instance, IDS_FOCUS_AUTO + Mode, Text, ARRAYSIZE(Text));
-    SetWindowTextW(FocusButton, Text);
-    SendMessageW(FocusSlider, TBM_SETRANGEMIN, FALSE, Minimum);
-    SendMessageW(FocusSlider, TBM_SETRANGEMAX, FALSE, Maximum);
-    SendMessageW(FocusSlider, TBM_SETPAGESIZE, 0, max((Maximum - Minimum) / 20, 1));
-    SendMessageW(FocusSlider, TBM_SETPOS, TRUE, Value);
+    return Found;
 }
 
 /* Manual focus starts from where the lens is */
-static void
-ChooseFocus(FOCUS_MODE Mode, const LONG *Value)
+void
+CaptureChooseFocus(FOCUS_MODE Mode, const LONG *Value)
 {
     EnterCriticalSection(&FrameLock);
     FocusMode = Mode;
@@ -1053,24 +1028,24 @@ ChooseFocus(FOCUS_MODE Mode, const LONG *Value)
     LeaveCriticalSection(&FrameLock);
 }
 
-/* Each slider has a row of its own above the buttons */
-static int
-BarHeight(void)
+/* The caller holds the frame lock */
+static void
+PlacePicture(RECT *Picture)
 {
-    return Scale(BAR_HEIGHT) * (1 + (HasPower != 0) + (HasFocus != 0));
+    FitPicture(max(0, PictureArea.right - PictureArea.left), max(0, PictureArea.bottom - PictureArea.top), FrameWidth, FrameHeight, Picture);
+    OffsetRect(Picture, PictureArea.left, PictureArea.top);
 }
 
-static void
-ChoosePoint(HWND Window, POINT Point)
+BOOL
+CaptureFocusAt(POINT Point)
 {
-    RECT Client, Picture, Region;
+    RECT Picture, Region;
     BOOL Chosen = FALSE;
 
-    GetClientRect(Window, &Client);
     EnterCriticalSection(&FrameLock);
     if (HasPoints && FramePixels && StatusId == 0)
     {
-        FitPicture(Client.right, max(0, Client.bottom - BarHeight()), FrameWidth, FrameHeight, &Picture);
+        PlacePicture(&Picture);
         Chosen = PointToRegion(&Picture, Point, &Region);
     }
     if (Chosen)
@@ -1081,13 +1056,20 @@ ChoosePoint(HWND Window, POINT Point)
         NewFocus = TRUE;
     }
     LeaveCriticalSection(&FrameLock);
-    if (Chosen)
-        ShowFocus();
+    return Chosen;
+}
+
+void
+CaptureSetArea(const RECT *Area)
+{
+    EnterCriticalSection(&FrameLock);
+    PictureArea = *Area;
+    LeaveCriticalSection(&FrameLock);
 }
 
 /* The caller holds the frame lock. White while the camera searches, then green or red. The picture that follows leaves it out, so it does not flicker. */
 static void
-PaintPoint(HDC Dc, const RECT *Picture)
+PaintPoint(HDC Dc, const RECT *Picture, int Thin)
 {
     static const COLORREF Colors[] = { RGB(255, 255, 255), RGB(0, 200, 80), RGB(230, 40, 40) };
     HBRUSH Brush;
@@ -1097,7 +1079,7 @@ PaintPoint(HDC Dc, const RECT *Picture)
     if (!HasFocus || FocusMode != FocusPoint || (PointState != PointSearches && GetTickCount() - PointTime > MARKER_MS))
         return;
     RegionToWindow(Picture, &FocusRegion, &Place);
-    Line = max(Scale(MARKER_WIDTH), (Place.right - Place.left) / MARKER_SHARE);
+    Line = max(Thin, (Place.right - Place.left) / MARKER_SHARE);
     Brush = CreateSolidBrush(Colors[PointState]);
     for (Index = 0; Index < 4; Index++)
     {
@@ -1116,107 +1098,19 @@ PaintPoint(HDC Dc, const RECT *Picture)
     DeleteObject(Brush);
 }
 
-static void
-CreateButtons(HWND Window)
+void
+CapturePaint(HDC Dc, HBRUSH Around, int MarkerWidth)
 {
-    NONCLIENTMETRICSW Metrics = { sizeof(Metrics) };
-    WCHAR Text[64] = L"";
-
-    LoadStringW(Instance, IDS_PHOTO, Text, ARRAYSIZE(Text));
-    FlashButton = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD | WS_VISIBLE, 0, 0, 0, 0, Window, (HMENU)ID_FLASH, Instance, NULL);
-    PhotoButton = CreateWindowExW(0, L"BUTTON", Text, WS_CHILD | WS_VISIBLE | WS_DISABLED, 0, 0, 0, 0, Window, (HMENU)ID_PHOTO, Instance, NULL);
-    PowerText = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | SS_CENTERIMAGE, 0, 0, 0, 0, Window, (HMENU)ID_POWER_TEXT, Instance, NULL);
-    PowerSlider = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_NOTICKS | TBS_BOTH | TBS_FIXEDLENGTH, 0, 0, 0, 0, Window, (HMENU)ID_POWER, Instance, NULL);
-    SendMessageW(PowerSlider, TBM_SETRANGE, FALSE, MAKELPARAM(0, MAX_POWER));
-    SendMessageW(PowerSlider, TBM_SETPAGESIZE, 0, POWER_STEP);
-    SendMessageW(PowerSlider, TBM_SETPOS, TRUE, FlashPower);
-    if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(Metrics), &Metrics, 0))
-        ButtonFont = CreateFontIndirectW(&Metrics.lfMessageFont);
-    SendMessageW(FlashButton, WM_SETFONT, (WPARAM)ButtonFont, FALSE);
-    SendMessageW(PhotoButton, WM_SETFONT, (WPARAM)ButtonFont, FALSE);
-    SendMessageW(PowerText, WM_SETFONT, (WPARAM)ButtonFont, FALSE);
-    FocusButton = CreateWindowExW(0, L"BUTTON", L"", WS_CHILD, 0, 0, 0, 0, Window, (HMENU)ID_FOCUS_MODE, Instance, NULL);
-    FocusSlider = CreateWindowExW(0, TRACKBAR_CLASSW, L"", WS_CHILD | TBS_HORZ | TBS_NOTICKS | TBS_BOTH | TBS_FIXEDLENGTH, 0, 0, 0, 0, Window, (HMENU)ID_FOCUS, Instance, NULL);
-    SendMessageW(FocusButton, WM_SETFONT, (WPARAM)ButtonFont, FALSE);
-    ScreenLight = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, LIGHT_CLASS, L"", WS_POPUP, 0, 0, 0, 0, Window, NULL, Instance, NULL);
-    ShowFlashMode();
-    ShowPower();
-    ShowFocus();
-}
-
-static void
-LayoutRow(HWND Label, HWND Slider, int Top, int Width, BOOL Visible)
-{
-    int Margin = Scale(BAR_MARGIN), Height = Scale(BAR_HEIGHT), LabelWidth = Scale(POWER_WIDTH);
-
-    if (Visible)
-    {
-        MoveWindow(Label, Margin, Top + Margin, LabelWidth, Height - 2 * Margin, TRUE);
-        SendMessageW(Slider, TBM_SETTHUMBLENGTH, Height - 4 * Margin, 0);
-        MoveWindow(Slider, LabelWidth + 2 * Margin, Top + Margin, max(0, Width - LabelWidth - 3 * Margin), Height - 2 * Margin, TRUE);
-    }
-    ShowWindow(Label, Visible ? SW_SHOWNA : SW_HIDE);
-    ShowWindow(Slider, Visible ? SW_SHOWNA : SW_HIDE);
-}
-
-static void
-LayoutButtons(HWND Window)
-{
-    int Margin = Scale(BAR_MARGIN), Height = Scale(BAR_HEIGHT), Width;
-    RECT Client;
-
-    GetClientRect(Window, &Client);
-    Width = Client.right;
-    LayoutRow(PowerText, PowerSlider, Client.bottom - 2 * Height, Width, HasPower);
-    LayoutRow(FocusButton, FocusSlider, Client.bottom - BarHeight(), Width, HasFocus);
-    Width /= 2;
-    MoveWindow(FlashButton, Margin, Client.bottom - Height + Margin, Width - 2 * Margin, Height - 2 * Margin, TRUE);
-    MoveWindow(PhotoButton, Width + Margin, Client.bottom - Height + Margin, Width - 2 * Margin, Height - 2 * Margin, TRUE);
-}
-
-static void
-ShowPhotoResult(HWND Window, BOOL Saved)
-{
-    WCHAR Title[64] = L"", Name[128] = L"", Text[200];
-
-    LoadStringW(Instance, IDS_TITLE, Title, ARRAYSIZE(Title));
-    if (Saved)
-    {
-        EnterCriticalSection(&FrameLock);
-        wcscpy(Name, PhotoName);
-        LeaveCriticalSection(&FrameLock);
-    }
-    else
-    {
-        LoadStringW(Instance, IDS_NOT_SAVED, Name, ARRAYSIZE(Name));
-    }
-    _snwprintf(Text, ARRAYSIZE(Text), L"%ls - %ls", Title, Name);
-    Text[ARRAYSIZE(Text) - 1] = 0;
-    SetWindowTextW(Window, Text);
-}
-
-static void
-PaintWindow(HWND Window)
-{
-    PAINTSTRUCT Paint;
-    RECT Client;
-    HDC Dc = BeginPaint(Window, &Paint);
-    RECT Bar;
-
-    GetClientRect(Window, &Client);
-    Bar = Client;
-    Client.bottom = max(0, Client.bottom - BarHeight());
-    Bar.top = Client.bottom;
-    FillRect(Dc, &Bar, GetStockObject(BLACK_BRUSH));
+    int Saved = SaveDC(Dc);
 
     EnterCriticalSection(&FrameLock);
+    IntersectClipRect(Dc, PictureArea.left, PictureArea.top, PictureArea.right, PictureArea.bottom);
     if (FramePixels && StatusId == 0)
     {
         BITMAPINFO Info = { 0 };
-        LONG AreaWidth = Client.right, AreaHeight = Client.bottom;
-        RECT Band, Picture;
+        RECT Picture;
 
-        FitPicture(AreaWidth, AreaHeight, FrameWidth, FrameHeight, &Picture);
+        PlacePicture(&Picture);
         Info.bmiHeader.biSize = sizeof(Info.bmiHeader);
         Info.bmiHeader.biWidth = FrameWidth;
         Info.bmiHeader.biHeight = -(LONG)FrameHeight;
@@ -1224,210 +1118,13 @@ PaintWindow(HWND Window)
         Info.bmiHeader.biBitCount = 32;
         Info.bmiHeader.biCompression = BI_RGB;
 
-        PaintPoint(Dc, &Picture);
+        PaintPoint(Dc, &Picture, MarkerWidth);
         SetStretchBltMode(Dc, COLORONCOLOR);
         StretchDIBits(Dc, Picture.left, Picture.top, Picture.right - Picture.left, Picture.bottom - Picture.top, 0, 0, FrameWidth, FrameHeight,
                       FramePixels, &Info, DIB_RGB_COLORS, SRCCOPY);
-
-        SetRect(&Band, 0, 0, AreaWidth, Picture.top);
-        FillRect(Dc, &Band, GetStockObject(BLACK_BRUSH));
-        SetRect(&Band, 0, Picture.bottom, AreaWidth, AreaHeight);
-        FillRect(Dc, &Band, GetStockObject(BLACK_BRUSH));
-        SetRect(&Band, 0, Picture.top, Picture.left, Picture.bottom);
-        FillRect(Dc, &Band, GetStockObject(BLACK_BRUSH));
-        SetRect(&Band, Picture.right, Picture.top, AreaWidth, Picture.bottom);
-        FillRect(Dc, &Band, GetStockObject(BLACK_BRUSH));
+        ExcludeClipRect(Dc, Picture.left, Picture.top, Picture.right, Picture.bottom);
     }
-    else
-    {
-        WCHAR Text[160] = L"";
-
-        FillRect(Dc, &Client, GetStockObject(BLACK_BRUSH));
-        LoadStringW(Instance, StatusId ? StatusId : IDS_SEARCHING, Text, ARRAYSIZE(Text));
-        SetBkMode(Dc, TRANSPARENT);
-        SetTextColor(Dc, RGB(255, 255, 255));
-        DrawTextW(Dc, Text, -1, &Client, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-    }
+    FillRect(Dc, &PictureArea, Around);
     LeaveCriticalSection(&FrameLock);
-
-    EndPaint(Window, &Paint);
-}
-
-static LRESULT CALLBACK
-WindowProc(HWND Window, UINT Message, WPARAM WParam, LPARAM LParam)
-{
-    switch (Message)
-    {
-        case WM_CREATE:
-            CreateButtons(Window);
-            return 0;
-
-        case WM_APP_FORMATS:
-            BuildMenu(Window);
-            StatusId = 0;
-            ShowFocus();
-            LayoutButtons(Window);
-            EnableWindow(PhotoButton, TRUE);
-            InvalidateRect(Window, NULL, FALSE);
-            return 0;
-
-        case WM_APP_PHOTO:
-            ShowPhotoResult(Window, (BOOL)WParam);
-            EnableWindow(PhotoButton, StatusId == 0);
-            return 0;
-
-        case WM_APP_FOCUS:
-            ShowFocus();
-            return 0;
-
-        case WM_APP_LIGHT:
-            ShowScreenLight(Window, (BOOL)WParam);
-            return 0;
-
-        case WM_APP_STATUS:
-            /* No photo of a camera that comes back later */
-            InterlockedExchange(&PhotoRequested, FALSE);
-            EnableWindow(PhotoButton, FALSE);
-            LayoutButtons(Window);
-            InvalidateRect(Window, NULL, TRUE);
-            return 0;
-
-        case WM_COMMAND:
-            if (LOWORD(WParam) >= ID_FORMAT_FIRST && LOWORD(WParam) <= ID_FORMAT_LAST)
-            {
-                InterlockedExchange(&RequestedFormat, LOWORD(WParam) - ID_FORMAT_FIRST);
-                return 0;
-            }
-            if (LOWORD(WParam) >= ID_CAMERA_FIRST && LOWORD(WParam) < ID_CAMERA_FIRST + MAX_CAMERAS)
-            {
-                InterlockedExchange(&RequestedCamera, LOWORD(WParam) - ID_CAMERA_FIRST);
-                return 0;
-            }
-            if (LOWORD(WParam) == ID_FLASH)
-            {
-                InterlockedExchange(&FlashMode, (FlashMode + 1) % FlashModeCount);
-                ShowFlashMode();
-                return 0;
-            }
-            if (LOWORD(WParam) == ID_FOCUS_MODE)
-            {
-                ChooseFocus(FocusMode == FocusAuto ? FocusManual : FocusAuto, NULL);
-                ShowFocus();
-                return 0;
-            }
-            if (LOWORD(WParam) == ID_PHOTO)
-            {
-                EnableWindow(PhotoButton, FALSE);
-                InterlockedExchange(&PhotoRequested, TRUE);
-                return 0;
-            }
-            break;
-
-        case WM_LBUTTONDOWN:
-        {
-            POINT Point = { (short)LOWORD(LParam), (short)HIWORD(LParam) };
-
-            ChoosePoint(Window, Point);
-            return 0;
-        }
-
-        case WM_HSCROLL:
-            if ((HWND)LParam == FocusSlider)
-            {
-                LONG Value = (LONG)SendMessageW(FocusSlider, TBM_GETPOS, 0, 0);
-
-                ChooseFocus(FocusManual, &Value);
-                ShowFocus();
-                return 0;
-            }
-            if ((HWND)LParam != PowerSlider)
-                break;
-            InterlockedExchange(&FlashPower, (LONG)SendMessageW(PowerSlider, TBM_GETPOS, 0, 0));
-            ShowPower();
-            return 0;
-
-        case WM_CTLCOLORSTATIC:
-            SetTextColor((HDC)WParam, RGB(255, 255, 255));
-            SetBkColor((HDC)WParam, RGB(0, 0, 0));
-            return (LRESULT)GetStockObject(BLACK_BRUSH);
-
-        case WM_ERASEBKGND:
-            return 1;
-
-        case WM_SIZE:
-            LayoutButtons(Window);
-            InvalidateRect(Window, NULL, FALSE);
-            return 0;
-
-        case WM_PAINT:
-            PaintWindow(Window);
-            return 0;
-
-        case WM_DESTROY:
-            InterlockedExchange(&StopRequested, 1);
-            DeleteObject(ButtonFont);
-            PostQuitMessage(0);
-            return 0;
-    }
-
-    return DefWindowProcW(Window, Message, WParam, LParam);
-}
-
-int WINAPI
-wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR CommandLine, int ShowCommand)
-{
-    INITCOMMONCONTROLSEX Controls = { sizeof(Controls), ICC_BAR_CLASSES };
-    WNDCLASSEXW Class = { sizeof(Class) };
-    WCHAR Title[64];
-    MSG Message;
-
-    UNREFERENCED_PARAMETER(hPrevInstance);
-
-    if (!_wcsnicmp(CommandLine, L"/format:", 8))
-        RequestedFormat = _wtol(CommandLine + 8);
-    if (!_wcsnicmp(CommandLine, L"/camera:", 8))
-        RequestedCamera = _wtol(CommandLine + 8);
-
-    Instance = hInstance;
-    InitializeCriticalSection(&FrameLock);
-
-    if (FAILED(CoInitializeEx(NULL, COINIT_MULTITHREADED)) || FAILED(MFStartup(MF_VERSION, MFSTARTUP_FULL)))
-        return 1;
-
-    InitCommonControlsEx(&Controls);
-    Class.lpfnWndProc = WindowProc;
-    Class.hInstance = hInstance;
-    Class.hCursor = LoadCursorW(NULL, (LPCWSTR)IDC_ARROW);
-    Class.lpszClassName = L"LiberNTCamera";
-    RegisterClassExW(&Class);
-    Class.lpfnWndProc = DefWindowProcW;
-    Class.lpszClassName = LIGHT_CLASS;
-    Class.hbrBackground = GetStockObject(WHITE_BRUSH);
-    RegisterClassExW(&Class);
-
-    LoadStringW(hInstance, IDS_TITLE, Title, ARRAYSIZE(Title));
-    MainWindow = CreateWindowExW(0, L"LiberNTCamera", Title, WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 800, 640, NULL, NULL, hInstance, NULL);
-    if (!MainWindow)
-        return 1;
-
-    ShowWindow(MainWindow, ShowCommand);
-    UpdateWindow(MainWindow);
-
-    CaptureThreadHandle = CreateThread(NULL, 0, CaptureThread, NULL, 0, NULL);
-
-    while (GetMessageW(&Message, NULL, 0, 0) > 0)
-    {
-        TranslateMessage(&Message);
-        DispatchMessageW(&Message);
-    }
-
-    if (CaptureThreadHandle)
-    {
-        WaitForSingleObject(CaptureThreadHandle, 5000);
-        CloseHandle(CaptureThreadHandle);
-    }
-
-    MFShutdown();
-    CoUninitialize();
-    return 0;
+    RestoreDC(Dc, Saved);
 }

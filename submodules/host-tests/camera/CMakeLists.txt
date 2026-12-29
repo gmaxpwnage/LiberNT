@@ -5,3 +5,4 @@
 
 host_c_test(NAME camera.shot SOURCE t_shot.c)
 host_c_test(NAME camera.point SOURCE t_point.c)
+host_c_test(NAME camera.layout SOURCE t_layout.c DEFINES _WINSOCKAPI_ _WINSOCK2API_)

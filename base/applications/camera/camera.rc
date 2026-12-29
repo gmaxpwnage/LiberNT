@@ -7,7 +7,9 @@
 
 #include <libernt/version.rc>
 
-LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL   
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "res/camera.exe.manifest"
+
+LANGUAGE LANG_NEUTRAL, SUBLANG_NEUTRAL
 
 #pragma code_page(65001)
 
