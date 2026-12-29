@@ -43,7 +43,7 @@ static void read_display_name(HKEY key, struct app_identity *identity)
     WCHAR value[512];
     DWORD size = sizeof(value);
 
-    if (RegGetValueW(key, NULL, L"DisplayName", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, value, &size))
+    if (RegGetValueW(key, NULL, L"DisplayName", RRF_RT_REG_SZ, NULL, value, &size))
         return;
     if (value[0] == L'@')
         SHLoadIndirectString(value, identity->display_name, ARRAYSIZE(identity->display_name), NULL);
@@ -62,7 +62,7 @@ static BOOL lookup_registry(HKEY root, const WCHAR *app_id, struct app_identity 
         return FALSE;
     read_display_name(key, identity);
     size = sizeof(identity->icon_path);
-    if (RegGetValueW(key, NULL, L"IconUri", RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ, NULL, identity->icon_path, &size))
+    if (RegGetValueW(key, NULL, L"IconUri", RRF_RT_REG_SZ, NULL, identity->icon_path, &size))
         identity->icon_path[0] = 0;
     size = sizeof(value);
     if (!RegGetValueW(key, NULL, L"CustomActivator", RRF_RT_REG_SZ, NULL, value, &size) &&

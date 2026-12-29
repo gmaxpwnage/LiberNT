@@ -44,6 +44,8 @@ static void CALLBACK activation_callback(PTP_CALLBACK_INSTANCE instance, void *c
                               (void **)&callback);
         if (SUCCEEDED(hr))
         {
+            /* The user pressed the button here, and the application may answer with a window */
+            AllowSetForegroundWindow(ASFW_ANY);
             INotificationActivationCallback_Activate(callback, work->app_id, work->arguments ? work->arguments : L"",
                                                      work->inputs, work->input_count);
             INotificationActivationCallback_Release(callback);

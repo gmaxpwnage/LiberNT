@@ -6,6 +6,7 @@
  */
 
 #include "private.h"
+#include <commctrl.h>
 #include <shellapi.h>
 #include <shlwapi.h>
 #include <mmsystem.h>
@@ -16,6 +17,8 @@ C_ASSERT(SHELL_TOAST_KEY_LENGTH == STORE_NAME_LENGTH);
 
 #define TIMER_DISMISS 1
 #define TIMER_SCHEDULE 2
+#define TIMER_KEYBOARD 3
+#define KEYBOARD_INTERVAL 250
 #define TOAST_WIDTH 364
 #define TOAST_MARGIN 12
 #define TOAST_SPACING 8
@@ -23,6 +26,7 @@ C_ASSERT(SHELL_TOAST_KEY_LENGTH == STORE_NAME_LENGTH);
 #define TOAST_HEADER 20
 #define TOAST_LOGO 48
 #define TOAST_ROW 32
+#define TOAST_FIELD_BUTTON 88
 #define TOAST_MAX_VISIBLE 3
 #define TOAST_MAX_BUTTONS 5
 #define TOAST_MAX_INPUTS 5
@@ -35,12 +39,16 @@ struct toast_button
     WCHAR *content;
     WCHAR *arguments;
     WCHAR *activation_type;
+    COLORREF color;
+    BOOL colored;
+    WCHAR *input_id;
     RECT rect;
 };
 
 struct toast_field
 {
     WCHAR *id;
+    WCHAR *hint;
     BOOL selection;
     HWND control;
     UINT choice_count;
@@ -80,6 +88,8 @@ struct popup
     UINT field_count;
     WCHAR *audio;
     BOOL silent;
+    BOOL loop;
+    BOOL button_style;
     UINT duration;
     BOOL persistent;
     BOOL hover;
@@ -101,6 +111,8 @@ static const WCHAR host_class[] = L"LiberNTToastHost";
 static const WCHAR popup_class[] = L"LiberNTToastPopup";
 static struct list visible_popups = LIST_INIT(visible_popups);
 static struct list pending_popups = LIST_INIT(pending_popups);
+static struct popup *looping_popup;
+static int current_bottom;
 static HWND presenter_window;
 
 static int scale(struct popup *popup, int value)
@@ -362,6 +374,11 @@ static void parse_content(struct popup *popup)
                                 !wcsicmp(value, L"incomingCall") || !wcsicmp(value, L"urgent");
             free(value);
         }
+        if ((value = element_attribute(root, L"useButtonStyle")))
+        {
+            popup->button_style = !wcsicmp(value, L"true");
+            free(value);
+        }
         IXmlElement_Release(root);
     }
 
@@ -460,6 +477,7 @@ static void parse_content(struct popup *popup)
         if (!(element = list_element(list, i)))
             continue;
         field->id = element_attribute(element, L"id");
+        field->hint = element_attribute(element, L"placeHolderContent");
         value = element_attribute(element, L"type");
         field->selection = value && !wcsicmp(value, L"selection");
         free(value);
@@ -501,6 +519,13 @@ static void parse_content(struct popup *popup)
             button->content = element_attribute(element, L"content");
             button->arguments = element_attribute(element, L"arguments");
             button->activation_type = element_attribute(element, L"activationType");
+            button->input_id = element_attribute(element, L"hint-inputId");
+            if (popup->button_style && (value = element_attribute(element, L"hint-buttonStyle")))
+            {
+                button->colored = !wcsicmp(value, L"Success") || !wcsicmp(value, L"Critical");
+                button->color = !wcsicmp(value, L"Success") ? RGB(0x0F, 0x7B, 0x0F) : RGB(0xC4, 0x2B, 0x1C);
+                free(value);
+            }
             popup->button_count++;
         }
         free(placement);
@@ -514,6 +539,9 @@ static void parse_content(struct popup *popup)
         popup->audio = element_attribute(element, L"src");
         value = element_attribute(element, L"silent");
         popup->silent = value && !wcsicmp(value, L"true");
+        free(value);
+        value = element_attribute(element, L"loop");
+        popup->loop = value && !wcsicmp(value, L"true");
         free(value);
         IXmlElement_Release(element);
     }
@@ -547,12 +575,14 @@ static void free_content(struct popup *popup)
         free(popup->buttons[i].content);
         free(popup->buttons[i].arguments);
         free(popup->buttons[i].activation_type);
+        free(popup->buttons[i].input_id);
     }
     for (i = 0; i < popup->field_count; i++)
     {
         if (popup->fields[i].control)
             DestroyWindow(popup->fields[i].control);
         free(popup->fields[i].id);
+        free(popup->fields[i].hint);
         for (j = 0; j < popup->fields[i].choice_count; j++)
             free(popup->fields[i].choice_ids[j]);
         free(popup->fields[i].choice_ids);
@@ -653,10 +683,35 @@ static int hero_height(struct popup *popup)
     return popup->hero ? scale(popup, TOAST_WIDTH / 2) : 0;
 }
 
+/* The button that belongs to a field stands next to it, and Enter in the field presses it */
+static struct toast_button *field_button(struct popup *popup, const struct toast_field *field)
+{
+    UINT i;
+
+    for (i = 0; field->id && i < popup->button_count; i++)
+    {
+        if (popup->buttons[i].input_id && !wcscmp(popup->buttons[i].input_id, field->id))
+            return &popup->buttons[i];
+    }
+    return NULL;
+}
+
+static BOOL is_beside_field(struct popup *popup, const struct toast_button *button)
+{
+    UINT i;
+
+    for (i = 0; i < popup->field_count; i++)
+    {
+        if (field_button(popup, &popup->fields[i]) == button)
+            return TRUE;
+    }
+    return FALSE;
+}
+
 static void layout_popup(struct popup *popup)
 {
     int padding = scale(popup, TOAST_PADDING), row = scale(popup, TOAST_ROW), spacing = scale(popup, TOAST_SPACING);
-    int text_width, y, text_bottom, gap, i, x, button_width;
+    int text_width, y, text_bottom, gap, i, x, button_width, row_buttons;
     HDC dc = GetDC(NULL);
 
     popup->width = scale(popup, TOAST_WIDTH);
@@ -668,22 +723,35 @@ static void layout_popup(struct popup *popup)
     if (popup->progress.present)
         text_bottom += 3 * text_height(popup, dc, popup->caption_font, L"0", text_width, 1) + spacing;
     y = max(text_bottom, popup->logo ? y + scale(popup, TOAST_LOGO) : text_bottom);
+    gap = spacing;
+    row_buttons = (int)popup->button_count;
     for (i = 0; i < (int)popup->field_count; i++)
     {
+        struct toast_button *button = field_button(popup, &popup->fields[i]);
+
         y += spacing;
+        x = popup->width - padding;
+        if (button)
+        {
+            button_width = min(scale(popup, TOAST_FIELD_BUTTON), (popup->width - 2 * padding) / 2);
+            SetRect(&button->rect, x - button_width, y, x, y + row);
+            x -= button_width + gap;
+            row_buttons--;
+        }
         if (popup->fields[i].control)
-            SetWindowPos(popup->fields[i].control, NULL, padding, y, popup->width - 2 * padding,
+            SetWindowPos(popup->fields[i].control, NULL, padding, y, x - padding,
                          popup->fields[i].selection ? row * 6 : row, SWP_NOZORDER | SWP_NOACTIVATE);
         y += row;
     }
-    if (popup->button_count)
+    if (row_buttons)
     {
         y += spacing;
-        gap = spacing;
-        button_width = (popup->width - 2 * padding - gap * ((int)popup->button_count - 1)) / (int)popup->button_count;
+        button_width = (popup->width - 2 * padding - gap * (row_buttons - 1)) / row_buttons;
         x = padding;
         for (i = 0; i < (int)popup->button_count; i++)
         {
+            if (is_beside_field(popup, &popup->buttons[i]))
+                continue;
             SetRect(&popup->buttons[i].rect, x, y, x + button_width, y + row);
             x += button_width + gap;
         }
@@ -695,6 +763,18 @@ static void layout_popup(struct popup *popup)
     ReleaseDC(NULL, dc);
 }
 
+/* A reply can be written with the on-screen keyboard, which must not cover it */
+static int stack_bottom(const RECT *work)
+{
+    HWND keyboard = FindWindowW(L"OSKMainWindow", NULL);
+    RECT area;
+
+    if (keyboard && IsWindowVisible(keyboard) && !IsIconic(keyboard) && GetWindowRect(keyboard, &area) &&
+        area.right > work->right - (work->right - work->left) / 4 && area.top > (work->top + work->bottom) / 3)
+        return min(work->bottom, area.top);
+    return work->bottom;
+}
+
 static void layout_stack(void)
 {
     struct popup *popup;
@@ -702,7 +782,7 @@ static void layout_stack(void)
     int y;
 
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
-    y = work.bottom;
+    y = current_bottom = stack_bottom(&work);
     LIST_FOR_EACH_ENTRY_REV(popup, &visible_popups, struct popup, entry)
     {
         if (!popup->hwnd)
@@ -829,11 +909,11 @@ static void paint_popup(struct popup *popup, HDC target)
     for (i = 0; i < popup->button_count; i++)
     {
         rect = popup->buttons[i].rect;
-        brush = CreateSolidBrush(button);
+        brush = CreateSolidBrush(popup->buttons[i].colored ? popup->buttons[i].color : button);
         FillRect(dc, &rect, brush);
         DeleteObject(brush);
         SelectObject(dc, popup->body_font);
-        SetTextColor(dc, text);
+        SetTextColor(dc, popup->buttons[i].colored ? RGB(255, 255, 255) : text);
         DrawTextW(dc, popup->buttons[i].content ? popup->buttons[i].content : L"", -1, &rect,
                   DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
     }
@@ -878,6 +958,8 @@ static void create_fields(struct popup *popup)
         }
         if (field->control)
             SendMessageW(field->control, WM_SETFONT, (WPARAM)popup->body_font, FALSE);
+        if (field->control && !field->selection && field->hint)
+            SendMessageW(field->control, EM_SETCUEBANNER, TRUE, (LPARAM)field->hint);
     }
 }
 
@@ -946,6 +1028,11 @@ static void close_popup(struct popup *popup)
 
     if (popup->shell)
         shell_close(popup);
+    if (looping_popup == popup)
+    {
+        PlaySoundW(NULL, NULL, 0);
+        looping_popup = NULL;
+    }
     list_remove(&popup->entry);
     if (popup->hwnd)
     {
@@ -1036,6 +1123,35 @@ static void activate_popup(struct popup *popup, const WCHAR *arguments, const WC
     free(app_id);
 }
 
+static void press_button(struct popup *popup, const struct toast_button *button)
+{
+    WCHAR *arguments = button->arguments ? wcsdup(button->arguments) : NULL;
+    WCHAR *type = button->activation_type ? wcsdup(button->activation_type) : NULL;
+
+    activate_popup(popup, arguments, type);
+    free(arguments);
+    free(type);
+}
+
+static BOOL press_field_button(HWND control)
+{
+    struct toast_button *button;
+    struct popup *popup;
+    UINT i;
+
+    LIST_FOR_EACH_ENTRY(popup, &visible_popups, struct popup, entry)
+    {
+        for (i = 0; i < popup->field_count; i++)
+        {
+            if (popup->fields[i].control != control || !(button = field_button(popup, &popup->fields[i])))
+                continue;
+            press_button(popup, button);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
 static LRESULT CALLBACK popup_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam)
 {
     struct popup *popup = (struct popup *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
@@ -1043,6 +1159,7 @@ static LRESULT CALLBACK popup_proc(HWND hwnd, UINT message, WPARAM wparam, LPARA
     TRACKMOUSEEVENT track;
     PAINTSTRUCT paint;
     POINT point;
+    RECT work;
     UINT i;
 
     switch (message)
@@ -1092,13 +1209,21 @@ static LRESULT CALLBACK popup_proc(HWND hwnd, UINT message, WPARAM wparam, LPARA
         if (popup)
         {
             popup->hover = FALSE;
-            if (GetFocus() == NULL || GetParent(GetFocus()) != hwnd)
-                start_timer(popup);
+            start_timer(popup);
         }
         return 0;
 
     case WM_TIMER:
-        if (popup && wparam == TIMER_DISMISS)
+        if (popup && wparam == TIMER_KEYBOARD)
+        {
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, &work, 0);
+            if (stack_bottom(&work) != current_bottom)
+                layout_stack();
+        }
+        /* Not while a reply is written */
+        if (popup && wparam == TIMER_DISMISS && GetFocus() && GetParent(GetFocus()) == hwnd)
+            start_timer(popup);
+        else if (popup && wparam == TIMER_DISMISS)
             finish_popup(popup, ToastDismissalReason_TimedOut, FALSE);
         return 0;
 
@@ -1116,12 +1241,7 @@ static LRESULT CALLBACK popup_proc(HWND hwnd, UINT message, WPARAM wparam, LPARA
         {
             if (PtInRect(&popup->buttons[i].rect, point))
             {
-                WCHAR *arguments = popup->buttons[i].arguments ? wcsdup(popup->buttons[i].arguments) : NULL;
-                WCHAR *type = popup->buttons[i].activation_type ? wcsdup(popup->buttons[i].activation_type) : NULL;
-
-                activate_popup(popup, arguments, type);
-                free(arguments);
-                free(type);
+                press_button(popup, &popup->buttons[i]);
                 return 0;
             }
         }
@@ -1162,11 +1282,13 @@ static void play_audio(struct popup *popup)
 {
     const WCHAR *alias = L"Notification.Default";
 
-    if (popup->silent)
+    /* The sound of a call or an alarm goes on until its toast is closed */
+    if (popup->silent || looping_popup)
         return;
     if (popup->audio && !wcsnicmp(popup->audio, L"ms-winsoundevent:", 17))
         alias = popup->audio + 17;
-    PlaySoundW(alias, NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT);
+    if (PlaySoundW(alias, NULL, SND_ALIAS | SND_ASYNC | SND_NODEFAULT | (popup->loop ? SND_LOOP : 0)) && popup->loop)
+        looping_popup = popup;
 }
 
 static void display_popup(struct popup *popup)
@@ -1177,7 +1299,8 @@ static void display_popup(struct popup *popup)
         play_audio(popup);
         return;
     }
-    popup->hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, popup_class, popup->title,
+    /* A field takes the keyboard once it is clicked */
+    popup->hwnd = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | (popup->field_count ? 0 : WS_EX_NOACTIVATE), popup_class, popup->title,
                                   WS_POPUP | WS_CLIPCHILDREN, 0, 0, 0, 0, NULL, NULL, wpnapps_instance, popup);
     if (!popup->hwnd)
     {
@@ -1194,6 +1317,8 @@ static void display_popup(struct popup *popup)
     layout_stack();
     ShowWindow(popup->hwnd, SW_SHOWNOACTIVATE);
     play_audio(popup);
+    if (popup->field_count)
+        SetTimer(popup->hwnd, TIMER_KEYBOARD, KEYBOARD_INTERVAL, NULL);
     start_timer(popup);
 }
 
@@ -1425,6 +1550,8 @@ void presenter_run(void)
             {
                 if (message.message == WM_QUIT)
                     goto done;
+                if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN && press_field_button(message.hwnd))
+                    continue;
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
