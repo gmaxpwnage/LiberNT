@@ -819,6 +819,13 @@ QcmCellEnd(
     _Inout_ PQCM_LINK Link,
     _In_ UCHAR Call);
 
+/* The keys 0 to 9, * and # */
+NTSTATUS
+QcmCellSendTones(
+    _Inout_ PQCM_LINK Link,
+    _In_ UCHAR Call,
+    _In_z_ PCSTR Keys);
+
 NTSTATUS
 QcmCellSendMessage(
     _Inout_ PQCM_LINK Link,

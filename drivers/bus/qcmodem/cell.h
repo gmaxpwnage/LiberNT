@@ -96,4 +96,11 @@ typedef struct _QCM_CELL
     /* The requests of clients that the modem has not answered */
     USHORT RequestTransaction[QCCELL_REQUEST_CLASSES];
     ULONG RequestEnd[QCCELL_REQUEST_CLASSES];
+
+    /* The keys whose tones are not finished, empty if there are none */
+    CHAR ToneKeys[QCCELL_NUMBER_LENGTH + 1];
+    ULONG ToneNext;
+    ULONG ToneAt;
+    UCHAR ToneCall;
+    BOOLEAN ToneOn;
 } QCM_CELL, *PQCM_CELL;

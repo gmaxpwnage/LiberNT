@@ -9,9 +9,6 @@
 
 #include <libernt/drivers/qccell.h>
 
-/* The modem driver registers this GUID as a device interface and answers IRP_MN_QUERY_INTERFACE for it */
-DEFINE_GUID(GUID_QCCELL_NETWORK, 0x0b9d3c1e, 0x52a4, 0x4f0c, 0x8e, 0x37, 0x1f, 0xa2, 0x5b, 0x90, 0x6d, 0x14);
-
 #define QCCELL_NETWORK_VERSION      2
 
 #define QCCELL_ACCESS_POINT_LENGTH  100

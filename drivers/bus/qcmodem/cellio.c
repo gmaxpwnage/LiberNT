@@ -26,6 +26,149 @@ QcmUnlockNetwork(
     KeReleaseMutex(&Device->NetworkLock, FALSE);
 }
 
+/* Whoever changes the state empties the queue after that, so no change is missed here */
+static
+NTSTATUS
+NTAPI
+QcmWaitInsert(
+    _In_ PIO_CSQ Queue,
+    _In_ PIRP Irp,
+    _In_opt_ PVOID Context)
+{
+    PQCM_DEVICE Device = CONTAINING_RECORD(Queue, QCM_DEVICE, WaitQueue);
+    PULONG Number = Irp->AssociatedIrp.SystemBuffer;
+    ULONG Seen = *Number;
+
+    UNREFERENCED_PARAMETER(Context);
+    *Number = ReadULongNoFence(&Device->StateNumber);
+    if (Device->Stopping || *Number != Seen)
+        return STATUS_UNSUCCESSFUL;
+    InsertTailList(&Device->WaitList, &Irp->Tail.Overlay.ListEntry);
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+NTAPI
+QcmWaitRemove(
+    _In_ PIO_CSQ Queue,
+    _In_ PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(Queue);
+    RemoveEntryList(&Irp->Tail.Overlay.ListEntry);
+}
+
+static
+PIRP
+NTAPI
+QcmWaitPeek(
+    _In_ PIO_CSQ Queue,
+    _In_opt_ PIRP Irp,
+    _In_opt_ PVOID File)
+{
+    PQCM_DEVICE Device = CONTAINING_RECORD(Queue, QCM_DEVICE, WaitQueue);
+    PLIST_ENTRY Entry = Irp ? Irp->Tail.Overlay.ListEntry.Flink : Device->WaitList.Flink;
+
+    for (; Entry != &Device->WaitList; Entry = Entry->Flink)
+    {
+        Irp = CONTAINING_RECORD(Entry, IRP, Tail.Overlay.ListEntry);
+        if (!File || IoGetCurrentIrpStackLocation(Irp)->FileObject == File)
+            return Irp;
+    }
+    return NULL;
+}
+
+_IRQL_raises_(DISPATCH_LEVEL)
+_Acquires_lock_(CONTAINING_RECORD(Queue, QCM_DEVICE, WaitQueue)->WaitLock)
+static
+VOID
+NTAPI
+QcmWaitAcquire(
+    _In_ PIO_CSQ Queue,
+    _Out_ PKIRQL Irql)
+{
+    KeAcquireSpinLock(&CONTAINING_RECORD(Queue, QCM_DEVICE, WaitQueue)->WaitLock, Irql);
+}
+
+_IRQL_requires_(DISPATCH_LEVEL)
+_Releases_lock_(CONTAINING_RECORD(Queue, QCM_DEVICE, WaitQueue)->WaitLock)
+static
+VOID
+NTAPI
+QcmWaitRelease(
+    _In_ PIO_CSQ Queue,
+    _In_ KIRQL Irql)
+{
+    KeReleaseSpinLock(&CONTAINING_RECORD(Queue, QCM_DEVICE, WaitQueue)->WaitLock, Irql);
+}
+
+static
+VOID
+NTAPI
+QcmWaitCanceled(
+    _In_ PIO_CSQ Queue,
+    _In_ PIRP Irp)
+{
+    UNREFERENCED_PARAMETER(Queue);
+    Irp->IoStatus.Status = STATUS_CANCELLED;
+    Irp->IoStatus.Information = 0;
+    IoCompleteRequest(Irp, IO_NO_INCREMENT);
+}
+
+VOID
+QcmCellStopWaiting(
+    _Inout_ PQCM_DEVICE Device,
+    _In_opt_ PFILE_OBJECT File)
+{
+    PIRP Irp;
+
+    while ((Irp = IoCsqRemoveNextIrp(&Device->WaitQueue, File)) != NULL)
+        QcmWaitCanceled(&Device->WaitQueue, Irp);
+}
+
+/* Something in the status is new */
+static
+VOID
+QcmCellWake(
+    _Inout_ PQCM_DEVICE Device)
+{
+    ULONG Number;
+    KIRQL Irql;
+    PIRP Irp;
+
+    KeAcquireSpinLock(&Device->CellLock, &Irql);
+    /* Zero is the state that no one has seen */
+    if (!++Device->StateNumber)
+        ++Device->StateNumber;
+    Number = Device->StateNumber;
+    KeReleaseSpinLock(&Device->CellLock, Irql);
+    while ((Irp = IoCsqRemoveNextIrp(&Device->WaitQueue, NULL)) != NULL)
+    {
+        RtlCopyMemory(Irp->AssociatedIrp.SystemBuffer, &Number, sizeof(Number));
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        Irp->IoStatus.Information = sizeof(Number);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    }
+}
+
+static
+NTSTATUS
+QcmCellWait(
+    _Inout_ PQCM_DEVICE Device,
+    _Inout_ PIRP Irp)
+{
+    if (Device->Stopping)
+        return STATUS_DEVICE_NOT_READY;
+    /* The request is marked as pending in every case */
+    if (!NT_SUCCESS(IoCsqInsertIrpEx(&Device->WaitQueue, Irp, NULL, NULL)))
+    {
+        Irp->IoStatus.Status = STATUS_SUCCESS;
+        Irp->IoStatus.Information = sizeof(ULONG);
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+    }
+    return STATUS_PENDING;
+}
+
 /* The cellular code calls these on the thread */
 
 VOID
@@ -43,6 +186,7 @@ QcmCellChanged(
     Device->CellStatus = *Status;
     KeReleaseSpinLock(&Device->CellLock, Irql);
     Device->NetworkIsNew = TRUE;
+    QcmCellWake(Device);
 }
 
 BOOLEAN
@@ -67,6 +211,8 @@ QcmCellMessage(
         Kept = TRUE;
     }
     KeReleaseSpinLock(&Device->CellLock, Irql);
+    if (Kept)
+        QcmCellWake(Device);
     return Kept;
 }
 
@@ -86,6 +232,7 @@ QcmCellRequestDone(
     Device->CellStatus.RequestDone[Class] = Device->CellRequests[Class].Number;
     Device->CellStatus.RequestError[Class] = Error;
     KeReleaseSpinLock(&Device->CellLock, Irql);
+    QcmCellWake(Device);
 }
 
 static
@@ -146,6 +293,10 @@ QcmCellRunRequest(
 
             case QccellSendMessage:
                 Status = QcmCellSendMessage(&Device->Link, Request.Pdu, Request.Length);
+                break;
+
+            case QccellSendTones:
+                Status = QcmCellSendTones(&Device->Link, (UCHAR)Request.Call, Request.Number);
                 break;
         }
     }
@@ -210,6 +361,10 @@ QcmCellInitialize(
 {
     KeInitializeMutex(&Device->NetworkLock, 0);
     KeInitializeSpinLock(&Device->CellLock);
+    KeInitializeSpinLock(&Device->WaitLock);
+    InitializeListHead(&Device->WaitList);
+    IoCsqInitializeEx(&Device->WaitQueue, QcmWaitInsert, QcmWaitRemove, QcmWaitPeek, QcmWaitAcquire, QcmWaitRelease, QcmWaitCanceled);
+    Device->StateNumber = 1;
     Device->CellSettings.RadioOn = TRUE;
     Device->CellSettings.DataOn = TRUE;
     Device->Link.Cell.Settings = Device->CellSettings;
@@ -263,13 +418,15 @@ QcmCellTakeRequest(
     _In_ const QCCELL_REQUEST *Request,
     _Out_ PULONG Number)
 {
-    PQCM_CLIENT_REQUEST Slot = &Device->CellRequests[Request->Kind == QccellSendMessage ? QCCELL_CLASS_MESSAGES : QCCELL_CLASS_CALLS];
     NTSTATUS Status = STATUS_SUCCESS;
+    PQCM_CLIENT_REQUEST Slot;
     KIRQL Irql;
 
     *Number = 0;
-    if (Request->Kind > QccellSendMessage || Request->Number[QCCELL_NUMBER_LENGTH] || Request->Call > MAXUCHAR)
+    if (Request->Kind > QccellSendTones || Request->Number[QCCELL_NUMBER_LENGTH] || Request->Call > MAXUCHAR)
         return STATUS_INVALID_PARAMETER;
+    Slot = &Device->CellRequests[Request->Kind == QccellSendMessage ? QCCELL_CLASS_MESSAGES :
+                                 Request->Kind == QccellSendTones ? QCCELL_CLASS_TONES : QCCELL_CLASS_CALLS];
     if (Device->Failed || (Request->Kind == QccellDial && !Device->AudioReady))
         return STATUS_DEVICE_NOT_READY;
     KeAcquireSpinLock(&Device->CellLock, &Irql);
@@ -345,6 +502,12 @@ QcmCellControl(
             }
             KeReleaseSpinLock(&Device->CellLock, Irql);
             return Status;
+
+        case IOCTL_QCCELL_WAIT:
+            Irp->IoStatus.Information = 0;
+            if (InputLength != sizeof(ULONG) || OutputLength < sizeof(ULONG))
+                return STATUS_INVALID_PARAMETER;
+            return QcmCellWait(Device, Irp);
     }
     return STATUS_INVALID_DEVICE_REQUEST;
 }

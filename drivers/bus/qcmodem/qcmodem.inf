@@ -24,6 +24,13 @@ CopyFiles = QcModem_CopyFiles
 [QcModem_CopyFiles]
 qcmodem.sys
 
+[QcModem_Inst.NT.HW]
+AddReg = QcModem_HW_AddReg
+
+; Programs ask the Phone Service, which checks who they belong to
+[QcModem_HW_AddReg]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;LS)"
+
 [QcModem_Inst.NT.Services]
 AddService = qcmodem,0x00000002,QcModem_Service
 

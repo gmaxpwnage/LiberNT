@@ -101,6 +101,11 @@ typedef struct _QCM_DEVICE
     ULONG CellRequestNumber;
     QCM_CLIENT_REQUEST CellRequests[QCCELL_REQUEST_CLASSES];
     ULONG FirstMessage;
+    /* Requests that wait for another state than the one they name */
+    ULONG StateNumber;
+    IO_CSQ WaitQueue;
+    LIST_ENTRY WaitList;
+    KSPIN_LOCK WaitLock;
     QCCELL_MESSAGE Messages[QCM_CELL_MESSAGE_COUNT];
 } QCM_DEVICE, *PQCM_DEVICE;
 
@@ -206,6 +211,12 @@ VOID
 QcmCellSetLink(
     _Inout_ PQCM_DEVICE Device,
     _In_ BOOLEAN Create);
+
+/* Ends the waiting of one file, or of all */
+VOID
+QcmCellStopWaiting(
+    _Inout_ PQCM_DEVICE Device,
+    _In_opt_ PFILE_OBJECT File);
 
 NTSTATUS
 QcmCellControl(

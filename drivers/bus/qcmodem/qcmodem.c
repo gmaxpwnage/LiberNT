@@ -60,6 +60,7 @@ QcmStopDevice(
         DPRINT1("qcmodem: the network interface stays enabled\n");
     QcmCellSetLink(Device, FALSE);
     QcmStopThread(Device);
+    QcmCellStopWaiting(Device, NULL);
     QcmFreeFiles(Device);
     QcmUnmapHardware(Device);
     Device->Thread = NULL;
@@ -225,12 +226,26 @@ QcmCreateClose(
 static
 NTSTATUS
 NTAPI
+QcmCleanup(
+    _In_ PDEVICE_OBJECT DeviceObject,
+    _Inout_ PIRP Irp)
+{
+    QcmCellStopWaiting(DeviceObject->DeviceExtension, IoGetCurrentIrpStackLocation(Irp)->FileObject);
+    Irp->IoStatus.Information = 0;
+    return QcmCompleteRequest(Irp, STATUS_SUCCESS);
+}
+
+static
+NTSTATUS
+NTAPI
 QcmDeviceControl(
     _In_ PDEVICE_OBJECT DeviceObject,
     _Inout_ PIRP Irp)
 {
     NTSTATUS Status = QcmCellControl(DeviceObject->DeviceExtension, Irp);
 
+    if (Status == STATUS_PENDING)
+        return Status;
     return (Status == STATUS_INVALID_DEVICE_REQUEST) ? QcmPassThrough(DeviceObject, Irp) : QcmCompleteRequest(Irp, Status);
 }
 
@@ -296,7 +311,7 @@ DriverEntry(
         DriverObject->MajorFunction[Index] = QcmPassThrough;
     DriverObject->MajorFunction[IRP_MJ_CREATE] = QcmCreateClose;
     DriverObject->MajorFunction[IRP_MJ_CLOSE] = QcmCreateClose;
-    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = QcmCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_CLEANUP] = QcmCleanup;
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = QcmDeviceControl;
     DriverObject->MajorFunction[IRP_MJ_PNP] = QcmPnp;
     DriverObject->MajorFunction[IRP_MJ_POWER] = QcmPower;

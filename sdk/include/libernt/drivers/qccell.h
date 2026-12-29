@@ -7,15 +7,22 @@
 
 #pragma once
 
+#ifdef DEFINE_GUID
+/* The modem driver registers this GUID as a device interface and answers IRP_MN_QUERY_INTERFACE for it */
+DEFINE_GUID(GUID_QCCELL_NETWORK, 0x0b9d3c1e, 0x52a4, 0x4f0c, 0x8e, 0x37, 0x1f, 0xa2, 0x5b, 0x90, 0x6d, 0x14);
+
+#endif
+
 #define QCCELL_NAME_LENGTH          64
 #define QCCELL_NUMBER_LENGTH        82
 #define QCCELL_CALL_COUNT           7
 #define QCCELL_PDU_MAXIMUM          255
 
-/* A text message that waits for the network does not hold up a call */
+/* A text message that waits for the network does not hold up a call, nor does a tone the end of one */
 #define QCCELL_CLASS_CALLS          0
 #define QCCELL_CLASS_MESSAGES       1
-#define QCCELL_REQUEST_CLASSES      2
+#define QCCELL_CLASS_TONES          2
+#define QCCELL_REQUEST_CLASSES      3
 
 /* The modem did not answer: the request may have been carried out */
 #define QCCELL_ERROR_NO_ANSWER      0xffffffff
@@ -107,7 +114,9 @@ typedef enum _QCCELL_REQUEST_KIND
     QccellDial,
     QccellAnswer,
     QccellEnd,
-    QccellSendMessage
+    QccellSendMessage,
+    /* The keys of Number, one after the other, to the other side of the call */
+    QccellSendTones
 } QCCELL_REQUEST_KIND;
 
 typedef struct _QCCELL_REQUEST
@@ -133,3 +142,5 @@ typedef struct _QCCELL_MESSAGE
 #define IOCTL_QCCELL_REQUEST        CTL_CODE(FILE_DEVICE_NETWORK, 0x901, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 /* Returns the oldest QCCELL_MESSAGE and forgets it */
 #define IOCTL_QCCELL_READ_MESSAGE   CTL_CODE(FILE_DEVICE_NETWORK, 0x902, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+/* Takes the number of a state, a ULONG, and returns that of the current one as soon as it is another. Start with 0. */
+#define IOCTL_QCCELL_WAIT           CTL_CODE(FILE_DEVICE_NETWORK, 0x903, METHOD_BUFFERED, FILE_READ_ACCESS)

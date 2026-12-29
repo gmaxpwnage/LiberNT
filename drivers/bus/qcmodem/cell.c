@@ -41,6 +41,8 @@
 #define QCM_VOICE_DIAL              0x20
 #define QCM_VOICE_END               0x21
 #define QCM_VOICE_ANSWER            0x22
+#define QCM_VOICE_TONE_START        0x29
+#define QCM_VOICE_TONE_STOP         0x2a
 #define QCM_VOICE_CALLS             0x2e
 #define QCM_FORMAT_SET              0x20
 #define QCM_PORTS_OPEN              0x20
@@ -80,6 +82,8 @@
 #define QCM_REQUEST_TIMEOUT         60000
 /* The modem sends a message in the first seconds after it is on the network, but often never answers the request */
 #define QCM_MESSAGES_DELAY          10000
+#define QCM_TONE_MILLISECONDS       150
+#define QCM_TONE_PAUSE              100
 
 static const ULONG QcmCellServices[QcmCellServiceCount] = { 1, 2, 3, 5, 9, 11, 26, 33, 47 };
 
@@ -1067,6 +1071,46 @@ QcmCellSetFormat(
 }
 
 static
+ULONG
+QcmCellRequestClass(
+    _In_ QCM_CELL_SERVICE Service,
+    _In_ USHORT Id)
+{
+    if (Service == QcmCellMessages)
+        return QCCELL_CLASS_MESSAGES;
+    if (Service == QcmCellVoice && (Id == QCM_VOICE_TONE_START || Id == QCM_VOICE_TONE_STOP))
+        return QCCELL_CLASS_TONES;
+    return QCCELL_CLASS_CALLS;
+}
+
+static
+VOID
+QcmCellFinishRequest(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Class,
+    _In_ ULONG Error)
+{
+    PQCM_CELL Cell = &Link->Cell;
+
+    ASSERT(Class < QCCELL_REQUEST_CLASSES);
+    Cell->RequestTransaction[Class] = 0;
+    if (Class == QCCELL_CLASS_TONES)
+    {
+        /* The answer to one step of the tones, the rest follows from the clock */
+        if (!Error && Cell->ToneKeys[0])
+        {
+            Cell->ToneOn = !Cell->ToneOn;
+            Cell->ToneAt = Cell->Now + (Cell->ToneOn ? QCM_TONE_MILLISECONDS : QCM_TONE_PAUSE);
+            if (Cell->ToneOn || Cell->ToneKeys[++Cell->ToneNext])
+                return;
+        }
+        Cell->ToneKeys[0] = ANSI_NULL;
+        Cell->ToneOn = FALSE;
+    }
+    QcmCellRequestDone(Link, Class, Error);
+}
+
+static
 VOID
 QcmCellMessageArrived(
     _Inout_ PQCM_LINK Link,
@@ -1092,11 +1136,10 @@ QcmCellMessageArrived(
     if (Kind == QCM_RESPONSE)
     {
         Error = QcmCellResult(Data, Length);
-        Class = (Service == QcmCellMessages) ? QCCELL_CLASS_MESSAGES : QCCELL_CLASS_CALLS;
+        Class = QcmCellRequestClass(Service, Id);
         if (Cell->RequestTransaction[Class] && Transaction == Cell->RequestTransaction[Class])
         {
-            Cell->RequestTransaction[Class] = 0;
-            QcmCellRequestDone(Link, Class, Error);
+            QcmCellFinishRequest(Link, Class, Error);
         }
         QcmCellReadIdentity(Link, Service, Id, Transaction, Error, Data, Length);
         if (Error)
@@ -1295,6 +1338,51 @@ QcmCellArrived(
     }
 }
 
+static
+NTSTATUS
+QcmCellRequest(
+    _Inout_ PQCM_LINK Link,
+    _In_ QCM_CELL_SERVICE Service,
+    _In_ USHORT Id,
+    _In_reads_bytes_(Length) const VOID *Data,
+    _In_ ULONG Length)
+{
+    PQCM_CELL Cell = &Link->Cell;
+    ULONG Class = QcmCellRequestClass(Service, Id);
+    QCM_QMI Message;
+    NTSTATUS Status;
+
+    if (Cell->RequestTransaction[Class])
+        return STATUS_DEVICE_BUSY;
+    /* Zero means that there is no request */
+    if (!++Link->Transaction)
+        ++Link->Transaction;
+    QcmQmiStart(&Message, QCM_REQUEST, Link->Transaction, Id);
+    QcmQmiAdd(&Message, 0x01, Data, Length);
+    Status = QcmCellSend(Link, Service, &Message);
+    if (NT_SUCCESS(Status))
+    {
+        Cell->RequestTransaction[Class] = Link->Transaction;
+        Cell->RequestEnd[Class] = Cell->Now + QCM_REQUEST_TIMEOUT;
+    }
+    return Status;
+}
+
+/* Networks other than CDMA have no request for a whole number, so each tone is started and stopped */
+static
+NTSTATUS
+QcmCellNextTone(
+    _Inout_ PQCM_LINK Link)
+{
+    PQCM_CELL Cell = &Link->Cell;
+    UCHAR Data[2] = { Cell->ToneCall, (UCHAR)Cell->ToneKeys[Cell->ToneNext] };
+
+    ASSERT(Data[1]);
+    if (Cell->ToneOn)
+        return QcmCellRequest(Link, QcmCellVoice, QCM_VOICE_TONE_STOP, Data, 1);
+    return QcmCellRequest(Link, QcmCellVoice, QCM_VOICE_TONE_START, Data, sizeof(Data));
+}
+
 VOID
 QcmCellPoll(
     _Inout_ PQCM_LINK Link,
@@ -1318,8 +1406,12 @@ QcmCellPoll(
         if (!Cell->RequestTransaction[Index] || !QcmCellIsDue(Link, Cell->RequestEnd[Index]))
             continue;
         DPRINT1("qcmodem: no answer to the request of a client\n");
-        Cell->RequestTransaction[Index] = 0;
-        QcmCellRequestDone(Link, Index, QCCELL_ERROR_NO_ANSWER);
+        QcmCellFinishRequest(Link, Index, QCCELL_ERROR_NO_ANSWER);
+    }
+    if (Cell->ToneKeys[0] && !Cell->RequestTransaction[QCCELL_CLASS_TONES] && QcmCellIsDue(Link, Cell->ToneAt) &&
+        !NT_SUCCESS(QcmCellNextTone(Link)))
+    {
+        QcmCellFinishRequest(Link, QCCELL_CLASS_TONES, QCCELL_ERROR_NO_ANSWER);
     }
     if (Cell->MessagesOffered && !Cell->Status.MessagesReady && QcmCellIsDue(Link, Cell->MessagesAt))
     {
@@ -1345,36 +1437,6 @@ QcmCellPoll(
 }
 
 /* Requests of a client. One of each class at a time: QcmCellRequestDone follows each that was sent. */
-
-static
-NTSTATUS
-QcmCellRequest(
-    _Inout_ PQCM_LINK Link,
-    _In_ QCM_CELL_SERVICE Service,
-    _In_ USHORT Id,
-    _In_reads_bytes_(Length) const VOID *Data,
-    _In_ ULONG Length)
-{
-    PQCM_CELL Cell = &Link->Cell;
-    ULONG Class = (Service == QcmCellMessages) ? QCCELL_CLASS_MESSAGES : QCCELL_CLASS_CALLS;
-    QCM_QMI Message;
-    NTSTATUS Status;
-
-    if (Cell->RequestTransaction[Class])
-        return STATUS_DEVICE_BUSY;
-    /* Zero means that there is no request */
-    if (!++Link->Transaction)
-        ++Link->Transaction;
-    QcmQmiStart(&Message, QCM_REQUEST, Link->Transaction, Id);
-    QcmQmiAdd(&Message, 0x01, Data, Length);
-    Status = QcmCellSend(Link, Service, &Message);
-    if (NT_SUCCESS(Status))
-    {
-        Cell->RequestTransaction[Class] = Link->Transaction;
-        Cell->RequestEnd[Class] = Cell->Now + QCM_REQUEST_TIMEOUT;
-    }
-    return Status;
-}
 
 NTSTATUS
 QcmCellDial(
@@ -1407,6 +1469,35 @@ QcmCellEnd(
     _In_ UCHAR Call)
 {
     return QcmCellRequest(Link, QcmCellVoice, QCM_VOICE_END, &Call, sizeof(Call));
+}
+
+NTSTATUS
+QcmCellSendTones(
+    _Inout_ PQCM_LINK Link,
+    _In_ UCHAR Call,
+    _In_z_ PCSTR Keys)
+{
+    PQCM_CELL Cell = &Link->Cell;
+    SIZE_T Length = strlen(Keys), Index;
+    NTSTATUS Status;
+
+    if (!Length || Length > QCCELL_NUMBER_LENGTH)
+        return STATUS_INVALID_PARAMETER;
+    for (Index = 0; Index < Length; ++Index)
+    {
+        if ((Keys[Index] < '0' || Keys[Index] > '9') && Keys[Index] != '*' && Keys[Index] != '#')
+            return STATUS_INVALID_PARAMETER;
+    }
+    if (Cell->ToneKeys[0])
+        return STATUS_DEVICE_BUSY;
+    RtlCopyMemory(Cell->ToneKeys, Keys, Length + 1);
+    Cell->ToneCall = Call;
+    Cell->ToneNext = 0;
+    Cell->ToneOn = FALSE;
+    Status = QcmCellNextTone(Link);
+    if (!NT_SUCCESS(Status))
+        Cell->ToneKeys[0] = ANSI_NULL;
+    return Status;
 }
 
 NTSTATUS
@@ -1443,8 +1534,8 @@ QcmCellStop(
 
     for (Class = 0; Class < QCCELL_REQUEST_CLASSES; ++Class)
     {
-        if (Cell->RequestTransaction[Class])
-            QcmCellRequestDone(Link, Class, QCCELL_ERROR_NO_ANSWER);
+        if (Cell->RequestTransaction[Class] || (Class == QCCELL_CLASS_TONES && Cell->ToneKeys[0]))
+            QcmCellFinishRequest(Link, Class, QCCELL_ERROR_NO_ANSWER);
     }
     /* The settings of the owner stay */
     RtlZeroMemory(&Cell->LocalPort, sizeof(*Cell) - FIELD_OFFSET(QCM_CELL, LocalPort));
