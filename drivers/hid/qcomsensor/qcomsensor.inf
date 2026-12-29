@@ -1,0 +1,44 @@
+; PROJECT:     LiberNT Qualcomm Sensor HID Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = HIDClass
+ClassGUID = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+Provider = %LiberNT%
+DriverVer = 12/29/2026,1.0.0.0
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomSensor.DeviceDesc% = QcomSensor_Inst,FDT\libernt_adsp-sensors
+
+[QcomSensor_Inst.NT]
+CopyFiles = QcomSensor_CopyFiles
+
+[QcomSensor_CopyFiles]
+qcomsensor.sys
+hidclass.sys
+hidparse.sys
+
+[QcomSensor_Inst.NT.Services]
+AddService = qcomsensor,0x00000002,QcomSensor_Service
+
+[QcomSensor_Service]
+DisplayName = %QcomSensor.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomsensor.sys
+LoadOrderGroup = Extended Base
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+QcomSensor.DeviceDesc = "Qualcomm motion and light sensors"
+QcomSensor.ServiceDesc = "Qualcomm Sensor HID Driver"
