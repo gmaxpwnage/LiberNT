@@ -396,7 +396,7 @@ FrameWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
         case WM_CREATE:
             m_Theme.Update(m_hwnd);
             ApplyFrameAttributes();
-            SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+            SetWindowPos(m_hwnd, NULL, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             OnCreate();
             return 0;
 
