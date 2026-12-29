@@ -483,6 +483,9 @@ IntTranslateChar(WORD wVirtKey,
     return FALSE;
 }
 
+/* Bit 2 of the flags of ToUnicodeEx */
+#define TOUNICODE_KEEP_STATE        0x4
+
 /*
  * IntToUnicodeEx
  *
@@ -500,7 +503,9 @@ IntToUnicodeEx(UINT wVirtKey,
 {
     WCHAR wchTranslatedChar;
     BOOL bDead, bLigature;
-    static WCHAR wchDead = 0;
+    static WCHAR wchPending = 0;
+    WCHAR wchDead = wchPending;
+    BOOL bKeepState = (wFlags & TOUNICODE_KEEP_STATE) != 0;
     int iRet = 0;
     DWORD dwModNumber = 0;
 
@@ -532,7 +537,8 @@ IntToUnicodeEx(UINT wVirtKey,
             {
                 if (wchDead && cchBuff > iRet)
                     pwszBuff[iRet++] = wchDead;
-                wchDead = 0;
+                if (!bKeepState)
+                    wchPending = 0;
                 for (i = 0; i < pKbdTbl->nLgMax && cchBuff > iRet; i++)
                 {
                     if (pLigature->wch[i] == WCH_NONE || !pLigature->wch[i])
@@ -596,7 +602,8 @@ IntToUnicodeEx(UINT wVirtKey,
         pwszBuff[iRet++] = wchTranslatedChar;
 
     /* Save dead character */
-    wchDead = bDead ? wchTranslatedChar : 0;
+    if (!bKeepState)
+        wchPending = bDead ? wchTranslatedChar : 0;
 
     return bDead ? -iRet : iRet;
 }
