@@ -46,6 +46,7 @@ option(HOST_TEST_RDSCRATCH "Build native boot RAM volume write space tests" ON)
 option(HOST_TEST_WIMEXTRACT "Build native WIM image extraction tests" ON)
 option(HOST_TEST_I8042 "Build native PS/2 controller tests" ON)
 option(HOST_TEST_BATTERY "Build native battery driver tests" ON)
+option(HOST_TEST_CAMERA "Build native camera app tests" ON)
 option(HOST_TEST_QCOMCAM "Build native Qualcomm camera driver tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_IOMMU "Build native DMA remapping tests" ON)
@@ -504,6 +505,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_BATTERY)
     add_subdirectory(battery)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_CAMERA)
+    add_subdirectory(camera)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_QCOMCAM)
