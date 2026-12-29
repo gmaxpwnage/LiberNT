@@ -1,12 +1,13 @@
 # PROJECT:     LiberNT Sensor Service
 # LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
-# PURPOSE:     Build the service that turns the screen with the device
+# PURPOSE:     Build the service that follows the sensors of the device
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 spec2def(sensorservice.dll sensorservice.spec)
 add_library(sensorservice MODULE
     sensorservice.c
-    accelerometer.c
+    sensor.c
+    light.c
     sensorservice.rc
     ${CMAKE_CURRENT_BINARY_DIR}/sensorservice.def)
 set_module_type(sensorservice win32dll UNICODE)

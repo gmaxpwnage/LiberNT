@@ -4,6 +4,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME sensors.orientation SOURCE t_orientation.c LIBS m)
+host_c_test(NAME sensors.brightness SOURCE t_brightness.c)
 host_c_test(NAME sensors.reports SOURCE t_reports.c INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/drivers/hidparser)
 host_c_test(NAME sensors.qcmodem_remote_calls SOURCE t_qcmodem_remote_calls.c)
 host_c_test(NAME sensors.qcmodem_samples SOURCE t_qcmodem_samples.c)

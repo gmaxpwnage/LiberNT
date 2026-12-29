@@ -14,6 +14,7 @@
 
 #define RXGK_MONITOR_BRIGHTNESS_EVENT L"LiberNTMonitorBrightnessChanged"
 #define RXGK_MONITOR_BRIGHTNESS_KEY_EVENT L"LiberNTMonitorBrightnessKey"
+#define RXGK_ADAPTIVE_BRIGHTNESS_EVENT L"LiberNTAdaptiveBrightness"
 
 typedef struct _RXGK_MONITOR_DESCRIPTOR
 {

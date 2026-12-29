@@ -20,7 +20,7 @@
 #include <hidsdi.h>
 #include <hidusage.h>
 
-typedef struct _ACCELEROMETER
+typedef struct _SENSOR
 {
     HANDLE File;
     HANDLE Event;
@@ -28,20 +28,39 @@ typedef struct _ACCELEROMETER
     HIDP_CAPS Caps;
     PCHAR Input;
     PCHAR Feature;
-} ACCELEROMETER, *PACCELEROMETER;
+    ULONG Interval;
+} SENSOR, *PSENSOR;
 
-/* Finds the first accelerometer and switches it on. */
+/* Finds the first sensor of a kind and switches it on. It reports every Interval milliseconds. */
 DWORD
-AccelerometerOpen(
-    _Out_ PACCELEROMETER Accelerometer);
+SensorOpen(
+    _Out_ PSENSOR Sensor,
+    _In_ USAGE Usage,
+    _In_ ULONG Interval);
 
-/* Waits for a sample. ERROR_CANCELLED if Stop was set, any other error if the sensor is gone. */
+/* Waits for a sample. ERROR_CANCELLED if Cancel was set, any other error if the sensor is gone. */
 DWORD
-AccelerometerRead(
-    _In_ PACCELEROMETER Accelerometer,
-    _In_ HANDLE Stop,
-    _Out_writes_(3) PLONG Gravity);
+SensorRead(
+    _In_ PSENSOR Sensor,
+    _In_ HANDLE Cancel,
+    _In_ ULONG Count,
+    _In_reads_(Count) const USAGE *Fields,
+    _Out_writes_(Count) PLONG Values);
+
+/* The power of ten that the values of a field are multiplied with. */
+LONG
+SensorExponent(
+    _In_ PSENSOR Sensor,
+    _In_ USAGE Field);
 
 VOID
-AccelerometerClose(
-    _Inout_ PACCELEROMETER Accelerometer);
+SensorClose(
+    _Inout_ PSENSOR Sensor);
+
+/* Fits the brightness of the built-in display to the ambient light until Stop is set. Wake makes it look at Enabled and for
+ * new sensors. */
+VOID
+LightFollow(
+    _In_ HANDLE Stop,
+    _In_ HANDLE Wake,
+    _In_ const volatile LONG *Enabled);
