@@ -2839,6 +2839,21 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Seclogon","ObjectName",0x00000000,"Local
 HKLM,"SYSTEM\CurrentControlSet\Services\Seclogon","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\Seclogon","Type",0x00010001,0x00000020
 
+; Sensor Service. It starts when a HID accelerometer arrives.
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService","Description",0x00000000,"Turns the screen with the device. If this service is stopped, the screen does not turn by itself."
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService","DisplayName",0x00000000,"Sensor Service"
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k LocalSystemNetworkRestricted -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\sensorservice.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\0","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\0","Action",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\0","GUID",0x00000001,b2,55,1e,4d,6f,f1,cf,11,88,cb,00,11,11,00,00,30
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\0","DataType0",0x00010001,0x00000002
+HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\0","Data0",0x00000001,48,00,49,00,44,00,5f,00,44,00,45,00,56,00,49,00,43,00,45,00,5f,00,55,00,50,00,3a,00,30,00,30,00,32,00,30,00,5f,00,55,00,3a,00,30,00,30,00,37,00,33,00,00,00
+
 ; Phone Service. It starts when the driver of a cellular radio offers its device interface, GUID_QCCELL_NETWORK.
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","DependOnService",0x00010000,"RPCSS"
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","Description",0x00000000,"Receives calls and text messages, and makes them available to programs."

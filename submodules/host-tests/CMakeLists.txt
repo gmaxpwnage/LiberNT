@@ -58,6 +58,7 @@ option(HOST_TEST_KSECDD "Build native kernel security driver tests" ON)
 option(HOST_TEST_USBEHCI "Build native EHCI register layout tests" ON)
 option(HOST_TEST_GPIO "Build native GPIO controller tests" ON)
 option(HOST_TEST_BUILDSYS "Build native build system tests" ON)
+option(HOST_TEST_SENSORS "Build native motion sensor tests" ON)
 option(HOST_TEST_SPB "Build native SPB controller driver tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_PHONE "Build native phone tests" ON)
@@ -250,6 +251,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_GPIO)
     add_subdirectory(gpio)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_SENSORS)
+    add_subdirectory(sensors)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_SPB)
