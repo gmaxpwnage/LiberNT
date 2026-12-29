@@ -496,6 +496,20 @@ int main(int argc, char **argv)
     write_wav(dir, "LiberNT_Menu_Command.wav", &b, -28.0, -19.0, 55.0);
     buf_free(&b);
 
+    /* Played again and again, so the pause at the end is a part of it */
+    b = buf_new(4.0);
+    bell(&b, "G5", 0.00, 0.45, 0.18, 0.40, 0.32);
+    bell(&b, "B5", 0.18, 0.45, 0.18, 0.50, 0.32);
+    bell(&b, "D6", 0.36, 0.50, 0.18, 0.60, 0.32);
+    bell(&b, "G6", 0.54, 0.45, 0.26, 0.50, 0.32);
+    bell(&b, "G5", 1.10, 0.45, 0.18, 0.40, 0.32);
+    bell(&b, "B5", 1.28, 0.45, 0.18, 0.50, 0.32);
+    bell(&b, "D6", 1.46, 0.50, 0.18, 0.60, 0.32);
+    bell(&b, "E6", 1.64, 0.45, 0.30, 0.50, 0.32);
+    reverb(&b, 0.10, 0.6);
+    write_wav(dir, "LiberNT_Ring.wav", &b, -16.0, 0.0, 300.0);
+    buf_free(&b);
+
     b = buf_new(0.4);
     bell(&b, "D7", 0.0, 0.5, 0.025, 0.5, 0.1);
     reverb(&b, 0.08, 0.4);

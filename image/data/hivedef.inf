@@ -2094,6 +2094,15 @@ HKCU,"AppEvents\Schemes\Apps\.Default\Minimize\.Default","",0x00020000,"%SystemR
 HKCU,"AppEvents\Schemes\Apps\.Default\Open",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\.Default\Open\.Current","",0x00020000,""
 HKCU,"AppEvents\Schemes\Apps\.Default\Open\.Default","",0x00020000,""
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Default",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Default\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Default\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Looping.Call",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Looping.Call\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Ring.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.Looping.Call\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Ring.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.SMS",,0x00000012
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.SMS\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
+HKCU,"AppEvents\Schemes\Apps\.Default\Notification.SMS\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Notify.wav"
 HKCU,"AppEvents\Schemes\Apps\.Default\PrintComplete",,0x00000012
 HKCU,"AppEvents\Schemes\Apps\.Default\PrintComplete\.Current","",0x00020000,"%SystemRoot%\media\LiberNT_Print_Complete.wav"
 HKCU,"AppEvents\Schemes\Apps\.Default\PrintComplete\.Default","",0x00020000,"%SystemRoot%\media\LiberNT_Print_Complete.wav"
@@ -2187,6 +2196,8 @@ HKCU,"AppEvents\EventLabels\SystemExclamation","",0x00000000,"%EVENT_LABEL_20%"
 HKCU,"AppEvents\EventLabels\SystemExclamation","DispFileName",0x00000000,"@mmsys.cpl,-5845"
 HKCU,"AppEvents\EventLabels\SystemExit","",0x00000000,"%EVENT_LABEL_21%"
 HKCU,"AppEvents\EventLabels\SystemExit","DispFileName",0x00000000,"@mmsys.cpl,-5846"
+HKCU,"AppEvents\EventLabels\Notification.Default","",0x00000000,"Notification"
+HKCU,"AppEvents\EventLabels\Notification.SMS","",0x00000000,"New Text Message Notification"
 HKCU,"AppEvents\EventLabels\SystemHand","",0x00000000,"%EVENT_LABEL_22%"
 HKCU,"AppEvents\EventLabels\SystemHand","DispFileName",0x00000000,"@mmsys.cpl,-5847"
 HKCU,"AppEvents\EventLabels\SystemNotification","",0x00000000,"%EVENT_LABEL_23%"
