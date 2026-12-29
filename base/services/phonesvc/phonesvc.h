@@ -1,0 +1,66 @@
+/*
+ * PROJECT:     LiberNT Phone Service
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     State that the radio thread and the calls of programs share
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#pragma once
+
+#include <windows.h>
+#include <libernt/debug.h>
+#include <libernt/drivers/qccell.h>
+#include "pdu.h"
+#include "history.h"
+#include "store.h"
+#include "radio.h"
+
+/* server.c */
+
+RPC_STATUS
+ServerStart(VOID);
+
+VOID
+ServerStop(VOID);
+
+/* line.c */
+
+VOID
+LineInitialize(
+    _In_z_ PCWSTR MissingPart);
+
+/* Once no program can call any more */
+VOID
+LineFree(VOID);
+
+/* Follows the radio until the event is set */
+VOID
+LineRun(
+    _In_ HANDLE Stop);
+
+/* These return a Windows error */
+
+DWORD
+LineWait(
+    _In_ DWORD Seen,
+    _In_ DWORD Milliseconds,
+    _Out_ PDWORD Number);
+
+DWORD
+LineGetStatus(
+    _Out_ PQCCELL_STATUS Status);
+
+DWORD
+LineRequest(
+    _In_ const QCCELL_REQUEST *Request,
+    _Out_ PDWORD Number);
+
+DWORD
+LineGetItem(
+    _In_ DWORD After,
+    _Out_ PDWORD Number,
+    _Out_writes_z_(HISTORY_LINE_LENGTH) PWSTR Line);
+
+DWORD
+LineRemoveItems(
+    _In_ DWORD Number);

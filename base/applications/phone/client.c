@@ -1,20 +1,86 @@
 /*
  * PROJECT:     LiberNT Phone
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Requests to the driver of the cellular radio
+ * PURPOSE:     Requests to the Phone Service
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
 #include <windows.h>
-#include <winioctl.h>
+#include <wchar.h>
+#include <phonesvc_c.h>
 #include <libernt/drivers/qccell.h>
 #include "pdu.h"
+#include "history.h"
 #include "client.h"
+#include "resource.h"
+
+/* After this a call to the service that hangs would be noticed */
+#define WAIT_MILLISECONDS           30000
+
+void __RPC_FAR * __RPC_USER
+midl_user_allocate(
+    SIZE_T Size)
+{
+    return HeapAlloc(GetProcessHeap(), 0, Size);
+}
+
+void __RPC_USER
+midl_user_free(
+    void __RPC_FAR *Memory)
+{
+    HeapFree(GetProcessHeap(), 0, Memory);
+}
 
 HANDLE
 PhoneOpen(VOID)
 {
-    return CreateFileW(L"\\\\.\\" QCCELL_DEVICE_NAME, GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING, 0, NULL);
+    RPC_BINDING_HANDLE Binding = NULL;
+    QCCELL_STATUS Status;
+    RPC_WSTR Text;
+
+    if (RpcStringBindingComposeW(NULL, (RPC_WSTR)L"ncalrpc", NULL, (RPC_WSTR)L"phonesvc", NULL, &Text) != RPC_S_OK)
+        return INVALID_HANDLE_VALUE;
+    if (RpcBindingFromStringBindingW(Text, &Binding) != RPC_S_OK)
+        Binding = NULL;
+    RpcStringFreeW(&Text);
+    if (!Binding)
+        return INVALID_HANDLE_VALUE;
+    if (!PhoneGetStatus(Binding, &Status))
+    {
+        RpcBindingFree(&Binding);
+        return INVALID_HANDLE_VALUE;
+    }
+    return Binding;
+}
+
+VOID
+PhoneClose(
+    _In_ HANDLE Radio)
+{
+    RPC_BINDING_HANDLE Binding = Radio;
+
+    RpcBindingFree(&Binding);
+}
+
+BOOL
+PhoneWait(
+    _In_ HANDLE Radio,
+    _Inout_ PDWORD Seen)
+{
+    DWORD Error, Number = 0;
+
+    RpcTryExcept
+    {
+        Error = PhoneSvcWait(Radio, *Seen, WAIT_MILLISECONDS, &Number);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = RpcExceptionCode();
+    }
+    RpcEndExcept;
+    if (!Error)
+        *Seen = Number;
+    return !Error;
 }
 
 BOOL
@@ -22,10 +88,30 @@ PhoneGetStatus(
     _In_ HANDLE Radio,
     _Out_ PQCCELL_STATUS Status)
 {
-    DWORD Bytes;
+    DWORD Error;
 
     ZeroMemory(Status, sizeof(*Status));
-    return DeviceIoControl(Radio, IOCTL_QCCELL_GET_STATUS, NULL, 0, Status, sizeof(*Status), &Bytes, NULL) && Bytes == sizeof(*Status);
+    RpcTryExcept
+    {
+        Error = PhoneSvcGetStatus(Radio, sizeof(*Status), (PBYTE)Status);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = RpcExceptionCode();
+    }
+    RpcEndExcept;
+    if (Error)
+        SetLastError(Error);
+    return !Error;
+}
+
+UINT
+PhoneStatusString(
+    _In_ const QCCELL_STATUS *Status)
+{
+    if (Status->Sim == QCCELL_SIM_ABSENT)
+        return IDS_NO_SIM;
+    return Status->Registration == QCCELL_REGISTERED ? IDS_STATUS : IDS_SEARCHING;
 }
 
 static
@@ -34,12 +120,21 @@ PhoneRequest(
     _In_ HANDLE Radio,
     _In_ PQCCELL_REQUEST Request)
 {
-    ULONG Number = 0;
-    DWORD Bytes;
+    DWORD Number = 0, Error;
 
-    if (!DeviceIoControl(Radio, IOCTL_QCCELL_REQUEST, Request, sizeof(*Request), &Number, sizeof(Number), &Bytes, NULL))
-        return 0;
-    return Number;
+    RpcTryExcept
+    {
+        Error = PhoneSvcRequest(Radio, sizeof(*Request), (PBYTE)Request, &Number);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = RpcExceptionCode();
+    }
+    RpcEndExcept;
+    if (!Error)
+        return Number;
+    SetLastError(Error);
+    return 0;
 }
 
 ULONG
@@ -111,18 +206,64 @@ PhoneSendPart(
     return PhoneRequest(Radio, &Request);
 }
 
-BOOL
-PhoneReadMessage(
+ULONG
+PhoneSendTones(
     _In_ HANDLE Radio,
-    _Out_ PPDU_MESSAGE Message)
+    _In_ ULONG Call,
+    _In_z_ PCWSTR Keys)
 {
-    QCCELL_MESSAGE Received;
-    DWORD Bytes;
+    QCCELL_REQUEST Request = { QccellSendTones, Call };
+    ULONG Length;
 
-    ZeroMemory(Message, sizeof(*Message));
-    if (!DeviceIoControl(Radio, IOCTL_QCCELL_READ_MESSAGE, NULL, 0, &Received, sizeof(Received), &Bytes, NULL) || Bytes != sizeof(Received))
+    for (Length = 0; Keys[Length] && Length < QCCELL_NUMBER_LENGTH; ++Length)
+        Request.Number[Length] = (CHAR)Keys[Length];
+    return PhoneRequest(Radio, &Request);
+}
+
+BOOL
+PhoneGetItem(
+    _In_ HANDLE Radio,
+    _In_ DWORD After,
+    _Out_ PDWORD Number,
+    _Out_writes_z_(HISTORY_LINE_LENGTH) PWSTR Line)
+{
+    LPWSTR Received = NULL;
+    DWORD Error;
+
+    *Number = 0;
+    *Line = UNICODE_NULL;
+    RpcTryExcept
+    {
+        Error = PhoneSvcGetItem(Radio, After, Number, &Received);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = RpcExceptionCode();
+    }
+    RpcEndExcept;
+    if (Error || !Received)
         return FALSE;
-    if (!PduDecode(Received.Pdu, Received.Length, Message))
-        ZeroMemory(Message, sizeof(*Message));
+    wcsncpy(Line, Received, HISTORY_LINE_LENGTH - 1);
+    Line[HISTORY_LINE_LENGTH - 1] = UNICODE_NULL;
+    midl_user_free(Received);
     return TRUE;
+}
+
+BOOL
+PhoneRemoveItems(
+    _In_ HANDLE Radio,
+    _In_ DWORD Number)
+{
+    DWORD Error;
+
+    RpcTryExcept
+    {
+        Error = PhoneSvcRemoveItems(Radio, Number);
+    }
+    RpcExcept(EXCEPTION_EXECUTE_HANDLER)
+    {
+        Error = RpcExceptionCode();
+    }
+    RpcEndExcept;
+    return !Error;
 }

@@ -1,0 +1,62 @@
+/*
+ * PROJECT:     LiberNT Phone Service
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Calls and text messages for the programs of the signed-in user
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <ms-dtyp.idl>
+
+#define PHONESVC_ENDPOINT "phonesvc"
+
+/* All return a Windows error */
+[
+    uuid(7d1f0a52-3c0e-4b7e-9a55-61c2f7f4b8d3),
+    version(1.0),
+    pointer_default(unique),
+    endpoint("ncalrpc:[phonesvc]")
+]
+interface phonesvc
+{
+    /* Returns once the state or the list of items is another than the one with the number Seen, or the time is over. Start with 0. */
+    DWORD
+    __stdcall
+    PhoneSvcWait(
+        [in] handle_t Binding,
+        [in] DWORD Seen,
+        [in] DWORD Milliseconds,
+        [out] DWORD *Number);
+
+    /* QCCELL_STATUS. MessageCount is the number of items. */
+    DWORD
+    __stdcall
+    PhoneSvcGetStatus(
+        [in] handle_t Binding,
+        [in, range(0, 4096)] DWORD Size,
+        [out, size_is(Size)] BYTE *Status);
+
+    /* QCCELL_REQUEST */
+    DWORD
+    __stdcall
+    PhoneSvcRequest(
+        [in] handle_t Binding,
+        [in, range(0, 4096)] DWORD Size,
+        [in, size_is(Size)] BYTE *Request,
+        [out] DWORD *Number);
+
+    /* The first message or ended call behind the one with the number After, as a line of the history. ERROR_NO_MORE_ITEMS if there is none. */
+    DWORD
+    __stdcall
+    PhoneSvcGetItem(
+        [in] handle_t Binding,
+        [in] DWORD After,
+        [out] DWORD *Number,
+        [out, string] WCHAR **Line);
+
+    /* The program has saved the items up to this one */
+    DWORD
+    __stdcall
+    PhoneSvcRemoveItems(
+        [in] handle_t Binding,
+        [in] DWORD Number);
+}

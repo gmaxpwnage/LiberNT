@@ -2839,6 +2839,20 @@ HKLM,"SYSTEM\CurrentControlSet\Services\Seclogon","ObjectName",0x00000000,"Local
 HKLM,"SYSTEM\CurrentControlSet\Services\Seclogon","Start",0x00010001,0x00000003
 HKLM,"SYSTEM\CurrentControlSet\Services\Seclogon","Type",0x00010001,0x00000020
 
+; Phone Service. It starts when the driver of a cellular radio offers its device interface, GUID_QCCELL_NETWORK.
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","DependOnService",0x00010000,"RPCSS"
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","Description",0x00000000,"Receives calls and text messages, and makes them available to programs."
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","DisplayName",0x00000000,"Phone Service"
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k LocalService -p"
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","ObjectName",0x00000000,"NT AUTHORITY\LocalService"
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\phoneservice.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","Action",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","GUID",0x00000001,1e,3c,9d,0b,a4,52,0c,4f,8e,37,1f,a2,5b,90,6d,14
+
 ; Windows Time service
 HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","Description",0x00000000,%W32TIME_SERVICE_DESCRIPTION%
 HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","DisplayName",0x00000000,%W32TIME_SERVICE%

@@ -10,6 +10,7 @@
 #include <wchar.h>
 #include <libernt/drivers/qccell.h>
 #include "pdu.h"
+#include "history.h"
 #include "client.h"
 
 static
@@ -53,21 +54,20 @@ PrintStatus(
                     Call->State < ARRAYSIZE(States) ? States[Call->State] : L"unknown");
         }
     }
-    wprintf(L"messages waiting: %lu\n", Status->MessageCount);
+    wprintf(L"items waiting: %lu\n", Status->MessageCount);
 }
 
+/* They stay for the Phone app */
 static
 VOID
-PrintMessages(
+PrintItems(
     _In_ HANDLE Radio)
 {
-    PDU_MESSAGE Message;
+    WCHAR Line[HISTORY_LINE_LENGTH];
+    DWORD Number = 0;
 
-    while (PhoneReadMessage(Radio, &Message))
-    {
-        wprintf(L"message from %ls at %04u-%02u-%02u %02u:%02u:%02u, part %u of %u: %ls\n", Message.Sender, Message.Year, Message.Month,
-                Message.Day, Message.Hour, Message.Minute, Message.Second, Message.Part, Message.PartCount, Message.Text);
-    }
+    while (PhoneGetItem(Radio, Number, &Number, Line))
+        wprintf(L"%lu\t%ls", Number, Line);
 }
 
 /* Waits for the modem's answer. Returns the error, 0 = success. */
@@ -233,7 +233,7 @@ wmain(
         wprintf(L"no cellular radio: %lu\n", GetLastError());
         return 1;
     }
-    if (Count >= 3 && !FindNumber(Radio, Arguments[2], Number, ARRAYSIZE(Number)))
+    if (Count >= 3 && wcscmp(Command, L"tones") && !FindNumber(Radio, Arguments[2], Number, ARRAYSIZE(Number)))
         Result = 1;
     else if (!wcscmp(Command, L"status") && PhoneGetStatus(Radio, &Status))
         PrintStatus(&Status);
@@ -242,20 +242,22 @@ wmain(
     else if (!wcscmp(Command, L"send") && Count == 4)
         Result = SendText(Radio, Number, Arguments[3]);
     else if (!wcscmp(Command, L"read"))
-        PrintMessages(Radio);
+        PrintItems(Radio);
     else if (!wcscmp(Command, L"dial") && Count == 3)
         Result = WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneDial(Radio, Number)) != 0;
     else if (!wcscmp(Command, L"call") && Count == 4)
         Result = Call(Radio, Number, wcstoul(Arguments[3], NULL, 10));
     else if (!wcscmp(Command, L"answer") && Count == 3)
         Result = WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneAnswer(Radio, wcstoul(Arguments[2], NULL, 10))) != 0;
+    else if (!wcscmp(Command, L"tones") && Count == 4)
+        Result = WaitForRequest(Radio, QCCELL_CLASS_TONES, PhoneSendTones(Radio, wcstoul(Arguments[2], NULL, 10), Arguments[3])) != 0;
     else if (!wcscmp(Command, L"end") && Count == 3)
         Result = WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneEnd(Radio, wcstoul(Arguments[2], NULL, 10))) != 0;
     else
     {
-        wprintf(L"phonectl status | wait SECONDS | send NUMBER|self TEXT | read | dial NUMBER|self | call NUMBER|self SECONDS | answer CALL | end CALL\n");
+        wprintf(L"phonectl status | wait SECONDS | send NUMBER|self TEXT | read | dial NUMBER|self | call NUMBER|self SECONDS | answer CALL | tones CALL KEYS | end CALL\n");
         Result = 1;
     }
-    CloseHandle(Radio);
+    PhoneClose(Radio);
     return Result;
 }
