@@ -1,0 +1,6 @@
+add_library(qcomflash MODULE driver.c lamp.c led.c qcomflash.rc)
+set_module_type(qcomflash kmdfdriver)
+target_link_libraries(qcomflash qcomspmi fdtdrv)
+add_importlibs(qcomflash ntoskrnl hal)
+add_cd_file(TARGET qcomflash DESTINATION reactos/system32/drivers FOR all)
+add_driver_inf(qcomflash qcomflash.inf)

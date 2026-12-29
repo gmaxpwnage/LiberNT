@@ -1,0 +1,48 @@
+; PROJECT:     LiberNT Qualcomm Flash Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = System
+ClassGUID = {4D36E97D-E325-11CE-BFC1-08002BE10318}
+Provider = %LiberNT%
+DriverVer = 12/28/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomFlash.DeviceDesc% = QcomFlash_Inst,FDT\qcom_pm660l-flash-led
+
+[QcomFlash_Inst.NT]
+CopyFiles = QcomFlash_CopyFiles
+
+[QcomFlash_CopyFiles]
+qcomflash.sys
+
+[QcomFlash_Inst.NT.Services]
+AddService = qcomflash,0x00000002,QcomFlash_Service
+
+[QcomFlash_Service]
+DisplayName = %QcomFlash.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomflash.sys
+
+[QcomFlash_Inst.NT.Wdf]
+KmdfService = qcomflash,QcomFlash_Wdf
+
+[QcomFlash_Wdf]
+KmdfLibraryVersion = 1.17
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "(Standard system devices)"
+QcomFlash.DeviceDesc = "Qualcomm camera flash"
+QcomFlash.ServiceDesc = "Qualcomm Flash Driver"
