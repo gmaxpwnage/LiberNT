@@ -9,10 +9,12 @@ include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(qcomdpu.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
 add_softgpu_engine(qcomdpu_softgpu DEFINITIONS
+    SOFTGPU_PLATFORM_ADAPTER_SERVICES=1
     SOFTGPU_PLATFORM_GDI_PITCH_ALIGNMENT=64)
 
 add_library(qcomdpu MODULE
     qcomdpu.c
+    panel.c
     qcomdpu.rc
     ${CMAKE_CURRENT_BINARY_DIR}/qcomdpu.def)
 

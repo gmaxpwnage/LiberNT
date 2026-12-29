@@ -10,6 +10,7 @@
 #include "vidpn_policy_core.h"
 #include <libernt/drivers/fdtdrv.h>
 #include "qcomdpu.h"
+#include "panel.h"
 
 #define QCOM_DPU_TAG            'uDcQ'
 #define QCOM_DPU_COMPATIBLE     "qcom,sdm670-dpu"
@@ -26,6 +27,7 @@ typedef struct _QCOM_DPU
     ULONG RegistersSize;
     CM_PARTIAL_RESOURCE_DESCRIPTOR InterruptResource;
     PKINTERRUPT Interrupt;
+    PQCOM_PANEL Panel;
 
     KSPIN_LOCK Lock;
     ULONG Address;
@@ -353,6 +355,8 @@ QcomDpuOpen(
         Index = FdtDriverFindChild(&Tree, Tree.Node, QCOM_DPU_COMPATIBLE);
         if (Index != FDT_NO_NODE)
             Dpu->Registers = FdtDriverMapReg(&Tree, Index, 0, NULL, &Dpu->RegistersSize);
+        if (Dpu->Registers)
+            Dpu->Panel = QcomPanelOpen(&Tree);
         FdtDriverClose(&Tree);
         if (!Dpu->Registers)
             Status = STATUS_DEVICE_CONFIGURATION_ERROR;
@@ -481,6 +485,8 @@ SoftGpuPlatformStartScanout(
     ULONG Blend;
     NTSTATUS Status;
 
+    if (Dpu->Panel)
+        Device->ChildOutputTechnology = D3DKMDT_VOT_INTERNAL;
     if (!QcomDpuShowsBootFrame(Device, Dpu) || Dpu->InterruptResource.Type != CmResourceTypeInterrupt)
     {
         DPRINT1("qcomdpu: unexpected boot loader setup (layers %lx, address %lx, refresh %lx), frames are copied\n",
@@ -574,6 +580,8 @@ SoftGpuPlatformStopScanout(
         QcomDpuFreeImages(Dpu);
     }
     Device->PlatformContext = NULL;
+    if (Dpu->Panel)
+        QcomPanelClose(Dpu->Panel);
     MmUnmapIoSpace(Dpu->Registers, Dpu->RegistersSize);
     ExFreePoolWithTag(Dpu, QCOM_DPU_TAG);
     return STATUS_SUCCESS;
@@ -768,4 +776,35 @@ SoftGpuPlatformQueryDescriptor(
     UNREFERENCED_PARAMETER(Device);
     UNREFERENCED_PARAMETER(DeviceDescriptor);
     return STATUS_MONITOR_NO_DESCRIPTOR;
+}
+
+VOID
+SoftGpuPlatformAdapterStarted(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+}
+
+VOID
+SoftGpuPlatformAdapterStopping(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+}
+
+VOID
+SoftGpuPlatformAdapterRemoved(
+    _Inout_ PSOFTGPU_DEVICE Device)
+{
+    UNREFERENCED_PARAMETER(Device);
+}
+
+NTSTATUS
+SoftGpuPlatformQueryInterface(
+    _Inout_ PSOFTGPU_DEVICE Device,
+    _Inout_ PQUERY_INTERFACE QueryInterface)
+{
+    PQCOM_DPU Dpu = Device->PlatformContext;
+
+    return Dpu && Dpu->Panel ? QcomPanelQueryInterface(Dpu->Panel, QueryInterface) : STATUS_NOT_SUPPORTED;
 }
