@@ -61,6 +61,7 @@ option(HOST_TEST_BUILDSYS "Build native build system tests" ON)
 option(HOST_TEST_SPB "Build native SPB controller driver tests" ON)
 option(HOST_TEST_SDBUS "Build native SD bus driver tests" ON)
 option(HOST_TEST_PHONE "Build native phone tests" ON)
+option(HOST_TEST_OSK "Build native On-Screen Keyboard tests" ON)
 option(HOST_TEST_CYW43455 "Build native CYW43455 Wi-Fi miniport tests" ON)
 option(HOST_TEST_APPLAUNCH "Build native application disk launcher tests" ON)
 option(HOST_TEST_NSLOOKUP "Build native nslookup tests" ON)
@@ -261,6 +262,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_PHONE)
     add_subdirectory(phone)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_OSK)
+    add_subdirectory(osk)
 endif()
 
 if(BUILD_TESTING AND HOST_TEST_CYW43455)

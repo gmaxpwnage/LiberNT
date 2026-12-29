@@ -1,14 +1,10 @@
-
-list(APPEND SOURCE
-    keyboard.c
-    main.c
-    settings.c
-    precomp.h)
-
-file(GLOB osk_rc_deps res/*.*)
-add_rc_deps(osk.rc ${osk_rc_deps})
-add_executable(osk ${SOURCE} osk.rc)
+file(GLOB osk_rc_deps res/*.* lang/*.rc)
+add_rc_deps(osk.rc ${osk_rc_deps} ${CMAKE_CURRENT_SOURCE_DIR}/osk_res.h)
+add_executable(osk osk.cpp keys.c settings.c osk.rc)
+set_property(TARGET osk PROPERTY CXX_STANDARD 17)
+set_property(TARGET osk PROPERTY CXX_STANDARD_REQUIRED ON)
 set_module_type(osk win32gui UNICODE)
-add_importlibs(osk comdlg32 winmm shell32 user32 gdi32 advapi32 comctl32 msvcrt kernel32 ntdll)
-add_pch(osk precomp.h SOURCE)
+target_link_libraries(osk shellframe cpprt uuid ${PSEH_LIB})
+add_importlibs(osk user32 gdi32 gdiplus shell32 comctl32 dwmapi uxtheme winmm advapi32 msvcrt kernel32 ntdll)
+add_dependencies(osk psdk)
 add_cd_file(TARGET osk DESTINATION reactos/system32 FOR all)

@@ -1,290 +1,70 @@
-﻿/*
- * PROJECT:         ReactOS On-Screen Keyboard
- * LICENSE:         GPL-2.0+ (https://spdx.org/licenses/GPL-2.0+)
- * PURPOSE:         Configuration settings of the application
- * COPYRIGHT:       Copyright 2018-2019 George Bișoc (george.bisoc@reactos.org)
- *                  Baruch Rutman (peterooch at gmail dot com)
+/*
+ * PROJECT:     LiberNT On-Screen Keyboard
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     What the keyboard remembers
+ * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-/* INCLUDES *******************************************************************/
+#include <windows.h>
+#include "settings.h"
 
-#include "precomp.h"
+#define SETTINGS_KEY                L"Software\\Microsoft\\Osk"
 
-/* FUNCTIONS *******************************************************************/
-
-LONG LoadDWORDFromRegistry(IN LPCWSTR lpValueDataName,
-                           OUT PDWORD pdwValueData)
+static
+BOOL
+Load(
+    _In_z_ PCWSTR Name,
+    _Inout_ PLONG Value)
 {
-    HKEY hKey;
-    LONG lResult;
-    DWORD dwValue;
-    DWORD cbData = sizeof(dwValue);
+    LONG Found;
+    DWORD Size = sizeof(Found);
 
-    /* Initialize the pointer parameter to default */
-    *pdwValueData = 0;
-
-    /* Open our application's key in order to load its configuration data */
-    lResult = RegOpenKeyExW(HKEY_CURRENT_USER,
-                            L"Software\\Microsoft\\Osk",
-                            0,
-                            KEY_READ,
-                            &hKey);
-
-    if (lResult != ERROR_SUCCESS)
-    {
-        /* Bail out */
-        DPRINT("LoadDWORDFromRegistry(): Failed to open the application's key! (Error - %li)\n", lResult);
-        return lResult;
-    }
-
-    /* Load the specific value based on the parameter caller, lpValueDataName */
-    lResult = RegQueryValueExW(hKey,
-                               lpValueDataName,
-                               0,
-                               0,
-                               (BYTE *)&dwValue,
-                               &cbData);
-
-    if (lResult != ERROR_SUCCESS)
-    {
-
-        /* Bail out */
-        DPRINT("LoadDWORDFromRegistry(): Failed to load the following value - \"%S\". (Error - %li)\n", lpValueDataName, lResult);
-        RegCloseKey(hKey);
-        return lResult;
-    }
-
-    /* Is the buffer's size too small to query the required data? */
-    if (cbData != sizeof(dwValue))
-    {
-        /* It is therefore bail out */
-        DPRINT("LoadDWORDFromRegistry(): The buffer is too small to hold the data!\n");
-        RegCloseKey(hKey);
-        return ERROR_MORE_DATA;
-    }
-
-    *pdwValueData = dwValue;
-    RegCloseKey(hKey);
-    return lResult;
+    if (RegGetValueW(HKEY_CURRENT_USER, SETTINGS_KEY, Name, RRF_RT_REG_DWORD, NULL, &Found, &Size) != ERROR_SUCCESS)
+        return FALSE;
+    *Value = Found;
+    return TRUE;
 }
 
-/* IN: cchCount is how many characters fit in lpValueData,
-   OUT: cchCount is how many characters were written into lpValueData */
-LONG LoadStringFromRegistry(IN LPCWSTR lpValueDataName,
-                            OUT LPWSTR lpValueData,
-                            IN OUT LPUINT cchCount)
+static
+VOID
+Save(
+    _In_z_ PCWSTR Name,
+    _In_ LONG Value)
 {
-    HKEY hKey;
-    LONG lResult;
-    UINT cbCount;
-
-    cbCount = (*cchCount) * sizeof(WCHAR);
-
-    /* Open our application's key in order to load its configuration data */
-    lResult = RegOpenKeyExW(HKEY_CURRENT_USER,
-                            L"Software\\Microsoft\\Osk",
-                            0,
-                            KEY_READ,
-                            &hKey);
-
-    if (lResult != ERROR_SUCCESS)
-    {
-        /* Bail out */
-        DPRINT("LoadStringFromRegistry(): Failed to open the application's key! (Error - %li)\n", lResult);
-        return lResult;
-    }
-
-    /* Load the specific value based on the parameter caller, lpValueDataName */
-    lResult = RegQueryValueExW(hKey,
-                               lpValueDataName,
-                               0,
-                               0,
-                               (BYTE *)lpValueData,
-                               (LPDWORD)&cbCount);
-
-
-    if (lResult != ERROR_SUCCESS)
-    {
-
-        /* Bail out */
-        DPRINT("LoadStringFromRegistry(): Failed to load the following value - \"%S\". (Error - %li)\n", lpValueDataName, lResult);
-        RegCloseKey(hKey);
-        return lResult;
-    }
-
-    *cchCount = cbCount / sizeof(WCHAR);
-
-    RegCloseKey(hKey);
-    return lResult;
+    RegSetKeyValueW(HKEY_CURRENT_USER, SETTINGS_KEY, Name, REG_DWORD, &Value, sizeof(Value));
 }
 
-LONG SaveDWORDToRegistry(IN LPCWSTR lpValueDataName,
-                         IN DWORD dwValueData)
+VOID
+LoadSettings(
+    _Out_ POSK_SETTINGS Settings)
 {
-    HKEY hKey;
-    LONG lResult;
+    LONG Width = 0, Height = 0, Full = TRUE, Sound = FALSE, OnTop = TRUE;
 
-    /* Set up the application's key in case it has not been made yet */
-    lResult = RegCreateKeyExW(HKEY_CURRENT_USER,
-                              L"Software\\Microsoft\\Osk",
-                              0,
-                              NULL,
-                              0,
-                              KEY_WRITE,
-                              NULL,
-                              &hKey,
-                              NULL);
-
-    if (lResult != ERROR_SUCCESS)
-    {
-        /* Bail out */
-        DPRINT("SaveDWORDToRegistry(): Failed to create the application's key! (Error - %li)\n", lResult);
-        return lResult;
-    }
-
-    /* Save the data into the registry value */
-    lResult = RegSetValueExW(hKey,
-                             lpValueDataName,
-                             0,
-                             REG_DWORD,
-                             (BYTE *)&dwValueData,
-                             sizeof(dwValueData));
-
-    if (lResult != ERROR_SUCCESS)
-    {
-        /* Bail out */
-        DPRINT("SaveDWORDToRegistry(): Failed to save the following value - \"%S\". (Error - %li)\n", lpValueDataName, lResult);
-        RegCloseKey(hKey);
-        return lResult;
-    }
-
-    RegCloseKey(hKey);
-    return lResult;
+    ZeroMemory(Settings, sizeof(*Settings));
+    Load(L"IsEnhancedKeyboard", &Full);
+    Load(L"ClickSound", &Sound);
+    Load(L"AlwaysOnTop", &OnTop);
+    Settings->Full = Full != 0;
+    Settings->Sound = Sound != 0;
+    Settings->OnTop = OnTop != 0;
+    /* Earlier versions kept a place without a size */
+    Settings->HasPlace = Load(L"WindowLeft", &Settings->Place.left) && Load(L"WindowTop", &Settings->Place.top) &&
+                         Load(L"WindowWidth", &Width) && Load(L"WindowHeight", &Height) && Width > 0 && Height > 0;
+    Settings->Place.right = Settings->Place.left + Width;
+    Settings->Place.bottom = Settings->Place.top + Height;
 }
 
-LONG SaveStringToRegistry(IN LPCWSTR lpValueDataName,
-                          IN LPCWSTR lpValueData,
-                          IN UINT cchCount)
+VOID
+SaveSettings(
+    _In_ const OSK_SETTINGS *Settings)
 {
-    HKEY hKey;
-    LONG lResult;
-
-    /* Set up the application's key in case it has not been made yet */
-    lResult = RegCreateKeyExW(HKEY_CURRENT_USER,
-                              L"Software\\Microsoft\\Osk",
-                              0,
-                              NULL,
-                              0,
-                              KEY_WRITE,
-                              NULL,
-                              &hKey,
-                              NULL);
-
-    if (lResult != ERROR_SUCCESS)
-    {
-        /* Bail out */
-        DPRINT("SaveStringToRegistry(): Failed to create the application's key! (Error - %li)\n", lResult);
-        return lResult;
-    }
-
-    /* Save the data into the registry value */
-    lResult = RegSetValueExW(hKey,
-                             lpValueDataName,
-                             0,
-                             REG_SZ,
-                             (BYTE *)lpValueData,
-                             cchCount * sizeof(WCHAR));
-
-    if (lResult != ERROR_SUCCESS)
-    {
-        /* Bail out */
-        DPRINT("SaveStringToRegistry(): Failed to save the following value - \"%S\". (Error - %li)\n", lpValueDataName, lResult);
-        RegCloseKey(hKey);
-        return lResult;
-    }
-
-    RegCloseKey(hKey);
-    return lResult;
-}
-
-VOID LoadSettings(VOID)
-{
-    DWORD dwValue;
-    LONG lResult;
-
-    /* Initialize the registry application settings */
-    Globals.bIsEnhancedKeyboard = TRUE;
-    Globals.bAlwaysOnTop = TRUE;
-    Globals.bSoundClick = FALSE;
-
-    /* Set the coordinate values to default */
-    Globals.PosX = CW_USEDEFAULT;
-    Globals.PosY = CW_USEDEFAULT;
-
-    /* Set font value defaults */
-    Globals.FontHeight = DEFAULT_FONTSIZE;
-
-    /* Enhanced keyboard switch dialog registry setting */
-    lResult = LoadDWORDFromRegistry(L"IsEnhancedKeyboard", &dwValue);
-    if (lResult == NO_ERROR)
-        Globals.bIsEnhancedKeyboard = (dwValue != 0);
-
-    /* Sound on click event registry setting */
-    lResult = LoadDWORDFromRegistry(L"ClickSound", &dwValue);
-    if (lResult == NO_ERROR)
-        Globals.bSoundClick = (dwValue != 0);
-
-    /* X coordinate dialog placement registry setting */
-    lResult = LoadDWORDFromRegistry(L"WindowLeft", &dwValue);
-    if (lResult == NO_ERROR)
-        Globals.PosX = dwValue;
-
-    /* Y coordinate dialog placement registry setting */
-    lResult = LoadDWORDFromRegistry(L"WindowTop", &dwValue);
-    if (lResult == NO_ERROR)
-        Globals.PosY = dwValue;
-
-    /* Top window state registry setting */
-    lResult = LoadDWORDFromRegistry(L"AlwaysOnTop", &dwValue);
-    if (lResult == NO_ERROR)
-        Globals.bAlwaysOnTop = (dwValue != 0);
-
-    /* Font information */
-    UINT cchCount = _countof(Globals.FontFaceName);
-    lResult = LoadStringFromRegistry(L"FontFaceName", Globals.FontFaceName, &cchCount);
-
-    if (lResult != NO_ERROR) /* Copy default on failure */
-        StringCchCopyW(Globals.FontFaceName, _countof(Globals.FontFaceName), L"MS Shell Dlg");
-
-    lResult = LoadDWORDFromRegistry(L"FontHeight", &dwValue);
-    if (lResult == NO_ERROR)
-        Globals.FontHeight = dwValue;
-}
-
-VOID SaveSettings(VOID)
-{
-    WINDOWPLACEMENT wp;
-
-    /* Initialize the window placement structure */
-    wp.length = sizeof(WINDOWPLACEMENT);
-    GetWindowPlacement(Globals.hMainWnd, &wp);
-
-    /* Enhanced keyboard switch dialog registry setting */
-    SaveDWORDToRegistry(L"IsEnhancedKeyboard", Globals.bIsEnhancedKeyboard);
-
-    /* Sound on click event registry setting */
-    SaveDWORDToRegistry(L"ClickSound", Globals.bSoundClick);
-
-    /* X coordinate dialog placement registry setting */
-    SaveDWORDToRegistry(L"WindowLeft", wp.rcNormalPosition.left);
-
-    /* Y coordinate dialog placement registry setting */
-    SaveDWORDToRegistry(L"WindowTop", wp.rcNormalPosition.top);
-
-    /* Top window state registry setting */
-    SaveDWORDToRegistry(L"AlwaysOnTop", Globals.bAlwaysOnTop);
-
-    /* Font information */
-    SaveStringToRegistry(L"FontFaceName", Globals.FontFaceName, _countof(Globals.FontFaceName));
-    SaveDWORDToRegistry(L"FontHeight", Globals.FontHeight);
+    Save(L"IsEnhancedKeyboard", Settings->Full);
+    Save(L"ClickSound", Settings->Sound);
+    Save(L"AlwaysOnTop", Settings->OnTop);
+    if (!Settings->HasPlace)
+        return;
+    Save(L"WindowLeft", Settings->Place.left);
+    Save(L"WindowTop", Settings->Place.top);
+    Save(L"WindowWidth", Settings->Place.right - Settings->Place.left);
+    Save(L"WindowHeight", Settings->Place.bottom - Settings->Place.top);
 }
