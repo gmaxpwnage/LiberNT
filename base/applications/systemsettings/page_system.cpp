@@ -18,6 +18,7 @@
 extern "C"
 {
 #include <libernt/monitordpi.h>
+#include <libernt/rddm/rxgkmonitor.h>
 }
 
 #define WINDOWS_NT_KEY L"SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
@@ -28,6 +29,8 @@ static const GUID VideoSubgroupGuid =
     { 0x7516b95f, 0xf776, 0x4464, { 0x8c, 0x53, 0x06, 0x16, 0x7f, 0x40, 0xcc, 0x99 } };
 static const GUID VideoPowerdownTimeoutGuid =
     { 0x3c0bc021, 0xc8a8, 0x4e07, { 0xa9, 0x73, 0x6b, 0x14, 0xcb, 0xcb, 0x2b, 0x7e } };
+static const GUID AdaptiveBrightnessGuid =
+    { 0xfbd9aa66, 0x9553, 0x4097, { 0xba, 0x44, 0xed, 0x6e, 0x9d, 0x65, 0xea, 0xb8 } };
 static const GUID SleepSubgroupGuid =
     { 0x238c9fa8, 0x0aad, 0x41ed, { 0x83, 0xf4, 0x97, 0xbe, 0x24, 0x2c, 0x8f, 0x20 } };
 static const GUID StandbyTimeoutGuid =
@@ -974,6 +977,32 @@ SetBrightness(int percent)
     CloseHandle(lcd);
 }
 
+static void
+AddAdaptiveBrightness(PageBuilder &page, bool ac)
+{
+    HANDLE sensor = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\" RXGK_ADAPTIVE_BRIGHTNESS_EVENT);
+    GUID *active = NULL, scheme;
+    DWORD on = 0;
+
+    if (!sensor)
+        return;
+    CloseHandle(sensor);
+    if (PowerGetActiveScheme(NULL, &active) != ERROR_SUCCESS || !active)
+        return;
+    scheme = *active;
+    LocalFree(active);
+    if ((ac ? PowerReadACValueIndex(NULL, &scheme, &VideoSubgroupGuid, &AdaptiveBrightnessGuid, &on)
+            : PowerReadDCValueIndex(NULL, &scheme, &VideoSubgroupGuid, &AdaptiveBrightnessGuid, &on)) != ERROR_SUCCESS)
+        return;
+    page.Toggle(Str(IDS_ADAPTIVE_BRIGHTNESS), std::wstring(), L"brightness_high_20_regular", on != 0,
+                [scheme](int checked)
+                {
+                    PowerWriteACValueIndex(NULL, &scheme, &VideoSubgroupGuid, &AdaptiveBrightnessGuid, checked != 0);
+                    PowerWriteDCValueIndex(NULL, &scheme, &VideoSubgroupGuid, &AdaptiveBrightnessGuid, checked != 0);
+                    PowerSetActiveScheme(NULL, &scheme);
+                });
+}
+
 static std::wstring
 PrimaryDisplay()
 {
@@ -1549,7 +1578,7 @@ BuildSystem(PageBuilder &page)
     std::wstring model = page.Indexing ? std::wstring()
                                        : ReadString(HKEY_LOCAL_MACHINE, L"HARDWARE\\DESCRIPTION\\System\\BIOS",
                                                     L"SystemProductName");
-    SYSTEM_POWER_STATUS power;
+    SYSTEM_POWER_STATUS power = { };
     bool battery = !page.Indexing && GetSystemPowerStatus(&power) && power.BatteryFlag != 128 && power.BatteryFlag != 255;
     SettingRow &hero = page.Hero(ComputerName(), model.empty() ? ProductName() : model,
                                  battery ? L"laptop_48_regular" : L"desktop_48_regular");
@@ -1589,6 +1618,7 @@ BuildSystem(PageBuilder &page)
                                           0, 100, brightness, [](int value) { SetBrightness(value); });
             row.Live = true;
             row.Label = [](int value) { return Printf(L"%d%%", value); };
+            AddAdaptiveBrightness(page, power.ACLineStatus == 1);
         }
         AddScaleRow(page, device);
         if (!device.empty())

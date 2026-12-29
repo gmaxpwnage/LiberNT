@@ -8,6 +8,7 @@
 #include <shellframe.h>
 #include <winioctl.h>
 #include <ntddvdeo.h>
+#include <powersetting.h>
 #include <libernt/rddm/rxgkmonitor.h>
 
 static VOID TfyW11Position(HWND hwndOwner, const RECT *prcAnchor, SIZE size, BOOL bCenter, POINT *ppt);
@@ -5676,6 +5677,60 @@ TfyBrightnessSinkProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
     return DefWindowProcW(hwnd, uMsg, wParam, lParam);
 }
 
+static BOOL
+TfyBrightnessFollowsLight(VOID)
+{
+    HANDLE hMoving = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\" RXGK_ADAPTIVE_BRIGHTNESS_EVENT);
+    BOOL bMoving;
+
+    if (!hMoving)
+        return FALSE;
+    bMoving = WaitForSingleObject(hMoving, 0) == WAIT_OBJECT_0;
+    CloseHandle(hMoving);
+    return bMoving;
+}
+
+static const GUID g_TfyVideoSubgroup =
+    { 0x7516B95F, 0xF776, 0x4464, { 0x8C, 0x53, 0x06, 0x16, 0x7F, 0x40, 0xCC, 0x99 } };
+static const GUID g_TfyAdaptiveBrightness =
+    { 0xFBD9AA66, 0x9553, 0x4097, { 0xBA, 0x44, 0xED, 0x6E, 0x9D, 0x65, 0xEA, 0xB8 } };
+
+static BOOL
+TfyAutoBrightnessQuery(BOOL *pbOn)
+{
+    HANDLE hSensor = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\" RXGK_ADAPTIVE_BRIGHTNESS_EVENT);
+    SYSTEM_POWER_STATUS Status;
+    GUID *pScheme = NULL;
+    DWORD dwOn = 0, cb = sizeof(dwOn), dwError;
+
+    if (!hSensor)
+        return FALSE;
+    CloseHandle(hSensor);
+    if (!GetSystemPowerStatus(&Status) || PowerGetActiveScheme(NULL, &pScheme) != ERROR_SUCCESS || !pScheme)
+        return FALSE;
+    dwError = Status.ACLineStatus == 1 ?
+              PowerReadACValue(NULL, pScheme, &g_TfyVideoSubgroup, &g_TfyAdaptiveBrightness, NULL, (LPBYTE)&dwOn, &cb) :
+              PowerReadDCValue(NULL, pScheme, &g_TfyVideoSubgroup, &g_TfyAdaptiveBrightness, NULL, (PUCHAR)&dwOn, &cb);
+    LocalFree(pScheme);
+    *pbOn = dwOn != 0;
+    return dwError == ERROR_SUCCESS;
+}
+
+static BOOL
+TfyAutoBrightnessSet(BOOL bOn)
+{
+    GUID *pScheme = NULL;
+    BOOL bRet;
+
+    if (PowerGetActiveScheme(NULL, &pScheme) != ERROR_SUCCESS || !pScheme)
+        return FALSE;
+    bRet = PowerWriteACValueIndex(NULL, pScheme, &g_TfyVideoSubgroup, &g_TfyAdaptiveBrightness, bOn) == ERROR_SUCCESS &&
+           PowerWriteDCValueIndex(NULL, pScheme, &g_TfyVideoSubgroup, &g_TfyAdaptiveBrightness, bOn) == ERROR_SUCCESS &&
+           PowerSetActiveScheme(NULL, pScheme) == ERROR_SUCCESS;
+    LocalFree(pScheme);
+    return bRet;
+}
+
 static DWORD WINAPI
 TfyBrightnessWatchThread(LPVOID lpParameter)
 {
@@ -5702,7 +5757,8 @@ TfyBrightnessWatchThread(LPVOID lpParameter)
             continue;
         InterlockedExchange(&g_TfyBrightness, nPercent);
         bShow = (nPercent != nKnown) &&
-                (GetTickCount() - (DWORD)InterlockedCompareExchange(&g_TfyBrightnessSelfTick, 0, 0)) > 1000;
+                (GetTickCount() - (DWORD)InterlockedCompareExchange(&g_TfyBrightnessSelfTick, 0, 0)) > 1000 &&
+                !TfyBrightnessFollowsLight();
         nKnown = nPercent;
         PostMessageW(g_hwndTfyBrightnessSink, TFY_WM_BRIGHTNESSCHANGED, bShow, nPercent);
     }
@@ -11679,7 +11735,8 @@ enum
     TFY_QSTILE_ETHERNET,
     TFY_QSTILE_BLUETOOTH,
     TFY_QSTILE_POWER,
-    TFY_QSTILE_ROTATION
+    TFY_QSTILE_ROTATION,
+    TFY_QSTILE_AUTOBRIGHTNESS
 };
 
 #define TFY_QSHIT_NONE      -1
@@ -12036,6 +12093,8 @@ public:
             bOn = (Rotation & AR_DISABLED) != 0;
             AddTile(TFY_QSTILE_ROTATION, TRUE, FALSE, bOn, bOn ? L"On" : L"Off");
         }
+        if (m_nBrightness >= 0 && TfyAutoBrightnessQuery(&bOn))
+            AddTile(TFY_QSTILE_AUTOBRIGHTNESS, TRUE, FALSE, bOn, bOn ? L"On" : L"Off");
     }
 
     VOID QueryDevices()
@@ -13307,6 +13366,7 @@ public:
             case TFY_QSTILE_ETHERNET: return L"plug_connected_20_regular";
             case TFY_QSTILE_BLUETOOTH: return L"bluetooth_20_regular";
             case TFY_QSTILE_ROTATION: return L"lock_closed_20_regular";
+            case TFY_QSTILE_AUTOBRIGHTNESS: return L"brightness_high_20_regular";
             default: return L"battery_saver_20_regular";
         }
     }
@@ -13319,6 +13379,7 @@ public:
             case TFY_QSTILE_ETHERNET: return L"Ethernet";
             case TFY_QSTILE_BLUETOOTH: return L"Bluetooth";
             case TFY_QSTILE_ROTATION: return L"Rotation lock";
+            case TFY_QSTILE_AUTOBRIGHTNESS: return L"Auto brightness";
             default: return L"Power mode";
         }
     }
@@ -13631,6 +13692,10 @@ public:
                 return;
             case TFY_QSTILE_ROTATION:
                 if (!NtUserSetAutoRotation(pTile->bOn))
+                    return;
+                break;
+            case TFY_QSTILE_AUTOBRIGHTNESS:
+                if (!TfyAutoBrightnessSet(!pTile->bOn))
                     return;
                 break;
             case TFY_QSTILE_ETHERNET:

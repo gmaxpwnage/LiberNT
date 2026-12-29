@@ -194,16 +194,31 @@ HasBattery(VOID)
     return GetSystemPowerStatus(&Status) && Status.BatteryFlag != 128 && Status.BatteryFlag != 255;
 }
 
+static BOOL
+HasLightSensor(VOID)
+{
+    HANDLE Event = OpenEventW(SYNCHRONIZE, FALSE, L"Global\\LiberNTAdaptiveBrightness");
+
+    if (!Event)
+        return FALSE;
+    CloseHandle(Event);
+    return TRUE;
+}
+
 static VOID
 CheckStructure(const PAGE_ROWS *Rows)
 {
     const BOOL Brightness = QueryBrightness(NULL), Audio = HasOutputDevice(), Battery = HasBattery();
-    INT Order[8], Count = 0, Navigate = -1, Index;
+    INT Order[9], Count = 0, Navigate = -1, Index;
 
     ok(Rows->Count > 0 && !lstrcmpW(Rows->Kind[0], L"Hero"), "The System page does not start with its device card\n");
     Index = FindRow(Rows, L"Display", L"Slider", L"Brightness");
     ok(Brightness ? Index >= 0 : Index < 0, "The Brightness row is %s although the display %s brightness control\n",
        Index >= 0 ? "shown" : "hidden", Brightness ? "has" : "has no");
+    if (Index >= 0)
+        Order[Count++] = Index;
+    Index = FindRow(Rows, L"Display", L"Toggle", L"Change brightness automatically when lighting changes");
+    ok(Brightness && HasLightSensor() ? Index >= 0 : Index < 0, "The adaptive brightness row is %s\n", Index >= 0 ? "shown" : "hidden");
     if (Index >= 0)
         Order[Count++] = Index;
     Index = FindRow(Rows, L"Display", L"Choice", L"Scale");

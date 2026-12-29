@@ -788,6 +788,7 @@ BEGIN
     IDS_ACCESS_TIMEOUT "Désactiver les fonctions d’accessibilité après une période d’inactivité"
     IDS_ACCESS_TIMEOUT_MS "%lu ms"
     IDS_ROTATION_LOCK "Verrouillage de la rotation"
+    IDS_ADAPTIVE_BRIGHTNESS "Modifier la luminosité automatiquement lorsque l’éclairage change"
     IDS_CONTRAST_THEMES "Thèmes de contraste"
     IDS_CONTRAST_THEMES_DESC "Des couleurs distinctes qui rendent le texte et les applications plus faciles à voir"
     IDS_CONTRAST_KEYWORDS "contraste contraste élevé couleurs noir blanc vision accessibilité contrast high contrast colors black white accessibility"

@@ -788,6 +788,7 @@ BEGIN
     IDS_ACCESS_TIMEOUT "إيقاف تشغيل ميزات إمكانية الوصول بعد فترة من عدم النشاط"
     IDS_ACCESS_TIMEOUT_MS "%lu مللي ثانية"
     IDS_ROTATION_LOCK "تأمين الاستدارة"
+    IDS_ADAPTIVE_BRIGHTNESS "تغيير السطوع تلقائيًا عند تغير الإضاءة"
     IDS_CONTRAST_THEMES "سمات التباين"
     IDS_CONTRAST_THEMES_DESC "ألوان مميزة تجعل رؤية النص والتطبيقات أسهل"
     IDS_CONTRAST_KEYWORDS "تباين تباين عالٍ ألوان أسود أبيض رؤية إمكانية الوصول contrast high contrast colors black white vision accessibility"

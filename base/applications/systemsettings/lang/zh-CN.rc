@@ -788,6 +788,7 @@ BEGIN
     IDS_ACCESS_TIMEOUT "在一段时间无操作后关闭辅助功能"
     IDS_ACCESS_TIMEOUT_MS "%lu 毫秒"
     IDS_ROTATION_LOCK "旋转锁定"
+    IDS_ADAPTIVE_BRIGHTNESS "当光线变化时自动更改亮度"
     IDS_CONTRAST_THEMES "对比度主题"
     IDS_CONTRAST_THEMES_DESC "使文本和应用更易于查看的鲜明颜色"
     IDS_CONTRAST_KEYWORDS "对比度 高对比度 颜色 黑色 白色 视觉 辅助功能 contrast high contrast colors black white vision accessibility"
