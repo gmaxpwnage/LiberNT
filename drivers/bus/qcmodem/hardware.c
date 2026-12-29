@@ -427,6 +427,67 @@ QcmFindPlayback(
     return Playback->Memory.Address ? STATUS_SUCCESS : STATUS_INSUFFICIENT_RESOURCES;
 }
 
+/* TODO: take the first bank of the node, once more than the sensors use remote calls */
+static
+NTSTATUS
+QcmFindRemoteCalls(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Channels,
+    _Out_ PQCM_RPC *Result)
+{
+    const VOID *Streams;
+    ULONG64 Stream;
+    ULONG Bank, Length;
+    PQCM_RPC Rpc;
+    NTSTATUS Status;
+
+    *Result = NULL;
+    Bank = QcmFindNamedChild(Tree, QcmFindNamedChild(Tree, Channels, "fastrpc"), "compute-cb@3");
+    if (Bank == FDT_NO_NODE)
+        return STATUS_NOT_FOUND;
+    Streams = FdtGetProperty(&Tree->Fdt, Bank, "iommus", &Length);
+    if (!Streams || !FdtReadCells(Streams, Length, 1, 1, &Stream))
+        return STATUS_DEVICE_CONFIGURATION_ERROR;
+    Status = FdtDriverPassStreams(Tree, Bank);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Rpc = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Rpc), QCM_TAG);
+    if (!Rpc)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Rpc, sizeof(*Rpc));
+    Rpc->AddressBits = (Stream & QCM_AUDIO_STREAM_MASK) << 32;
+    Status = QcmReadSettings(Rpc);
+    if (NT_SUCCESS(Status))
+    {
+        Rpc->Memory.Size = QCM_RPC_MEMORY_SIZE;
+        Rpc->Memory.Address = QcmAllocateShared(QCM_RPC_MEMORY_SIZE, &Rpc->Memory.Physical);
+        if (!Rpc->Memory.Address)
+            Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        QcmRpcFreeFiles(Rpc);
+        ExFreePoolWithTag(Rpc, QCM_TAG);
+        return Status;
+    }
+    *Result = Rpc;
+    return STATUS_SUCCESS;
+}
+
+static
+VOID
+QcmReleaseRemoteCalls(
+    _In_opt_ PQCM_RPC Rpc)
+{
+    if (!Rpc)
+        return;
+    /* The audio processor may still use the memory once it was told about it */
+    if (!Rpc->Attempts)
+        MmFreeContiguousMemorySpecifyCache(Rpc->Memory.Address, Rpc->Memory.Size, MmWriteCombined);
+    QcmRpcFreeFiles(Rpc);
+    ExFreePoolWithTag(Rpc, QCM_TAG);
+}
+
 static
 VOID
 QcmReleaseSound(
@@ -453,6 +514,7 @@ QcmUnmapAudio(
     /* The audio processor may still read what it plays */
     if (Device->Audio->Playback.Memory.Address && Device->Audio->Playback.Step == QcmPlaybackIdle)
         MmFreeContiguousMemorySpecifyCache(Device->Audio->Playback.Memory.Address, Device->Audio->Playback.Memory.Size, MmWriteCombined);
+    QcmReleaseRemoteCalls(Device->Audio->Rpc);
     ExFreePoolWithTag(Device->Audio, QCM_TAG);
     Device->Audio = NULL;
 }
@@ -464,6 +526,7 @@ QcmStartAudio(
 {
     QCM_MEMORY Firmware = { 0 }, Headers = { 0 };
     QCM_PLAYBACK Playback = { { 0 } };
+    PQCM_RPC Rpc = NULL;
     PQCM_LINK Link;
     FDT_DRIVER_TREE Tree;
     ULONG Channels;
@@ -485,6 +548,13 @@ QcmStartAudio(
         Status = QcmFindMemory(&Tree, Tree.Node, TRUE, &Firmware);
     if (NT_SUCCESS(Status) && !NT_SUCCESS(QcmFindPlayback(&Tree, &Playback)))
         DPRINT1("qcmodem: only calls have sound, the audio processor does not reach other samples\n");
+    if (NT_SUCCESS(Status))
+    {
+        NTSTATUS SensorStatus = QcmFindRemoteCalls(&Tree, Channels, &Rpc);
+
+        if (!NT_SUCCESS(SensorStatus))
+            DPRINT1("qcmodem: no sensors: %lx\n", SensorStatus);
+    }
     FdtDriverClose(&Tree);
     if (!NT_SUCCESS(Status))
         return Status;
@@ -499,6 +569,9 @@ QcmStartAudio(
         Link->Playback = Playback;
         Link->Playback.Render = QcmSoundRender;
         Link->Playback.Context = Device;
+        Link->Rpc = Rpc;
+        Link->Sensors.Sample = QcmSensorDeliver;
+        Link->Sensors.Context = Device;
         /* All of these belong to the link of the modem, which stays longer */
         Link->Hardware = Device->Link.Hardware;
         Link->SharedMemory = Device->Link.SharedMemory;
@@ -521,6 +594,7 @@ QcmStartAudio(
             ExFreePoolWithTag(Link, QCM_TAG);
         if (Playback.Memory.Address)
             MmFreeContiguousMemorySpecifyCache(Playback.Memory.Address, Playback.Memory.Size, MmWriteCombined);
+        QcmReleaseRemoteCalls(Rpc);
         return Status;
     }
     Device->Audio = Link;

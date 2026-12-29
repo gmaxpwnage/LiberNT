@@ -207,9 +207,13 @@ QcmPollAudio(
         Call |= Device->Link.Cell.Status.Calls[Index].State != 0;
     Link->Playback.Wanted = Device->SoundOn;
     QcmAudioPoll(Link, Call, Milliseconds);
+    QcmPollSensors(Device, Milliseconds);
     /* What that asked for should not wait until something else happens */
-    if (Link->Channels[QCM_CHANNEL_AUDIO].FirstPacket)
+    if (Link->Channels[QCM_CHANNEL_AUDIO].FirstPacket || Link->Channels[QCM_CHANNEL_ROUTER].FirstPacket ||
+        Link->Channels[QCM_CHANNEL_RPC].FirstPacket)
+    {
         More |= QcmLinkPoll(Link);
+    }
     Device->AudioReady = Link->Channels[QCM_CHANNEL_AUDIO].Remote != 0;
     return More;
 }

@@ -497,8 +497,9 @@ QcmAudioServiceArrived(
     _In_ ULONG Instance,
     _In_ ULONG Port)
 {
-    UNREFERENCED_PARAMETER(Link);
     DPRINT("qcmodem: audio processor: service %lu, instance %lx, port %lx\n", Service, Instance, Port);
+    if (Service == QCM_SERVICE_SENSORS)
+        QcmSensorsArrived(Link, Port);
 }
 
 static
@@ -524,7 +525,7 @@ QcmAudioFailed(
 static const QCM_PEER QcmAudioPeer =
 {
     2, QCM_NODE_AUDIO, 423, 429, 443, 1UL << 24, 1UL << 26, "sleepstate",
-    { { QCM_ROUTER_NAME, QcmRouterReceive }, { "apr_audio_svc", QcmAudioReceive } },
+    { { QCM_ROUTER_NAME, QcmRouterReceive }, { "apr_audio_svc", QcmAudioReceive }, { "fastrpcglink-apps-dsp", QcmRpcReceive } },
     QcmRegistryOffer, QcmAudioServiceArrived, QcmAudioSignals, QcmAudioFailed
 };
 

@@ -43,6 +43,7 @@
 #define QCM_TAG_RESULT              2
 
 #define QCM_SERVICE_ENGINE          49
+#define QCM_SERVICE_SENSORS         400
 
 typedef struct _QCM_LINK QCM_LINK, *PQCM_LINK;
 
@@ -213,9 +214,10 @@ typedef struct _QCM_WIFI_INFO
     CHAR Build[64];
 } QCM_WIFI_INFO, *PQCM_WIFI_INFO;
 
-#define QCM_CHANNEL_COUNT           2
+#define QCM_CHANNEL_COUNT           3
 #define QCM_CHANNEL_ROUTER          0
 #define QCM_CHANNEL_AUDIO           1
+#define QCM_CHANNEL_RPC             2
 #define QCM_ROUTER_NAME             "IPCRTR"
 
 typedef struct _QCM_CHANNEL
@@ -363,6 +365,83 @@ typedef struct _QCM_PLAYBACK
     ULONG Periods;
 } QCM_PLAYBACK, *PQCM_PLAYBACK;
 
+typedef enum _QCM_RPC_STEP
+{
+    QcmRpcIdle,
+    QcmRpcJoin,
+    QcmRpcOpenModule,
+    QcmRpcRegister,
+    QcmRpcListen,
+    QcmRpcRunning,
+    QcmRpcFailed
+} QCM_RPC_STEP;
+
+#define QCM_RPC_BUFFER_SIZE         0x10000
+#define QCM_RPC_MEMORY_SIZE         (0x1000 + 2 * QCM_RPC_BUFFER_SIZE)
+#define QCM_RPC_FILE_COUNT          192
+#define QCM_RPC_FILE_LIMIT          0x40000
+#define QCM_RPC_OPEN_COUNT          16
+
+typedef struct _QCM_RPC_OPENED
+{
+    PQCM_FILE File;
+    ULONG Position;
+} QCM_RPC_OPENED, *PQCM_RPC_OPENED;
+
+/* The sensor programs of the audio processor ask this side for their settings */
+typedef struct _QCM_RPC
+{
+    /* Set by the owner: memory, address bits that name the stream, and the settings */
+    QCM_MEMORY Memory;
+    ULONG64 AddressBits;
+    QCM_FILE Files[QCM_RPC_FILE_COUNT];
+
+    QCM_RPC_STEP Step;
+    ULONG Number;
+    ULONG Attempts;
+    ULONG Since;
+    QCM_RPC_OPENED Opened[QCM_RPC_OPEN_COUNT];
+    CHAR Folder[16];
+    ULONG FolderNext;
+    UCHAR Request[QCM_RPC_BUFFER_SIZE];
+    UCHAR Reply[QCM_RPC_BUFFER_SIZE];
+} QCM_RPC, *PQCM_RPC;
+
+typedef enum _QCM_SENSOR_TYPE
+{
+    QcmSensorAccelerometer,
+    QcmSensorGyroscope,
+    QcmSensorCompass,
+    QcmSensorPressure,
+    QcmSensorLight,
+    QcmSensorProximity,
+    QcmSensorCount
+} QCM_SENSOR_TYPE;
+
+#define QCM_SENSOR_VALUES           8
+
+typedef struct _QCM_SENSOR
+{
+    BOOLEAN Found;
+    ULONG64 Number[2];
+    /* Samples in a second, 0 if off. Wanted is set by the owner, any number but 0 for a sensor that only tells changes. */
+    volatile ULONG Wanted;
+    ULONG Running;
+    ULONG Samples;
+    ULONG Values[QCM_SENSOR_VALUES];
+} QCM_SENSOR, *PQCM_SENSOR;
+
+typedef struct _QCM_SENSORS
+{
+    /* Set by the owner. The values are floating point numbers, see QcmFloatToNumber. */
+    VOID (*Sample)(_In_opt_ PVOID Context, _In_ ULONG Sensor, _In_reads_(Count) const ULONG *Values, _In_ ULONG Count);
+    PVOID Context;
+
+    ULONG LocalPort;
+    ULONG Port;
+    QCM_SENSOR Sensors[QcmSensorCount];
+} QCM_SENSORS, *PQCM_SENSORS;
+
 /* The processor at the other end of a link: its numbers in the shared memory, its doorbell bits, and who handles what it sends */
 typedef struct _QCM_PEER
 {
@@ -431,6 +510,9 @@ struct _QCM_LINK
     QCM_AUDIO Audio;
     QCM_SOUND Sound;
     QCM_PLAYBACK Playback;
+    /* Without this the sensors do not start */
+    PQCM_RPC Rpc;
+    QCM_SENSORS Sensors;
     ULONG Command[(QCM_MESSAGE_MAXIMUM + 16) / sizeof(ULONG)];
 
     /* Router and services */
@@ -582,6 +664,61 @@ QcmLinkQueue(
     _In_ ULONG HeaderLength,
     _In_reads_bytes_(Length) const VOID *Data,
     _In_ ULONG Length);
+
+/* sensors.c */
+
+VOID
+QcmSensorsArrived(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Port);
+
+VOID
+QcmSensorsPoll(
+    _Inout_ PQCM_LINK Link);
+
+ULONG
+QcmNumberToFloat(
+    _In_ ULONG Number);
+
+LONG
+QcmFloatToNumber(
+    _In_ ULONG Float,
+    _In_ ULONG Scale);
+
+/* rpc.c */
+
+VOID
+QcmRpcReceive(
+    _Inout_ PQCM_LINK Link,
+    _In_reads_bytes_(Length) const ULONG *Message,
+    _In_ ULONG Length);
+
+VOID
+QcmRpcPoll(
+    _Inout_ PQCM_LINK Link,
+    _In_ ULONG Milliseconds);
+
+/* The name starts below the folder of the settings, as in "registry/power" */
+NTSTATUS
+QcmRpcAddFile(
+    _Inout_ PQCM_RPC Rpc,
+    _In_z_ PCSTR Name,
+    _In_reads_bytes_(Size) const VOID *Data,
+    _In_ ULONG Size);
+
+VOID
+QcmRpcFreeFiles(
+    _Inout_ PQCM_RPC Rpc);
+
+ULONG
+QcmRpcHandle(
+    _Inout_ PQCM_RPC Rpc,
+    _In_ ULONG Module,
+    _In_ ULONG Scalars,
+    _In_reads_bytes_(Length) PUCHAR Request,
+    _In_ ULONG Length,
+    _Out_writes_bytes_(QCM_RPC_BUFFER_SIZE) PUCHAR Reply,
+    _Out_ PULONG ReplyLength);
 
 /* router.c */
 

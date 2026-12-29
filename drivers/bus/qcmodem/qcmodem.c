@@ -34,6 +34,9 @@ QcmStartDevice(
     Status = IoSetDeviceInterfaceState(&Device->SoundName, TRUE);
     if (!NT_SUCCESS(Status))
         DPRINT1("qcmodem: the sound driver cannot find this device: %lx\n", Status);
+    Status = IoSetDeviceInterfaceState(&Device->SensorName, TRUE);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("qcmodem: the sensor driver cannot find this device: %lx\n", Status);
     if (Device->Link.Cell.Enabled)
     {
         Status = IoSetDeviceInterfaceState(&Device->NetworkName, TRUE);
@@ -56,6 +59,8 @@ QcmStopDevice(
         DPRINT1("qcmodem: the device interface stays enabled\n");
     if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Device->SoundName, FALSE)))
         DPRINT1("qcmodem: the sound interface stays enabled\n");
+    if (!NT_SUCCESS(IoSetDeviceInterfaceState(&Device->SensorName, FALSE)))
+        DPRINT1("qcmodem: the sensor interface stays enabled\n");
     if (Device->Link.Cell.Enabled && !NT_SUCCESS(IoSetDeviceInterfaceState(&Device->NetworkName, FALSE)))
         DPRINT1("qcmodem: the network interface stays enabled\n");
     QcmCellSetLink(Device, FALSE);
@@ -96,6 +101,18 @@ QcmQueryInterface(
         if (!Device->Thread)
             return STATUS_DEVICE_NOT_READY;
         QcmFillSoundInterface(Device, (PQCAUDIO_PLAYBACK_INTERFACE)Interface);
+        return STATUS_SUCCESS;
+    }
+    if (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCSENSOR_SOURCE))
+    {
+        if (Stack->Parameters.QueryInterface.Version != QCSENSOR_SOURCE_VERSION ||
+            Stack->Parameters.QueryInterface.Size < sizeof(QCSENSOR_SOURCE_INTERFACE))
+        {
+            return STATUS_INVALID_PARAMETER;
+        }
+        if (!Device->Thread)
+            return STATUS_DEVICE_NOT_READY;
+        QcmFillSensorInterface(Device, (PQCSENSOR_SOURCE_INTERFACE)Interface);
         return STATUS_SUCCESS;
     }
     if (Stack->Parameters.QueryInterface.Version != QCWLAN_FIRMWARE_VERSION ||
@@ -142,7 +159,8 @@ QcmPnp(
         case IRP_MN_QUERY_INTERFACE:
             if (IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCWLAN_FIRMWARE) ||
                 IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCCELL_NETWORK) ||
-                IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCAUDIO_PLAYBACK))
+                IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCAUDIO_PLAYBACK) ||
+                IsEqualGUID(Stack->Parameters.QueryInterface.InterfaceType, &GUID_QCSENSOR_SOURCE))
             {
                 return QcmCompleteRequest(Irp, QcmQueryInterface(Device, Stack));
             }
@@ -172,6 +190,7 @@ QcmPnp(
             RtlFreeUnicodeString(&Device->InterfaceName);
             RtlFreeUnicodeString(&Device->NetworkName);
             RtlFreeUnicodeString(&Device->SoundName);
+            RtlFreeUnicodeString(&Device->SensorName);
             Irp->IoStatus.Status = STATUS_SUCCESS;
             IoSkipCurrentIrpStackLocation(Irp);
             Status = IoCallDriver(Device->Lower, Irp);
@@ -270,6 +289,7 @@ QcmAddDevice(
     KeInitializeEvent(&Device->WorkEvent, SynchronizationEvent, FALSE);
     KeInitializeMutex(&Device->ClientLock, 0);
     KeInitializeMutex(&Device->SoundLock, 0);
+    KeInitializeMutex(&Device->SensorLock, 0);
     InitializeListHead(&Device->Files);
     QcmCellInitialize(Device);
     Status = IoRegisterDeviceInterface(Pdo, &GUID_QCWLAN_FIRMWARE, NULL, &Device->InterfaceName);
@@ -277,10 +297,13 @@ QcmAddDevice(
         Status = IoRegisterDeviceInterface(Pdo, &GUID_QCCELL_NETWORK, NULL, &Device->NetworkName);
     if (NT_SUCCESS(Status))
         Status = IoRegisterDeviceInterface(Pdo, &GUID_QCAUDIO_PLAYBACK, NULL, &Device->SoundName);
+    if (NT_SUCCESS(Status))
+        Status = IoRegisterDeviceInterface(Pdo, &GUID_QCSENSOR_SOURCE, NULL, &Device->SensorName);
     if (!NT_SUCCESS(Status))
     {
         RtlFreeUnicodeString(&Device->InterfaceName);
         RtlFreeUnicodeString(&Device->NetworkName);
+        RtlFreeUnicodeString(&Device->SoundName);
         IoDeleteDevice(Fdo);
         return Status;
     }
@@ -290,6 +313,7 @@ QcmAddDevice(
         RtlFreeUnicodeString(&Device->InterfaceName);
         RtlFreeUnicodeString(&Device->NetworkName);
         RtlFreeUnicodeString(&Device->SoundName);
+        RtlFreeUnicodeString(&Device->SensorName);
         IoDeleteDevice(Fdo);
         return STATUS_NO_SUCH_DEVICE;
     }

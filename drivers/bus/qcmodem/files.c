@@ -8,6 +8,9 @@
 #include "qcmodem.h"
 
 #define QCM_FILE_FOLDER             "\\SystemRoot\\System32\\drivers\\qcom\\modem\\"
+#define QCM_SETTINGS_FOLDER         "\\SystemRoot\\System32\\drivers\\qcom\\sensors\\"
+#define QCM_SETTINGS_REGISTRY       "registry"
+#define QCM_FOLDER_LENGTH           64
 #define QCM_FILE_LIMIT              0x4000000
 #define QCM_FILE_PIECE              0x100000
 
@@ -29,11 +32,12 @@ QcmIsPlainName(
 static
 NTSTATUS
 QcmOpenFile(
+    _In_z_ PCSTR Folder,
     _In_z_ PCSTR Name,
     _Out_ PHANDLE File,
     _Out_ PULONG Size)
 {
-    CHAR Path[sizeof(QCM_FILE_FOLDER) + QCM_NAME_LENGTH];
+    CHAR Path[QCM_FOLDER_LENGTH + QCM_NAME_LENGTH];
     FILE_STANDARD_INFORMATION Information;
     OBJECT_ATTRIBUTES Attributes;
     IO_STATUS_BLOCK IoStatus;
@@ -46,7 +50,8 @@ QcmOpenFile(
     *Size = 0;
     if (!QcmIsPlainName(Name))
         return STATUS_OBJECT_NAME_INVALID;
-    strcpy(Path, QCM_FILE_FOLDER);
+    ASSERT(strlen(Folder) < QCM_FOLDER_LENGTH);
+    strcpy(Path, Folder);
     strcat(Path, Name);
     RtlInitAnsiString(&Ansi, Path);
     Status = RtlAnsiStringToUnicodeString(&Unicode, &Ansi, TRUE);
@@ -101,7 +106,7 @@ QcmLoadFile(
 
     UNREFERENCED_PARAMETER(Link);
     *Size = 0;
-    Status = QcmOpenFile(Name, &File, &FileSize);
+    Status = QcmOpenFile(QCM_FILE_FOLDER, Name, &File, &FileSize);
     if (!NT_SUCCESS(Status))
     {
         DPRINT1("qcmodem: %s cannot be opened: %lx\n", Name, Status);
@@ -147,7 +152,7 @@ QcmCacheFile(
         if (!_stricmp(Cached->Name, Name))
             return Cached;
     }
-    Status = QcmOpenFile(Name, &File, &Size);
+    Status = QcmOpenFile(QCM_FILE_FOLDER, Name, &File, &Size);
     if (!NT_SUCCESS(Status))
     {
         DPRINT("qcmodem: no file %s: %lx\n", Name, Status);
@@ -222,4 +227,113 @@ QcmFreeFiles(
 {
     while (!IsListEmpty(&Device->Files))
         ExFreePoolWithTag(CONTAINING_RECORD(RemoveHeadList(&Device->Files), QCM_CACHED_FILE, Entry), QCM_TAG);
+}
+
+static
+NTSTATUS
+QcmReadSetting(
+    _Inout_ PQCM_RPC Rpc,
+    _In_z_ PCSTR Folder,
+    _In_z_ PCSTR Prefix,
+    _In_z_ PCSTR Name)
+{
+    CHAR FullName[QCM_NAME_LENGTH];
+    PUCHAR Data = NULL;
+    NTSTATUS Status;
+    HANDLE File;
+    ULONG Size;
+
+    if (strlen(Prefix) + strlen(Name) >= sizeof(FullName))
+        return STATUS_NAME_TOO_LONG;
+    strcpy(FullName, Prefix);
+    strcat(FullName, Name);
+    Status = QcmOpenFile(Folder, Name, &File, &Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    if (Size > QCM_RPC_FILE_LIMIT)
+        Status = STATUS_FILE_TOO_LARGE;
+    else
+        Data = ExAllocatePoolWithTag(PagedPool, Size + 1, QCM_TAG);
+    if (Data)
+    {
+        if (Size)
+            Status = QcmReadPiece(File, Data, Size);
+        if (NT_SUCCESS(Status))
+            Status = QcmRpcAddFile(Rpc, FullName, Data, Size);
+        ExFreePoolWithTag(Data, QCM_TAG);
+    }
+    else if (NT_SUCCESS(Status))
+    {
+        Status = STATUS_INSUFFICIENT_RESOURCES;
+    }
+    ZwClose(File);
+    return Status;
+}
+
+static
+NTSTATUS
+QcmReadSettingsFolder(
+    _Inout_ PQCM_RPC Rpc,
+    _In_z_ PCSTR Folder,
+    _In_z_ PCSTR Prefix)
+{
+    union
+    {
+        FILE_DIRECTORY_INFORMATION Entry;
+        UCHAR Space[FIELD_OFFSET(FILE_DIRECTORY_INFORMATION, FileName) + QCM_NAME_LENGTH * sizeof(WCHAR)];
+    } Buffer;
+    OBJECT_ATTRIBUTES Attributes;
+    IO_STATUS_BLOCK IoStatus;
+    UNICODE_STRING Unicode;
+    ANSI_STRING Ansi;
+    CHAR Name[QCM_NAME_LENGTH];
+    NTSTATUS Status, FileStatus;
+    HANDLE Directory;
+    ULONG Length;
+
+    RtlInitAnsiString(&Ansi, Folder);
+    Status = RtlAnsiStringToUnicodeString(&Unicode, &Ansi, TRUE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    InitializeObjectAttributes(&Attributes, &Unicode, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+    Status = ZwOpenFile(&Directory, FILE_LIST_DIRECTORY | SYNCHRONIZE, &Attributes, &IoStatus, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                        FILE_SYNCHRONOUS_IO_NONALERT | FILE_DIRECTORY_FILE);
+    RtlFreeUnicodeString(&Unicode);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    for (;;)
+    {
+        Status = ZwQueryDirectoryFile(Directory, NULL, NULL, NULL, &IoStatus, &Buffer, sizeof(Buffer), FileDirectoryInformation, TRUE, NULL, FALSE);
+        /* A name that does not fit is not one of the settings */
+        if (Status == STATUS_BUFFER_OVERFLOW)
+            continue;
+        if (!NT_SUCCESS(Status))
+            break;
+        if (Buffer.Entry.FileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+            continue;
+        FileStatus = RtlUnicodeToMultiByteN(Name, sizeof(Name) - 1, &Length, Buffer.Entry.FileName, Buffer.Entry.FileNameLength);
+        if (NT_SUCCESS(FileStatus))
+        {
+            Name[Length] = 0;
+            FileStatus = QcmReadSetting(Rpc, Folder, Prefix, Name);
+        }
+        if (!NT_SUCCESS(FileStatus))
+            DPRINT1("qcmodem: a sensor setting cannot be read: %lx\n", FileStatus);
+    }
+    ZwClose(Directory);
+    return Status == STATUS_NO_MORE_FILES ? STATUS_SUCCESS : Status;
+}
+
+/* TODO: keep what the sensor programs write, which is how they remember what they learned about the compass */
+NTSTATUS
+QcmReadSettings(
+    _Inout_ PQCM_RPC Rpc)
+{
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    Status = QcmReadSettingsFolder(Rpc, QCM_SETTINGS_FOLDER, "");
+    if (NT_SUCCESS(Status))
+        Status = QcmReadSettingsFolder(Rpc, QCM_SETTINGS_FOLDER QCM_SETTINGS_REGISTRY "\\", QCM_SETTINGS_REGISTRY "/");
+    return Status;
 }

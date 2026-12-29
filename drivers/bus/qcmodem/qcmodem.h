@@ -14,6 +14,7 @@
 #include <libernt/drivers/qcwlanfw.h>
 #include <libernt/drivers/qccellnet.h>
 #include <libernt/drivers/qcaudio.h>
+#include <libernt/drivers/qcsensor.h>
 #include "modem.h"
 #define NDEBUG
 #include <debug.h>
@@ -48,6 +49,7 @@ typedef struct _QCM_DEVICE
     UNICODE_STRING InterfaceName;
     UNICODE_STRING NetworkName;
     UNICODE_STRING SoundName;
+    UNICODE_STRING SensorName;
 
     ULONG InterruptLine[QCM_INTERRUPT_COUNT];
     BOOLEAN InterruptEdge[QCM_INTERRUPT_COUNT];
@@ -91,6 +93,12 @@ typedef struct _QCM_DEVICE
     PQCAUDIO_RENDER_ROUTINE SoundRoutine;
     PVOID SoundContext;
     volatile BOOLEAN SoundOn;
+
+    /* The sensor driver. The lock is held while its routine runs. */
+    KMUTEX SensorLock;
+    PQCSENSOR_SAMPLE_ROUTINE SensorRoutine;
+    PVOID SensorContext;
+    volatile ULONG SensorRates[QcSensorCount];
 
     /* What user mode sees of the cellular radio */
     KSPIN_LOCK CellLock;
@@ -150,6 +158,11 @@ VOID
 QcmFreeFiles(
     _Inout_ PQCM_DEVICE Device);
 
+/* Without its settings the audio processor does not start the sensors */
+NTSTATUS
+QcmReadSettings(
+    _Inout_ PQCM_RPC Rpc);
+
 /* thread.c */
 
 NTSTATUS
@@ -187,6 +200,25 @@ VOID
 QcmFillSoundInterface(
     _In_ PQCM_DEVICE Device,
     _Out_ PQCAUDIO_PLAYBACK_INTERFACE Interface);
+
+/* sensorio.c */
+
+VOID
+QcmSensorDeliver(
+    _In_ PVOID Context,
+    _In_ ULONG Sensor,
+    _In_reads_(Count) const ULONG *Values,
+    _In_ ULONG Count);
+
+VOID
+QcmPollSensors(
+    _Inout_ PQCM_DEVICE Device,
+    _In_ ULONG Milliseconds);
+
+VOID
+QcmFillSensorInterface(
+    _In_ PQCM_DEVICE Device,
+    _Out_ PQCSENSOR_SOURCE_INTERFACE Interface);
 
 /* cellio.c */
 
