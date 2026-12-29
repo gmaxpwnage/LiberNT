@@ -36,6 +36,7 @@ TODO:
 
 #include "precomp.h"
 #include "backgroundicons.h"
+#include "iconcells.h"
 #include <libernt/lnttheme.h>
 #include "prop.h"
 
@@ -485,6 +486,8 @@ private:
     void SetExactItemPosition(INT nItem, POINT *ppt);
     void MoveItemToFreeSlot(INT nItem, const POINT *desired = NULL);
     UINT GetListWorkAreas(RECT *prcAreas);
+    BOOL IsItemInAreas(INT nItem, const RECT *prcAreas, UINT nAreas);
+    SIZE GetIconCell();
     void PlaceItemsInWorkAreas();
     HRESULT LoadItemPositions(IStream *pStream);
     HRESULT SaveItemPositions(IStream *pStream);
@@ -3045,16 +3048,34 @@ UINT CDefView::GetListWorkAreas(RECT *prcAreas)
     return nAreas;
 }
 
-static BOOL PointInWorkAreas(const RECT *prcAreas, UINT nAreas, POINT pt)
+/* A folder window scrolls, so an icon that is only partly visible can stay there */
+BOOL CDefView::IsItemInAreas(INT nItem, const RECT *prcAreas, UINT nAreas)
 {
-    if (!nAreas)
+    POINT pt;
+    RECT rcBounds;
+
+    if (!m_ListView.GetItemPosition(nItem, &pt))
         return TRUE;
-    for (UINT i = 0; i < nAreas; ++i)
+    if (!IsDesktop())
     {
-        if (PtInRect(&prcAreas[i], pt))
-            return TRUE;
+        for (UINT i = 0; i < nAreas; ++i)
+        {
+            if (PtInRect(&prcAreas[i], pt))
+                return TRUE;
+        }
+        return FALSE;
     }
-    return FALSE;
+    if (!ListView_GetItemRect(m_ListView, nItem, &rcBounds, LVIR_BOUNDS))
+        return TRUE;
+    const POINT corner = { rcBounds.left, rcBounds.top };
+    return IconCellFits(prcAreas, nAreas, corner, GetIconCell());
+}
+
+SIZE CDefView::GetIconCell()
+{
+    const DWORD spacing = ListView_GetItemSpacing(m_ListView, m_FolderSettings.ViewMode == FVM_SMALLICON);
+    const SIZE cell = { LOWORD(spacing), HIWORD(spacing) };
+    return cell;
 }
 
 void CDefView::PlaceItemsInWorkAreas()
@@ -3068,8 +3089,7 @@ void CDefView::PlaceItemsInWorkAreas()
         return;
     for (INT i = 0; i < m_ListView.GetItemCount(); ++i)
     {
-        POINT pt;
-        if (m_ListView.GetItemPosition(i, &pt) && !PointInWorkAreas(rcAreas, nAreas, pt))
+        if (!IsItemInAreas(i, rcAreas, nAreas))
             MoveItemToFreeSlot(i);
     }
 }
@@ -3082,9 +3102,11 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
         return;
 
     const INT nCount = m_ListView.GetItemCount();
-    RECT rcIcon, rcClient;
+    const SIZE cell = GetIconCell();
+    RECT rcBounds, rcClient;
     POINT ptItem, ptOrigin;
-    if (!ListView_GetItemRect(m_ListView, nItem, &rcIcon, LVIR_ICON) ||
+    if (cell.cx <= 0 || cell.cy <= 0 ||
+        !ListView_GetItemRect(m_ListView, nItem, &rcBounds, LVIR_BOUNDS) ||
         !ListView_GetItemPosition(m_ListView, nItem, &ptItem) ||
         !ListView_GetOrigin(m_ListView, &ptOrigin) ||
         !m_ListView.GetClientRect(&rcClient))
@@ -3092,33 +3114,20 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
         return;
     }
 
-    const INT dx = rcIcon.left - ptItem.x, dy = rcIcon.top - ptItem.y;
-    const INT cxIcon = rcIcon.right - rcIcon.left, cyIcon = rcIcon.bottom - rcIcon.top;
     auto IsFree = [&](POINT pt) -> BOOL
     {
-        RECT rcSlot = { pt.x + dx, pt.y + dy, pt.x + dx + cxIcon, pt.y + dy + cyIcon };
         for (INT i = 0; i < nCount; ++i)
         {
-            RECT rcOther, rcHit;
-            if (i != nItem && ListView_GetItemRect(m_ListView, i, &rcOther, LVIR_ICON) &&
-                IntersectRect(&rcHit, &rcSlot, &rcOther))
-            {
+            POINT ptOther;
+            if (i != nItem && ListView_GetItemPosition(m_ListView, i, &ptOther) && IconCellsOverlap(pt, ptOther, cell))
                 return FALSE;
-            }
         }
         return TRUE;
     };
 
     RECT rcAreas[LV_MAX_WORKAREAS];
     UINT nAreas = GetListWorkAreas(rcAreas);
-    if (!desired && IsFree(ptItem) && PointInWorkAreas(nAreas ? rcAreas : &rcClient, nAreas ? nAreas : 1, ptItem))
-        return;
-
-    RECT rcBounds;
-    if (!ListView_GetItemRect(m_ListView, nItem, &rcBounds, LVIR_BOUNDS))
-        return;
-    const INT cx = rcBounds.right - rcBounds.left, cy = rcBounds.bottom - rcBounds.top;
-    if (cx <= 0 || cy <= 0)
+    if (!desired && IsFree(ptItem) && IsItemInAreas(nItem, nAreas ? rcAreas : &rcClient, nAreas ? nAreas : 1))
         return;
 
     if (desired)
@@ -3145,17 +3154,15 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
             }
         }
 
-        const DWORD spacing = ListView_GetItemSpacing(m_ListView, m_FolderSettings.ViewMode == FVM_SMALLICON);
-        const INT stepX = max(cx, (INT)LOWORD(spacing)), stepY = max(cy, (INT)HIWORD(spacing));
         POINT nearest = {};
         double bestDistance = 0;
         BOOL found = FALSE;
         for (UINT i = 0; i < nAreas; ++i)
         {
             const RECT &area = rcAreas[i];
-            for (LONG y = area.top; y <= area.bottom - cy; y += stepY)
+            for (LONG y = area.top; y <= area.bottom - cell.cy; y += cell.cy)
             {
-                for (LONG x = area.left; x <= area.right - cx; x += stepX)
+                for (LONG x = area.left; x <= area.right - cell.cx; x += cell.cx)
                 {
                     POINT slot = {x + ptItem.x - rcBounds.left, y + ptItem.y - rcBounds.top};
                     const double deltaX = (double)slot.x - desired->x;
@@ -3177,20 +3184,15 @@ void CDefView::MoveItemToFreeSlot(INT nItem, const POINT *desired)
 
     const RECT rcLayout = nAreas ? rcAreas[0] : rcClient;
     const BOOL bAlignLeft = (m_ListView.GetStyle() & LVS_ALIGNMASK) == LVS_ALIGNLEFT;
-    const INT nLines = max(1, bAlignLeft ? (INT)((rcLayout.bottom - rcLayout.top) / cy)
-                                         : (INT)((rcLayout.right - rcLayout.left) / cx));
-    for (INT nSlot = 0; nSlot <= nCount + nLines; ++nSlot)
+    const POINT offset = { ptItem.x - rcBounds.left - ptOrigin.x, ptItem.y - rcBounds.top - ptOrigin.y };
+    POINT pt = FindFreeIconCell(rcLayout, cell, bAlignLeft, !IsDesktop(), nCount, [&](POINT corner) -> BOOL
     {
-        const INT nMajor = nSlot / nLines, nMinor = nSlot % nLines;
-        POINT pt;
-        pt.x = rcLayout.left + (bAlignLeft ? nMajor : nMinor) * cx + (ptItem.x - rcBounds.left) - ptOrigin.x;
-        pt.y = rcLayout.top + (bAlignLeft ? nMinor : nMajor) * cy + (ptItem.y - rcBounds.top) - ptOrigin.y;
-        if (IsFree(pt))
-        {
-            m_ListView.SetItemPosition(nItem, &pt);
-            return;
-        }
-    }
+        const POINT position = { corner.x + offset.x, corner.y + offset.y };
+        return IsFree(position);
+    });
+    pt.x += offset.x;
+    pt.y += offset.y;
+    m_ListView.SetItemPosition(nItem, &pt);
 }
 
 HRESULT CDefView::LoadItemPositions(IStream *pStream)

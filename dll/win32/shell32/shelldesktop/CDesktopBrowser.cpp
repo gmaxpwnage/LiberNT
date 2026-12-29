@@ -51,6 +51,7 @@ typedef struct _DESKTOP_WORK_AREAS
 {
     RECT Areas[LV_MAX_WORKAREAS];
     WCHAR Devices[LV_MAX_WORKAREAS][CCHDEVICENAME];
+    SIZE Sizes[LV_MAX_WORKAREAS];
     UINT Count;
 } DESKTOP_WORK_AREAS;
 
@@ -61,10 +62,11 @@ typedef struct _DESKTOP_ICON
     POINT Placed;
 } DESKTOP_ICON;
 
-/* Where the icons were while a set of monitors was connected */
+/* Where the icons were while a set of monitors was connected and had these sizes */
 typedef struct _DESKTOP_ICON_LAYOUT
 {
     DESKTOP_WORK_AREAS Monitors;
+    DWORD Spacing;
     CSimpleArray<DESKTOP_ICON> Icons;
 } DESKTOP_ICON_LAYOUT;
 
@@ -102,7 +104,7 @@ private:
     void _SwapParents(HWND hwndFrom, HWND hwndTo);
     void _Raise(BOOL bRaise);
     static LRESULT CALLBACK s_RaisedWndProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam);
-    DESKTOP_ICON_LAYOUT *_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors);
+    DESKTOP_ICON_LAYOUT *_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors, DWORD dwSpacing);
     void _SaveIconLayout(HWND hwndListView);
     void _ForgetMovedIcons(HWND hwndListView);
     void _NoteIconPlaces(HWND hwndListView);
@@ -425,9 +427,12 @@ static BOOL CALLBACK CollectWorkArea(HMONITOR hMonitor, HDC hdcMonitor, LPRECT l
     {
         MoveMemory(&pAreas->Areas[1], &pAreas->Areas[0], pAreas->Count * sizeof(pAreas->Areas[0]));
         MoveMemory(&pAreas->Devices[1], &pAreas->Devices[0], pAreas->Count * sizeof(pAreas->Devices[0]));
+        MoveMemory(&pAreas->Sizes[1], &pAreas->Sizes[0], pAreas->Count * sizeof(pAreas->Sizes[0]));
         iArea = 0;
     }
     pAreas->Areas[iArea] = MonitorInfo.rcWork;
+    pAreas->Sizes[iArea].cx = MonitorInfo.rcMonitor.right - MonitorInfo.rcMonitor.left;
+    pAreas->Sizes[iArea].cy = MonitorInfo.rcMonitor.bottom - MonitorInfo.rcMonitor.top;
     lstrcpynW(pAreas->Devices[iArea], MonitorInfo.szDevice, _countof(pAreas->Devices[iArea]));
     pAreas->Count++;
     return TRUE;
@@ -453,14 +458,44 @@ static BOOL SameMonitors(const DESKTOP_WORK_AREAS *pFirst, const DESKTOP_WORK_AR
     return TRUE;
 }
 
+static BOOL SameSizes(const DESKTOP_WORK_AREAS *pFirst, const DESKTOP_WORK_AREAS *pSecond)
+{
+    for (UINT i = 0; i < pFirst->Count; i++)
+    {
+        const UINT iSecond = FindMonitor(pSecond, pFirst->Devices[i]);
+
+        if (iSecond == pSecond->Count || pFirst->Sizes[i].cx != pSecond->Sizes[iSecond].cx ||
+            pFirst->Sizes[i].cy != pSecond->Sizes[iSecond].cy)
+        {
+            return FALSE;
+        }
+    }
+    return TRUE;
+}
+
+/* Icons can show the same name, each of them has its own entry */
 static INT FindIcon(const CSimpleArray<DESKTOP_ICON> &Icons, HWND hwndListView, INT iItem)
 {
-    WCHAR szName[MAX_PATH] = L"";
+    WCHAR szName[MAX_PATH] = L"", szOther[MAX_PATH];
+    INT nBefore = -1;
 
     ListView_GetItemText(hwndListView, iItem, 0, szName, _countof(szName));
     for (INT i = 0; i < Icons.GetSize(); i++)
     {
-        if (lstrcmpW(Icons[i].Name, szName) == 0)
+        if (lstrcmpW(Icons[i].Name, szName) != 0)
+            continue;
+        if (nBefore < 0)
+        {
+            nBefore = 0;
+            for (INT j = 0; j < iItem; j++)
+            {
+                szOther[0] = UNICODE_NULL;
+                ListView_GetItemText(hwndListView, j, 0, szOther, _countof(szOther));
+                if (lstrcmpW(szOther, szName) == 0)
+                    nBefore++;
+            }
+        }
+        if (nBefore-- == 0)
             return i;
     }
     return -1;
@@ -488,11 +523,13 @@ static POINT PlaceFromLayout(const DESKTOP_ICON_LAYOUT *pLayout, POINT pt, const
     return pt;
 }
 
-DESKTOP_ICON_LAYOUT *CDesktopBrowser::_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors)
+DESKTOP_ICON_LAYOUT *CDesktopBrowser::_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors, DWORD dwSpacing)
 {
     for (INT i = 0; i < m_IconLayouts.GetSize(); i++)
     {
-        if (SameMonitors(&m_IconLayouts[i]->Monitors, pMonitors))
+        const DESKTOP_WORK_AREAS *pSaved = &m_IconLayouts[i]->Monitors;
+
+        if (m_IconLayouts[i]->Spacing == dwSpacing && SameMonitors(pSaved, pMonitors) && SameSizes(pSaved, pMonitors))
             return m_IconLayouts[i];
     }
     return NULL;
@@ -500,7 +537,8 @@ DESKTOP_ICON_LAYOUT *CDesktopBrowser::_FindIconLayout(const DESKTOP_WORK_AREAS *
 
 void CDesktopBrowser::_SaveIconLayout(HWND hwndListView)
 {
-    DESKTOP_ICON_LAYOUT *pLayout = _FindIconLayout(&m_WorkAreas);
+    const DWORD dwSpacing = ListView_GetItemSpacing(hwndListView, FALSE);
+    DESKTOP_ICON_LAYOUT *pLayout = _FindIconLayout(&m_WorkAreas, dwSpacing);
     const INT nCount = ListView_GetItemCount(hwndListView);
 
     if (!pLayout)
@@ -515,6 +553,7 @@ void CDesktopBrowser::_SaveIconLayout(HWND hwndListView)
         }
     }
     pLayout->Monitors = m_WorkAreas;
+    pLayout->Spacing = dwSpacing;
     pLayout->Icons.RemoveAll();
     for (INT i = 0; i < nCount; i++)
     {
@@ -529,7 +568,7 @@ void CDesktopBrowser::_SaveIconLayout(HWND hwndListView)
     }
 }
 
-/* An icon the user moved while a monitor was away stays where the user put it */
+/* An icon the user moved while a monitor was away or turned stays where the user put it */
 void CDesktopBrowser::_ForgetMovedIcons(HWND hwndListView)
 {
     const INT nCount = ListView_GetItemCount(hwndListView);
@@ -571,7 +610,7 @@ void CDesktopBrowser::_NoteIconPlaces(HWND hwndListView)
 }
 
 /* Icons stay on their monitor, those of the main display follow it when it changes, and those of a monitor that
- * left go to the main display until it returns */
+ * left go to the main display until it returns. Icons return to their places when a display gets its size back. */
 void CDesktopBrowser::_MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pNew)
 {
     const INT nCount = ListView_GetItemCount(hwndListView);
@@ -584,10 +623,16 @@ void CDesktopBrowser::_MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pN
         ListView_Arrange(hwndListView, LVA_DEFAULT);
         return;
     }
-    if (!bSameMonitors)
+    if (!bSameMonitors || !SameSizes(&m_WorkAreas, pNew))
     {
         _SaveIconLayout(hwndListView);
-        pLayout = _FindIconLayout(pNew);
+        pLayout = _FindIconLayout(pNew, ListView_GetItemSpacing(hwndListView, FALSE));
+        /* Monitors that return with another size still get their icons back */
+        for (INT i = 0; !pLayout && !bSameMonitors && i < m_IconLayouts.GetSize(); i++)
+        {
+            if (SameMonitors(&m_IconLayouts[i]->Monitors, pNew))
+                pLayout = m_IconLayouts[i];
+        }
     }
     for (INT iPass = 0; iPass < 2; iPass++)
     {
@@ -602,9 +647,11 @@ void CDesktopBrowser::_MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pN
             for (iOld = 0; iOld < m_WorkAreas.Count && !PtInRect(&m_WorkAreas.Areas[iOld], pt); iOld++);
             if (iOld == m_WorkAreas.Count)
                 iOld = 0;
+            const INT iIcon = pLayout ? FindIcon(pLayout->Icons, hwndListView, i) : -1;
             if (bSameMonitors)
             {
                 iOld = 0;
+                bLeft = pLayout && iIcon < 0;
             }
             else
             {
@@ -617,7 +664,6 @@ void CDesktopBrowser::_MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pN
                 continue;
             pt.x += pNew->Areas[iNew].left - m_WorkAreas.Areas[iOld].left;
             pt.y += pNew->Areas[iNew].top - m_WorkAreas.Areas[iOld].top;
-            const INT iIcon = pLayout ? FindIcon(pLayout->Icons, hwndListView, i) : -1;
             if (iIcon >= 0)
                 pt = PlaceFromLayout(pLayout, pLayout->Icons[iIcon].Place, pNew);
             for (INT j = 0; bLeft && iIcon < 0 && j < Taken.GetSize(); j++)
@@ -1657,6 +1703,13 @@ LRESULT CDesktopBrowser::OnSettingChange(UINT uMsg, WPARAM wParam, LPARAM lParam
     {
         /* Forward the message */
         ::SendMessageW(m_hWndShellView, uMsg, wParam, lParam);
+        if (uMsg == WM_SETTINGCHANGE && wParam == SPI_SETWORKAREA)
+        {
+            HWND hwndListView = FindWindowExW(m_hWndShellView, NULL, WC_LISTVIEW, NULL);
+
+            if (hwndListView)
+                _NoteIconPlaces(hwndListView);
+        }
     }
 
     return 0;
