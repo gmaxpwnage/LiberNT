@@ -1314,4 +1314,7 @@ wmainCRTStartup (
 
     /* And call into ADVAPI32 to get our services going */
     StartServiceCtrlDispatcherW(pServiceTable);
+
+    /* The services have stopped, but threads such as those of RPC still run */
+    ExitProcess(0);
 }
