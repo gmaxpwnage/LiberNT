@@ -15,6 +15,7 @@
 #include <libernt/drivers/qcomspmi.h>
 #include "camera.h"
 #include "convert.h"
+#include "autofocus.h"
 #define NDEBUG
 #include <debug.h>
 
@@ -40,6 +41,30 @@ typedef struct _CAM_BUFFER
     PMDL Mdl;
 } CAM_BUFFER, *PCAM_BUFFER;
 
+/* What one client asked for, in the context of its filter */
+typedef struct _CAM_TORCH
+{
+    ULONGLONG Mode;
+    UCHAR Percent;
+} CAM_TORCH, *PCAM_TORCH;
+
+/* The controls that tell a program when they are done */
+typedef enum _CAM_FOCUS_CONTROL
+{
+    CamFocusByMode = 0,
+    CamFocusByRegion,
+    CamFocusControlCount
+} CAM_FOCUS_CONTROL;
+
+typedef struct _CAM_FOCUS_ORDER
+{
+    /* KSCAMERA_EXTENDEDPROP_FOCUS_* and KSCAMERA_EXTENDEDPROP_VIDEOPROCFLAG_* */
+    ULONGLONG Mode;
+    BOOLEAN HasRegion;
+    KSCAMERA_EXTENDEDPROP_ROI_INFO Region;
+    CAM_FOCUS Focus;
+} CAM_FOCUS_ORDER, *PCAM_FOCUS_ORDER;
+
 typedef struct _CAM_CAMERA
 {
     PCAM_DEVICE Device;
@@ -48,6 +73,7 @@ typedef struct _CAM_CAMERA
     PKSFILTERFACTORY Factory;
     PKSFILTER_DESCRIPTOR Filter;
     BOOLEAN Found;
+    BOOLEAN HasLens;
 
     CM_PARTIAL_RESOURCE_DESCRIPTOR Line;
     PKINTERRUPT Interrupt;
@@ -56,6 +82,7 @@ typedef struct _CAM_CAMERA
     PKTHREAD Thread;
     volatile LONG StopThread;
     volatile LONG NewExposure;
+    volatile LONG NewFocus;
 
     /* The device mutex of the streaming library protects these */
     PKSPIN Pin;
@@ -75,6 +102,26 @@ typedef struct _CAM_CAMERA
     PUCHAR Picture;
     CAM_CONTROL Control;
     CAM_BUFFER Buffers[CAM_BUFFER_COUNT];
+
+    /* Protects the members up to LensRuns. The order stays from one stream to the next. */
+    FAST_MUTEX FocusLock;
+    CAM_FOCUS_ORDER Order;
+    /* What a cancelled order returns to */
+    CAM_FOCUS_ORDER LastOrder;
+    /* The filter that waits for an order to end, and the one whose order counts */
+    PKSFILTER FocusUser;
+    PKSFILTER FocusOwner;
+    CAM_FOCUS_CONTROL FocusControl;
+    NTSTATUS FocusResults[CamFocusControlCount];
+    /* Changes only under the lock of the device as well */
+    BOOLEAN LensRuns;
+
+    /* Protects the members below and the torch of every filter */
+    KMUTEX TorchLock;
+    PFILE_OBJECT FlashFile;
+    PDEVICE_OBJECT FlashDevice;
+    /* The filter whose stream runs */
+    PKSFILTER FlashUser;
 
     /* The interrupt lock protects these */
     ULONG Current;
@@ -117,3 +164,23 @@ VOID CamDrawFrame(_Inout_ PCAM_CAMERA Camera, _In_ ULONG Buffer, _Out_ PUCHAR Pi
 
 /* stream.c */
 NTSTATUS CamBuildFilter(_Inout_ PCAM_CAMERA Camera);
+PVOID CamAllocateInBag(_In_ KSOBJECT_BAG Bag, _In_ SIZE_T Size);
+
+/* focus.c */
+#define CAM_FOCUS_ITEM_COUNT        1
+#define CAM_FOCUS_EVENT_COUNT       2
+extern const KSPROPERTY_ITEM CamFocusItems[CAM_FOCUS_ITEM_COUNT];
+extern const KSEVENT_ITEM CamFocusEvents[CAM_FOCUS_EVENT_COUNT];
+typedef NTSTATUS NTAPI CAM_HANDLER(_In_ PIRP Irp, _In_ PKSIDENTIFIER Request, _Inout_ PVOID Buffer);
+CAM_HANDLER CamGetFocusMode, CamSetFocusMode, CamGetFocusState, CamGetRegionLimits, CamGetRegion, CamSetRegion;
+VOID CamResetFocus(_Out_ PCAM_FOCUS_ORDER Order);
+VOID CamStartFocus(_Inout_ PCAM_CAMERA Camera, _In_ BOOLEAN LensRuns);
+VOID CamStopFocus(_Inout_ PCAM_CAMERA Camera);
+VOID CamFollowFocus(_Inout_ PCAM_CAMERA Camera);
+VOID CamForgetFocusUser(_Inout_ PCAM_CAMERA Camera, _In_ PKSFILTER Filter);
+
+/* torch.c */
+extern const KSFILTER_DISPATCH CamTorchDispatch;
+extern const KSAUTOMATION_TABLE CamRearControls;
+VOID CamOpenFlash(_Inout_ PCAM_CAMERA Camera, _In_ PKSFILTER Filter);
+VOID CamCloseFlash(_Inout_ PCAM_CAMERA Camera);

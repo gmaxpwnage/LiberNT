@@ -200,6 +200,22 @@ CamSendExposure(
 
 static
 VOID
+CamSendFocus(
+    _In_ PCAM_CAMERA Camera)
+{
+    ULONG Position;
+
+    ExAcquireFastMutex(&Camera->FocusLock);
+    Position = Camera->Order.Focus.Position;
+    ExReleaseFastMutex(&Camera->FocusLock);
+    ExAcquireFastMutex(&Camera->Device->Lock);
+    if (Camera->LensRuns)
+        CamLensMove(&Camera->Device->Hardware, Position);
+    ExReleaseFastMutex(&Camera->Device->Lock);
+}
+
+static
+VOID
 CamRestart(
     _Inout_ PCAM_CAMERA Camera)
 {
@@ -241,6 +257,8 @@ CamThread(
         KsPinAttemptProcessing(Camera->Pin, FALSE);
         if (InterlockedExchange(&Camera->NewExposure, FALSE))
             CamSendExposure(Camera);
+        if (InterlockedExchange(&Camera->NewFocus, FALSE))
+            CamSendFocus(Camera);
     }
     PsTerminateSystemThread(STATUS_SUCCESS);
 }
@@ -376,6 +394,8 @@ CamStart(
     {
         ExAcquireFastMutex(&Camera->Device->Lock);
         Status = CamBeginStream(Camera);
+        if (NT_SUCCESS(Status))
+            CamStartFocus(Camera, Camera->HasLens && NT_SUCCESS(CamLensStart(Hardware)));
         ExReleaseFastMutex(&Camera->Device->Lock);
     }
     if (NT_SUCCESS(Status))
@@ -405,6 +425,7 @@ CamStop(
     }
     CamStopHelpers(Camera);
     ExAcquireFastMutex(&Camera->Device->Lock);
+    CamStopFocus(Camera);
     CamStreamStop(&Camera->Device->Hardware, Camera->Unit);
     CamUnitPowerDown(&Camera->Device->Hardware, Camera->Unit);
     ExReleaseFastMutex(&Camera->Device->Lock);
@@ -477,6 +498,7 @@ CamDrawFrame(
         }
         CamSetTone(&Camera->Tone, &Camera->Control);
     }
+    CamFollowFocus(Camera);
 
     ASSERT(Camera->Pending == 0);
     Camera->Picture = Picture;

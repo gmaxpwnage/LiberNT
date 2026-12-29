@@ -11,3 +11,4 @@
 #include <ks.h>
 #include <ksmedia.h>
 #include "camguid.h"
+#include <libernt/drivers/qcomflash.h>

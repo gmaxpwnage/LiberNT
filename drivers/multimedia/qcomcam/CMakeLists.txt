@@ -1,15 +1,19 @@
 
 list(APPEND SOURCE
+    autofocus.c
     capture.c
     convert.c
+    focus.c
     guid.c
+    lens.c
     power.c
     qcomcam.c
     receive.c
     resource.c
     sensor.c
     serial.c
-    stream.c)
+    stream.c
+    torch.c)
 
 add_library(qcomcam MODULE ${SOURCE} qcomcam.rc)
 set_module_type(qcomcam kernelmodedriver)

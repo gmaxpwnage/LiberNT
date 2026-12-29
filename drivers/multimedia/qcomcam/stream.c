@@ -29,7 +29,6 @@ CamFromPin(
     return KsFilterGetParentFilterFactory(KsPinGetParentFilter(Pin))->Context;
 }
 
-static
 PVOID
 CamAllocateInBag(
     _In_ KSOBJECT_BAG Bag,
@@ -312,6 +311,7 @@ CamHalt(
     if (!Camera->Running)
         return;
     CamSetRunning(Pin, Camera, FALSE);
+    CamCloseFlash(Camera);
     CamStop(Camera);
 }
 
@@ -338,7 +338,10 @@ CamPinSetState(
     {
         Status = CamStart(Camera);
         if (NT_SUCCESS(Status))
+        {
+            CamOpenFlash(Camera, KsPinGetParentFilter(Pin));
             CamSetRunning(Pin, Camera, TRUE);
+        }
     }
     return Status;
 }
@@ -488,8 +491,13 @@ CamBuildFilter(
     Pin->PinDescriptor.Category = &CAM_PIN_CAPTURE;
     Pin->PinDescriptor.Name = &CAM_PIN_CAPTURE;
 
-    /* TODO: camera controls (exposure, focus, flash), a pin for still pictures, and the side of the phone for applications */
+    /* TODO: camera controls (exposure), a pin for still pictures, and the side of the phone for applications */
     Filter->Version = KSFILTER_DESCRIPTOR_VERSION;
+    if (Camera->Unit->Index == CAM_REAR)
+    {
+        Filter->Dispatch = &CamTorchDispatch;
+        Filter->AutomationTable = &CamRearControls;
+    }
     Filter->ReferenceGuid = &CAM_NAME_FILTER;
     Filter->PinDescriptorsCount = 1;
     Filter->PinDescriptorSize = sizeof(*Pin);

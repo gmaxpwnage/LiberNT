@@ -98,6 +98,9 @@ typedef struct _CAM_HARDWARE
     CAM_UNIT Units[CAM_COUNT];
 } CAM_HARDWARE, *PCAM_HARDWARE;
 
+/* Steps of the lens motor from far to near */
+#define CAM_LENS_RANGE              1150
+
 #define CAM_SENSOR_STREAM           0x0100
 
 /* What the writer reported since the last time */
@@ -135,6 +138,8 @@ VOID CamUnitPowerDown(PCAM_HARDWARE Hardware, PCAM_UNIT Unit);
 
 /* serial.c */
 NTSTATUS CamBusReset(PCAM_HARDWARE Hardware);
+NTSTATUS CamBusSend(PCAM_HARDWARE Hardware, ULONG Master, UCHAR Address, const UCHAR *Data, ULONG Count);
+NTSTATUS CamBusReceive(PCAM_HARDWARE Hardware, ULONG Master, UCHAR Address, PUSHORT Value, ULONG Bytes);
 NTSTATUS CamSensorWrite(PCAM_HARDWARE Hardware, PCAM_UNIT Unit, USHORT Register, ULONG Value, ULONG Bytes);
 NTSTATUS CamSensorRead(PCAM_HARDWARE Hardware, PCAM_UNIT Unit, USHORT Register, PUSHORT Value);
 
@@ -142,6 +147,11 @@ NTSTATUS CamSensorRead(PCAM_HARDWARE Hardware, PCAM_UNIT Unit, USHORT Register, 
 NTSTATUS CamSensorIdentify(PCAM_HARDWARE Hardware, PCAM_UNIT Unit);
 NTSTATUS CamSensorSetup(PCAM_HARDWARE Hardware, PCAM_UNIT Unit);
 NTSTATUS CamSensorSetExposure(PCAM_HARDWARE Hardware, PCAM_UNIT Unit, ULONG Lines, ULONG Gain);
+
+/* lens.c */
+NTSTATUS CamLensIdentify(PCAM_HARDWARE Hardware);
+NTSTATUS CamLensStart(PCAM_HARDWARE Hardware);
+NTSTATUS CamLensMove(PCAM_HARDWARE Hardware, ULONG Position);
 
 /* receive.c */
 NTSTATUS CamStreamStart(PCAM_HARDWARE Hardware, PCAM_UNIT Unit, ULONG First, ULONG Second);

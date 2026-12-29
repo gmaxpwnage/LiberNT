@@ -115,6 +115,56 @@ CamBusRun(
     return Status;
 }
 
+/* The first word of a write holds its length and three bytes, the others hold four */
+NTSTATUS
+CamBusSend(
+    _In_ PCAM_HARDWARE Hardware,
+    _In_ ULONG Master,
+    _In_ UCHAR Address,
+    _In_reads_(Count) const UCHAR *Data,
+    _In_ ULONG Count)
+{
+    PUCHAR Bus = Hardware->Bus;
+    ULONG Load = BUS_QUEUE_LOAD(Master, 0), Word = BUS_WRITE(Count), Index;
+
+    ASSERT(Count >= 1 && Count <= 4);
+    CamWrite(Bus, Load, BUS_SET_ADDRESS(Address));
+    for (Index = 0; Index < min(Count, 3); ++Index)
+        Word |= (ULONG)Data[Index] << (8 * (Index + 1));
+    CamWrite(Bus, Load, Word);
+    if (Count == 4)
+        CamWrite(Bus, Load, Data[3]);
+    CamWrite(Bus, Load, BUS_REPORT);
+    return CamBusRun(Hardware, Master, 0, BUS_QUEUE_0_DONE);
+}
+
+/* One or two bytes, highest first */
+NTSTATUS
+CamBusReceive(
+    _In_ PCAM_HARDWARE Hardware,
+    _In_ ULONG Master,
+    _In_ UCHAR Address,
+    _Out_ PUSHORT Value,
+    _In_ ULONG Bytes)
+{
+    PUCHAR Bus = Hardware->Bus;
+    ULONG Load = BUS_QUEUE_LOAD(Master, 1), Level, Data = 0;
+    NTSTATUS Status;
+
+    ASSERT(Bytes == 1 || Bytes == 2);
+    *Value = 0;
+    CamWrite(Bus, Load, BUS_SET_ADDRESS(Address));
+    CamWrite(Bus, Load, BUS_READ(Bytes));
+    Status = CamBusRun(Hardware, Master, 1, BUS_READ_DONE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    /* The first byte is the address */
+    for (Level = CamRead(Bus, BUS_READ_LEVEL(Master)); Level; --Level)
+        Data = CamRead(Bus, BUS_READ_DATA(Master));
+    *Value = (USHORT)(Bytes == 1 ? (Data >> 8) & 0xff : (Data & 0xff00) | ((Data >> 16) & 0xff));
+    return STATUS_SUCCESS;
+}
+
 /* Bytes go out highest first */
 NTSTATUS
 CamSensorWrite(
@@ -124,22 +174,10 @@ CamSensorWrite(
     _In_ ULONG Value,
     _In_ ULONG Bytes)
 {
-    PUCHAR Bus = Hardware->Bus;
-    ULONG Load = BUS_QUEUE_LOAD(Unit->Index, 0);
+    UCHAR Data[4] = { (UCHAR)(Register >> 8), (UCHAR)Register, (UCHAR)(Bytes == 2 ? Value >> 8 : Value), (UCHAR)Value };
 
     ASSERT(Bytes == 1 || Bytes == 2);
-    CamWrite(Bus, Load, BUS_SET_ADDRESS(Unit->Sensor->Address));
-    if (Bytes == 1)
-    {
-        CamWrite(Bus, Load, BUS_WRITE(3) | ((ULONG)(Register >> 8) << 8) | ((ULONG)(Register & 0xff) << 16) | (Value << 24));
-    }
-    else
-    {
-        CamWrite(Bus, Load, BUS_WRITE(4) | ((ULONG)(Register >> 8) << 8) | ((ULONG)(Register & 0xff) << 16) | ((Value >> 8) << 24));
-        CamWrite(Bus, Load, Value & 0xff);
-    }
-    CamWrite(Bus, Load, BUS_REPORT);
-    return CamBusRun(Hardware, Unit->Index, 0, BUS_QUEUE_0_DONE);
+    return CamBusSend(Hardware, Unit->Index, Unit->Sensor->Address, Data, Bytes + 2);
 }
 
 /* Reads two bytes */
@@ -150,26 +188,10 @@ CamSensorRead(
     _In_ USHORT Register,
     _Out_ PUSHORT Value)
 {
-    PUCHAR Bus = Hardware->Bus;
-    ULONG Master = Unit->Index, Load = BUS_QUEUE_LOAD(Master, 0), Level, Data = 0;
+    const UCHAR Data[2] = { (UCHAR)(Register >> 8), (UCHAR)Register };
     NTSTATUS Status;
 
     *Value = 0;
-    CamWrite(Bus, Load, BUS_SET_ADDRESS(Unit->Sensor->Address));
-    CamWrite(Bus, Load, BUS_WRITE(2) | ((ULONG)(Register >> 8) << 8) | ((ULONG)(Register & 0xff) << 16));
-    CamWrite(Bus, Load, BUS_REPORT);
-    Status = CamBusRun(Hardware, Master, 0, BUS_QUEUE_0_DONE);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    Load = BUS_QUEUE_LOAD(Master, 1);
-    CamWrite(Bus, Load, BUS_SET_ADDRESS(Unit->Sensor->Address));
-    CamWrite(Bus, Load, BUS_READ(2));
-    Status = CamBusRun(Hardware, Master, 1, BUS_READ_DONE);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    /* The first byte is the address */
-    for (Level = CamRead(Bus, BUS_READ_LEVEL(Master)); Level; --Level)
-        Data = CamRead(Bus, BUS_READ_DATA(Master));
-    *Value = (USHORT)((Data & 0xff00) | ((Data >> 16) & 0xff));
-    return STATUS_SUCCESS;
+    Status = CamBusSend(Hardware, Unit->Index, Unit->Sensor->Address, Data, sizeof(Data));
+    return NT_SUCCESS(Status) ? CamBusReceive(Hardware, Unit->Index, Unit->Sensor->Address, Value, 2) : Status;
 }

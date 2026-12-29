@@ -86,6 +86,9 @@ CamDetect(
     if (NT_SUCCESS(Status))
     {
         Status = CamSensorIdentify(&Device->Hardware, Camera->Unit);
+        /* Pictures do not depend on the motor */
+        if (NT_SUCCESS(Status) && Camera->Unit->Index == CAM_REAR)
+            Camera->HasLens = NT_SUCCESS(CamLensIdentify(&Device->Hardware));
         CamUnitPowerDown(&Device->Hardware, Camera->Unit);
     }
     ExReleaseFastMutex(&Device->Lock);
@@ -142,6 +145,9 @@ CamCreateDevice(
         KeInitializeEvent(&Camera->Wake, SynchronizationEvent, FALSE);
         KeInitializeEvent(&Camera->JobDone, SynchronizationEvent, FALSE);
         KeInitializeSemaphore(&Camera->Job, 0, MAXLONG);
+        KeInitializeMutex(&Camera->TorchLock, 0);
+        ExInitializeFastMutex(&Camera->FocusLock);
+        CamResetFocus(&Camera->Order);
         KeInitializeDpc(&Camera->Dpc, CamFrameDpc, Camera);
     }
     KsDevice->Context = Device;
