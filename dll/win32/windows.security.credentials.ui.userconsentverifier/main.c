@@ -19,15 +19,20 @@
 
 #include "initguid.h"
 #include "private.h"
+#include "winbio_err.h"
+#include <libernt/libs/wbioclient/consent.h>
 
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(credentials);
 
+static HINSTANCE module;
+
 struct user_consent_verifier_statics
 {
     IActivationFactory IActivationFactory_iface;
     IUserConsentVerifierStatics IUserConsentVerifierStatics_iface;
+    IUserConsentVerifierInterop IUserConsentVerifierInterop_iface;
     LONG ref;
 };
 
@@ -47,6 +52,13 @@ static HRESULT WINAPI factory_QueryInterface( IActivationFactory *iface, REFIID 
         IsEqualGUID( iid, &IID_IActivationFactory ))
     {
         *out = &impl->IActivationFactory_iface;
+        IInspectable_AddRef( *out );
+        return S_OK;
+    }
+
+    if (IsEqualGUID( iid, &IID_IUserConsentVerifierInterop ))
+    {
+        *out = &impl->IUserConsentVerifierInterop_iface;
         IInspectable_AddRef( *out );
         return S_OK;
     }
@@ -118,12 +130,115 @@ static const struct IActivationFactoryVtbl factory_vtbl =
 
 DEFINE_IINSPECTABLE( user_consent_verifier_statics, IUserConsentVerifierStatics, struct user_consent_verifier_statics, IActivationFactory_iface )
 
+static UserConsentVerifierAvailability availability_from_hresult( HRESULT hr )
+{
+    switch (hr)
+    {
+    case S_OK:
+        return UserConsentVerifierAvailability_Available;
+    case WINBIO_E_CRED_PROV_NO_CREDENTIAL:
+        return UserConsentVerifierAvailability_NotConfiguredForUser;
+    case WINBIO_E_DISABLED:
+    case WINBIO_E_CRED_PROV_DISABLED:
+        return UserConsentVerifierAvailability_DisabledByPolicy;
+    case WINBIO_E_ENROLLMENT_IN_PROGRESS:
+    case WINBIO_E_LOCK_VIOLATION:
+        return UserConsentVerifierAvailability_DeviceBusy;
+    }
+    return UserConsentVerifierAvailability_DeviceNotPresent;
+}
+
+/* What to ask, for the thread that shows the question */
+struct consent_request
+{
+    IUnknown IUnknown_iface;
+    LONG ref;
+    HWND owner;
+    HSTRING message;
+};
+
+static HRESULT WINAPI consent_request_QueryInterface( IUnknown *iface, REFIID iid, void **out )
+{
+    *out = NULL;
+    if (!IsEqualGUID( iid, &IID_IUnknown )) return E_NOINTERFACE;
+    IUnknown_AddRef( iface );
+    *out = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI consent_request_AddRef( IUnknown *iface )
+{
+    return InterlockedIncrement( &CONTAINING_RECORD( iface, struct consent_request, IUnknown_iface )->ref );
+}
+
+static ULONG WINAPI consent_request_Release( IUnknown *iface )
+{
+    struct consent_request *impl = CONTAINING_RECORD( iface, struct consent_request, IUnknown_iface );
+    ULONG ref = InterlockedDecrement( &impl->ref );
+
+    if (!ref)
+    {
+        WindowsDeleteString( impl->message );
+        free( impl );
+    }
+    return ref;
+}
+
+static const struct IUnknownVtbl consent_request_vtbl =
+{
+    consent_request_QueryInterface,
+    consent_request_AddRef,
+    consent_request_Release,
+};
+
+static HRESULT request_verification_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
+{
+    struct consent_request *request = CONTAINING_RECORD( param, struct consent_request, IUnknown_iface );
+    WBIO_SESSION session;
+    HRESULT hr;
+
+    if (!called_async) return STATUS_PENDING;
+
+    hr = WbioAskConsent( module, request->owner, WindowsGetStringRawBuffer( request->message, NULL ), &session );
+    if (SUCCEEDED(hr))
+    {
+        WBIO_CALL( hr, WbioTakeProof( session ) );
+        WbioEndConsent( &session );
+        /* A finger that its user has not yet set up to stand for the password */
+        if (hr == S_FALSE) hr = WINBIO_E_CRED_PROV_NO_CREDENTIAL;
+    }
+
+    result->vt = VT_UI4;
+    if (hr == S_OK) result->ulVal = UserConsentVerificationResult_Verified;
+    else if (hr == WINBIO_E_CANCELED) result->ulVal = UserConsentVerificationResult_Canceled;
+    else if (hr == WINBIO_E_CRED_PROV_SECURITY_LOCKOUT) result->ulVal = UserConsentVerificationResult_RetriesExhausted;
+    else result->ulVal = availability_from_hresult( hr );
+    return S_OK;
+}
+
+static HRESULT request_verification( IUnknown *invoker, HWND owner, HSTRING message,
+                                     IAsyncOperation_UserConsentVerificationResult **result )
+{
+    struct consent_request *request;
+    HRESULT hr;
+
+    *result = NULL;
+    if (!(request = calloc( 1, sizeof(*request) ))) return E_OUTOFMEMORY;
+    request->IUnknown_iface.lpVtbl = &consent_request_vtbl;
+    request->ref = 1;
+    request->owner = owner;
+    if (SUCCEEDED(hr = WindowsDuplicateString( message, &request->message )))
+        hr = async_operation_user_consent_verification_result_create( invoker, &request->IUnknown_iface, request_verification_async, result );
+    IUnknown_Release( &request->IUnknown_iface );
+    return hr;
+}
+
 static HRESULT check_availability_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
 {
     if (!called_async) return STATUS_PENDING;
 
     result->vt = VT_UI4;
-    result->ulVal = UserConsentVerifierAvailability_DeviceNotPresent;
+    result->ulVal = availability_from_hresult( WbioCheckConsent() );
     return S_OK;
 }
 
@@ -136,8 +251,8 @@ static HRESULT WINAPI user_consent_verifier_statics_CheckAvailabilityAsync( IUse
 static HRESULT WINAPI user_consent_verifier_statics_RequestVerificationAsync( IUserConsentVerifierStatics *iface, HSTRING message,
     IAsyncOperation_UserConsentVerificationResult **result )
 {
-    FIXME( "iface %p, message %s, result %p stub!\n", iface, debugstr_hstring( message ), result );
-    return E_NOTIMPL;
+    TRACE( "iface %p, message %s, result %p\n", iface, debugstr_hstring( message ), result );
+    return request_verification( (IUnknown *)iface, NULL, message, result );
 }
 
 static const struct IUserConsentVerifierStaticsVtbl user_consent_verifier_statics_vtbl =
@@ -154,14 +269,59 @@ static const struct IUserConsentVerifierStaticsVtbl user_consent_verifier_static
     user_consent_verifier_statics_RequestVerificationAsync,
 };
 
+DEFINE_IINSPECTABLE( user_consent_verifier_interop, IUserConsentVerifierInterop, struct user_consent_verifier_statics, IActivationFactory_iface )
+
+static HRESULT WINAPI user_consent_verifier_interop_RequestVerificationForWindowAsync( IUserConsentVerifierInterop *iface, HWND window,
+    HSTRING message, REFIID iid, void **operation )
+{
+    IAsyncOperation_UserConsentVerificationResult *result;
+    HRESULT hr;
+
+    TRACE( "iface %p, window %p, message %s, iid %s, operation %p\n", iface, window, debugstr_hstring( message ), debugstr_guid( iid ), operation );
+
+    *operation = NULL;
+    if (!IsWindow( window )) return HRESULT_FROM_WIN32(ERROR_INVALID_WINDOW_HANDLE);
+    if (!IsEqualGUID( iid, &IID_IAsyncOperation_UserConsentVerificationResult ) && !IsEqualGUID( iid, &IID_IAsyncInfo ) &&
+        !IsEqualGUID( iid, &IID_IInspectable ) && !IsEqualGUID( iid, &IID_IUnknown ))
+        return E_NOINTERFACE;
+    if (FAILED(hr = request_verification( (IUnknown *)iface, window, message, &result ))) return hr;
+    hr = IAsyncOperation_UserConsentVerificationResult_QueryInterface( result, iid, operation );
+    IAsyncOperation_UserConsentVerificationResult_Release( result );
+    return hr;
+}
+
+static const struct IUserConsentVerifierInteropVtbl user_consent_verifier_interop_vtbl =
+{
+    user_consent_verifier_interop_QueryInterface,
+    user_consent_verifier_interop_AddRef,
+    user_consent_verifier_interop_Release,
+    /* IInspectable methods */
+    user_consent_verifier_interop_GetIids,
+    user_consent_verifier_interop_GetRuntimeClassName,
+    user_consent_verifier_interop_GetTrustLevel,
+    /* IUserConsentVerifierInterop methods */
+    user_consent_verifier_interop_RequestVerificationForWindowAsync,
+};
+
 static struct user_consent_verifier_statics user_consent_verifier_statics =
 {
     {&factory_vtbl},
     {&user_consent_verifier_statics_vtbl},
+    {&user_consent_verifier_interop_vtbl},
     1,
 };
 
 static IActivationFactory *user_consent_verifier_factory = &user_consent_verifier_statics.IActivationFactory_iface;
+
+BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        module = instance;
+        DisableThreadLibraryCalls( instance );
+    }
+    return TRUE;
+}
 
 HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
 {

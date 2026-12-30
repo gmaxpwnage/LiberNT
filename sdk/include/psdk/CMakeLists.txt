@@ -192,6 +192,7 @@ list(APPEND SOURCE
     urlhist.idl
     urlmon.idl
     uiviewsettingsinterop.idl
+    userconsentverifierinterop.idl
     vmr9.idl
 #   vmrender.idl
     vsbackup.idl

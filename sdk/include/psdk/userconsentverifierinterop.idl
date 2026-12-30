@@ -1,0 +1,18 @@
+/*
+ * PROJECT:     LiberNT Platform SDK
+ * LICENSE:     LGPL-2.1-or-later (https://spdx.org/licenses/LGPL-2.1-or-later)
+ * PURPOSE:     Consent of the user for a program with windows
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+import "inspectable.idl";
+
+[
+    object,
+    uuid(39e050c3-4e74-441a-8dc0-b81104df949c),
+    pointer_default(unique)
+]
+interface IUserConsentVerifierInterop : IInspectable
+{
+    HRESULT RequestVerificationForWindowAsync([in] HWND appWindow, [in] HSTRING message, [in] REFIID riid, [out, retval, iid_is(riid)] void **asyncOperation);
+}

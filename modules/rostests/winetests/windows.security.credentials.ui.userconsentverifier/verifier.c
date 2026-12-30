@@ -30,6 +30,7 @@
 #include "windows.foundation.h"
 #define WIDL_using_Windows_Security_Credentials_UI
 #include "windows.security.credentials.ui.h"
+#include "userconsentverifierinterop.h"
 
 #include "wine/test.h"
 
@@ -279,6 +280,70 @@ static void test_UserConsentVerifierStatics(void)
     IActivationFactory_Release( factory );
 }
 
+static void test_RequestVerification(void)
+{
+    static const WCHAR *class_name = L"Windows.Security.Credentials.UI.UserConsentVerifier";
+    IAsyncOperation_UserConsentVerifierAvailability *availability_async;
+    IAsyncOperation_UserConsentVerificationResult *result_async;
+    UserConsentVerifierAvailability availability = 0xdead;
+    UserConsentVerificationResult result = 0xdead;
+    IUserConsentVerifierInterop *interop;
+    IUserConsentVerifierStatics *statics;
+    AsyncStatus status = Started;
+    IAsyncInfo *info;
+    HSTRING str;
+    HRESULT hr;
+
+    hr = WindowsCreateString( class_name, wcslen( class_name ), &str );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = RoGetActivationFactory( str, &IID_IUserConsentVerifierStatics, (void **)&statics );
+    WindowsDeleteString( str );
+    if (hr == REGDB_E_CLASSNOTREG)
+    {
+        win_skip( "UserConsentVerifier runtimeclass not registered, skipping tests.\n" );
+        return;
+    }
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = IUserConsentVerifierStatics_QueryInterface( statics, &IID_IUserConsentVerifierInterop, (void **)&interop );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    result_async = (void *)0xdeadbeef;
+    hr = IUserConsentVerifierInterop_RequestVerificationForWindowAsync( interop, GetDesktopWindow(), NULL, &IID_IUserConsentVerifierStatics, (void **)&result_async );
+    ok( hr == E_NOINTERFACE, "got hr %#lx.\n", hr );
+    ok( !result_async, "got operation %p.\n", result_async );
+
+    hr = IUserConsentVerifierStatics_CheckAvailabilityAsync( statics, &availability_async );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = IAsyncOperation_UserConsentVerifierAvailability_QueryInterface( availability_async, &IID_IAsyncInfo, (void **)&info );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    while (IAsyncInfo_get_Status( info, &status ) == S_OK && status == Started) SwitchToThread();
+    ok( status == Completed, "got status %u.\n", status );
+    hr = IAsyncOperation_UserConsentVerifierAvailability_GetResults( availability_async, &availability );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    IAsyncInfo_Release( info );
+    IAsyncOperation_UserConsentVerifierAvailability_Release( availability_async );
+    if (availability != UserConsentVerifierAvailability_DeviceNotPresent)
+    {
+        skip( "A sensor would wait for a finger.\n" );
+        goto done;
+    }
+
+    hr = IUserConsentVerifierStatics_RequestVerificationAsync( statics, NULL, &result_async );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = IAsyncOperation_UserConsentVerificationResult_QueryInterface( result_async, &IID_IAsyncInfo, (void **)&info );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    status = Started;
+    while (IAsyncInfo_get_Status( info, &status ) == S_OK && status == Started) SwitchToThread();
+    ok( status == Completed, "got status %u.\n", status );
+    hr = IAsyncOperation_UserConsentVerificationResult_GetResults( result_async, &result );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( result == UserConsentVerificationResult_DeviceNotPresent, "got result %u.\n", result );
+    IAsyncInfo_Release( info );
+    IAsyncOperation_UserConsentVerificationResult_Release( result_async );
+done:
+    IUserConsentVerifierInterop_Release( interop );
+    IUserConsentVerifierStatics_Release( statics );
+}
+
 START_TEST(verifier)
 {
     HRESULT hr;
@@ -287,6 +352,8 @@ START_TEST(verifier)
     ok( hr == S_OK, "RoInitialize failed, hr %#lx\n", hr );
 
     test_UserConsentVerifierStatics();
+
+    test_RequestVerification();
 
     RoUninitialize();
 }

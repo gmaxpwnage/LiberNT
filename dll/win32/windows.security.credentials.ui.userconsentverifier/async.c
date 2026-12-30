@@ -518,3 +518,148 @@ HRESULT async_operation_user_consent_verifier_availability_create( IUnknown *inv
     TRACE( "created IAsyncOperation_UserConsentVerifierAvailability %p\n", *out );
     return S_OK;
 }
+
+struct async_user_consent_verification_result
+{
+    IAsyncOperation_UserConsentVerificationResult IAsyncOperation_UserConsentVerificationResult_iface;
+    IAsyncInfoImpl *IAsyncInfoImpl_inner;
+    LONG ref;
+};
+
+static inline struct async_user_consent_verification_result *impl_from_IAsyncOperation_UserConsentVerificationResult( IAsyncOperation_UserConsentVerificationResult *iface )
+{
+    return CONTAINING_RECORD( iface, struct async_user_consent_verification_result, IAsyncOperation_UserConsentVerificationResult_iface );
+}
+
+static HRESULT WINAPI async_user_consent_verification_result_QueryInterface( IAsyncOperation_UserConsentVerificationResult *iface, REFIID iid, void **out )
+{
+    struct async_user_consent_verification_result *impl = impl_from_IAsyncOperation_UserConsentVerificationResult( iface );
+
+    TRACE( "iface %p, iid %s, out %p.\n", iface, debugstr_guid( iid ), out );
+
+    if (IsEqualGUID( iid, &IID_IUnknown ) ||
+        IsEqualGUID( iid, &IID_IInspectable ) ||
+        IsEqualGUID( iid, &IID_IAgileObject ) ||
+        IsEqualGUID( iid, &IID_IAsyncOperation_UserConsentVerificationResult ))
+    {
+        IInspectable_AddRef( (*out = &impl->IAsyncOperation_UserConsentVerificationResult_iface) );
+        return S_OK;
+    }
+
+    return IAsyncInfoImpl_QueryInterface( impl->IAsyncInfoImpl_inner, iid, out );
+}
+
+static ULONG WINAPI async_user_consent_verification_result_AddRef( IAsyncOperation_UserConsentVerificationResult *iface )
+{
+    struct async_user_consent_verification_result *impl = impl_from_IAsyncOperation_UserConsentVerificationResult( iface );
+    ULONG ref = InterlockedIncrement( &impl->ref );
+    TRACE( "iface %p, ref %lu.\n", iface, ref );
+    return ref;
+}
+
+static ULONG WINAPI async_user_consent_verification_result_Release( IAsyncOperation_UserConsentVerificationResult *iface )
+{
+    struct async_user_consent_verification_result *impl = impl_from_IAsyncOperation_UserConsentVerificationResult( iface );
+    ULONG ref = InterlockedDecrement( &impl->ref );
+    TRACE( "iface %p, ref %lu.\n", iface, ref );
+
+    if (!ref)
+    {
+        /* guard against re-entry if inner releases an outer iface */
+        InterlockedIncrement( &impl->ref );
+        IAsyncInfoImpl_Release( impl->IAsyncInfoImpl_inner );
+        free( impl );
+    }
+
+    return ref;
+}
+
+static HRESULT WINAPI async_user_consent_verification_result_GetIids( IAsyncOperation_UserConsentVerificationResult *iface, ULONG *iid_count, IID **iids )
+{
+    FIXME( "iface %p, iid_count %p, iids %p stub!\n", iface, iid_count, iids );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI async_user_consent_verification_result_GetRuntimeClassName( IAsyncOperation_UserConsentVerificationResult *iface, HSTRING *class_name )
+{
+    return WindowsCreateString( L"Windows.Foundation.IAsyncOperation`1<Windows.Security.Credentials.UI.UserConsentVerificationResult>",
+                                ARRAY_SIZE(L"Windows.Foundation.IAsyncOperation`1<Windows.Security.Credentials.UI.UserConsentVerificationResult>"),
+                                class_name );
+}
+
+static HRESULT WINAPI async_user_consent_verification_result_GetTrustLevel( IAsyncOperation_UserConsentVerificationResult *iface, TrustLevel *trust_level )
+{
+    FIXME( "iface %p, trust_level %p stub!\n", iface, trust_level );
+    return E_NOTIMPL;
+}
+
+static HRESULT WINAPI async_user_consent_verification_result_put_Completed( IAsyncOperation_UserConsentVerificationResult *iface,
+                                                                              IAsyncOperationCompletedHandler_UserConsentVerificationResult *handler )
+{
+    struct async_user_consent_verification_result *impl = impl_from_IAsyncOperation_UserConsentVerificationResult( iface );
+    TRACE( "iface %p, handler %p.\n", iface, handler );
+    return IAsyncInfoImpl_put_Completed( impl->IAsyncInfoImpl_inner, (IAsyncOperationCompletedHandlerImpl *)handler );
+}
+
+static HRESULT WINAPI async_user_consent_verification_result_get_Completed( IAsyncOperation_UserConsentVerificationResult *iface,
+                                                                              IAsyncOperationCompletedHandler_UserConsentVerificationResult **handler )
+{
+    struct async_user_consent_verification_result *impl = impl_from_IAsyncOperation_UserConsentVerificationResult( iface );
+    TRACE( "iface %p, handler %p.\n", iface, handler );
+    return IAsyncInfoImpl_get_Completed( impl->IAsyncInfoImpl_inner, (IAsyncOperationCompletedHandlerImpl **)handler );
+}
+
+static HRESULT WINAPI async_user_consent_verification_result_GetResults( IAsyncOperation_UserConsentVerificationResult *iface, UserConsentVerificationResult *results )
+{
+    struct async_user_consent_verification_result *impl = impl_from_IAsyncOperation_UserConsentVerificationResult( iface );
+    PROPVARIANT result = {.vt = VT_UI4};
+    HRESULT hr;
+
+    TRACE( "iface %p, results %p.\n", iface, results );
+
+    hr = IAsyncInfoImpl_get_Result( impl->IAsyncInfoImpl_inner, &result );
+
+    *results = result.ulVal;
+    PropVariantClear( &result );
+    return hr;
+}
+
+static const struct IAsyncOperation_UserConsentVerificationResultVtbl async_user_consent_verification_result_vtbl =
+{
+    /* IUnknown methods */
+    async_user_consent_verification_result_QueryInterface,
+    async_user_consent_verification_result_AddRef,
+    async_user_consent_verification_result_Release,
+    /* IInspectable methods */
+    async_user_consent_verification_result_GetIids,
+    async_user_consent_verification_result_GetRuntimeClassName,
+    async_user_consent_verification_result_GetTrustLevel,
+    /* IAsyncOperation<UserConsentVerificationResult> */
+    async_user_consent_verification_result_put_Completed,
+    async_user_consent_verification_result_get_Completed,
+    async_user_consent_verification_result_GetResults,
+};
+
+HRESULT async_operation_user_consent_verification_result_create( IUnknown *invoker, IUnknown *param, async_operation_callback callback,
+                                                                   IAsyncOperation_UserConsentVerificationResult **out )
+{
+    struct async_user_consent_verification_result *impl;
+    HRESULT hr;
+
+    *out = NULL;
+    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+    impl->IAsyncOperation_UserConsentVerificationResult_iface.lpVtbl = &async_user_consent_verification_result_vtbl;
+    impl->ref = 1;
+
+    if (FAILED(hr = async_info_create( invoker, param, callback, (IInspectable *)&impl->IAsyncOperation_UserConsentVerificationResult_iface, &impl->IAsyncInfoImpl_inner )) ||
+        FAILED(hr = IAsyncInfoImpl_Start( impl->IAsyncInfoImpl_inner )))
+    {
+        if (impl->IAsyncInfoImpl_inner) IAsyncInfoImpl_Release( impl->IAsyncInfoImpl_inner );
+        free( impl );
+        return hr;
+    }
+
+    *out = &impl->IAsyncOperation_UserConsentVerificationResult_iface;
+    TRACE( "created IAsyncOperation_UserConsentVerificationResult %p\n", *out );
+    return S_OK;
+}

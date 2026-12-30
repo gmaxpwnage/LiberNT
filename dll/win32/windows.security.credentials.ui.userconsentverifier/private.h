@@ -34,11 +34,14 @@
 #include "windows.foundation.h"
 #define WIDL_using_Windows_Security_Credentials_UI
 #include "windows.security.credentials.ui.h"
+#include "userconsentverifierinterop.h"
 
 #include "async_private.h"
 
 extern HRESULT async_operation_user_consent_verifier_availability_create( IUnknown *invoker, IUnknown *param, async_operation_callback callback,
                                                                           IAsyncOperation_UserConsentVerifierAvailability **out );
+extern HRESULT async_operation_user_consent_verification_result_create( IUnknown *invoker, IUnknown *param, async_operation_callback callback,
+                                                                        IAsyncOperation_UserConsentVerificationResult **out );
 
 #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
     static inline impl_type *impl_from( iface_type *iface )                                        \
