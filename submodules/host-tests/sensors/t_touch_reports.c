@@ -77,7 +77,7 @@ static VOID Descriptor(VOID)
     HIDP_CAPS Caps;
 
     TouchBuildDescriptor(MAX_X, MAX_Y, Bytes);
-    HOST_CHECK(HidP_GetCollectionDescription(Bytes, sizeof(Bytes), NonPagedPool, &Device) == HIDP_STATUS_SUCCESS);
+    HOST_CHECK(HidP_GetCollectionDescription(Bytes, sizeof(Bytes), NonPagedPool, &Device) == STATUS_SUCCESS);
     HOST_CHECK(Device.CollectionDescLength == 1);
     Data = Device.CollectionDesc[0].PreparsedData;
     HOST_CHECK(HidP_GetCaps(Data, &Caps) == HIDP_STATUS_SUCCESS);
@@ -144,5 +144,5 @@ int main(void)
     HOST_CHECK(Poll(TRUE, &Report) && ContactCount(&Report) == TOUCH_MAX_OBJECTS);
     for (i = 0; i < TOUCH_MAX_OBJECTS; ++i)
         Check(&Report, i, i, TRUE, 10 * i, 20 * i);
-    return 0;
+    return HOST_CHECK_DONE();
 }

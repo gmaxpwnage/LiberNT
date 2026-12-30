@@ -180,5 +180,5 @@ int main(void)
     TestFiles();
     TestBrokenRequests();
     QcmRpcFreeFiles(&Rpc);
-    return 0;
+    return HOST_CHECK_DONE();
 }

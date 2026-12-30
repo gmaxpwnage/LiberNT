@@ -44,7 +44,7 @@ int main(void)
     HIDP_CAPS Caps;
 
     HOST_CHECK(HidP_GetCollectionDescription((PHIDP_REPORT_DESCRIPTOR)SensorDescriptor, sizeof(SensorDescriptor), NonPagedPool, &Device) ==
-               HIDP_STATUS_SUCCESS);
+               STATUS_SUCCESS);
     HOST_CHECK(Device.CollectionDescLength == QcSensorCount && Device.ReportIDsLength == QcSensorCount);
     for (Sensor = 0; Sensor < QcSensorCount; ++Sensor)
     {
@@ -95,5 +95,5 @@ int main(void)
     HOST_CHECK(SensorConvert(QcSensorCompass, 480000) == 480000 && SensorConvert(QcSensorPressure, 10132500) == 10132500);
     HOST_CHECK(SensorConvert(QcSensorLight, 1519870) == 15198 && SensorConvert(QcSensorLight, -1) == 0);
     HOST_CHECK(SensorConvert(QcSensorProximity, 10000) == 1 && SensorConvert(QcSensorProximity, 0) == 0);
-    return 0;
+    return HOST_CHECK_DONE();
 }

@@ -137,5 +137,5 @@ int main(void)
     QcmSensorsPoll(Link);
     HOST_CHECK(!Link->Sensors.Sensors[QcmSensorAccelerometer].Running);
     free(Link);
-    return 0;
+    return HOST_CHECK_DONE();
 }

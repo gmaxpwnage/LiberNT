@@ -61,5 +61,5 @@ int main(void)
     HOST_CHECK(!OrientationUpdate(&State, ORIENTATION_NONE, 0x00005000));
     HOST_CHECK(!OrientationUpdate(&State, DMDO_180, 0x00005100));
     HOST_CHECK(OrientationUpdate(&State, DMDO_180, 0x00005100 + ORIENTATION_SETTLE_TIME) && State.Reported == DMDO_180);
-    return 0;
+    return HOST_CHECK_DONE();
 }
