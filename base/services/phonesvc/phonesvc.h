@@ -23,6 +23,23 @@ ServerStart(VOID);
 VOID
 ServerStop(VOID);
 
+/* proximity.c */
+
+VOID
+ProximityStart(VOID);
+
+VOID
+ProximityStop(VOID);
+
+/* Returns TRUE if the telephone is at the ear, where the display should stay off */
+BOOL
+ProximityFollowCalls(
+    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls);
+
+VOID
+ProximityNoteDisplay(
+    _In_ BOOL On);
+
 /* line.c */
 
 VOID

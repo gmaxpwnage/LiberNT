@@ -14,6 +14,9 @@ static HINSTANCE Instance;
 static SERVICE_STATUS_HANDLE StatusHandle;
 static HANDLE StopEvent;
 
+static const GUID ConsoleDisplayStateGuid =
+    { 0x6FE69556, 0x704A, 0x47A0, { 0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47 } };
+
 static
 VOID
 Report(
@@ -23,7 +26,7 @@ Report(
     SERVICE_STATUS Status = { SERVICE_WIN32_SHARE_PROCESS, State };
 
     if (State == SERVICE_RUNNING)
-        Status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN;
+        Status.dwControlsAccepted = SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_SHUTDOWN | SERVICE_ACCEPT_POWEREVENT;
     if (State == SERVICE_START_PENDING || State == SERVICE_STOP_PENDING)
         Status.dwWaitHint = 5000;
     Status.dwWin32ExitCode = Error;
@@ -39,8 +42,8 @@ Handler(
     _In_opt_ PVOID EventData,
     _In_opt_ PVOID Context)
 {
-    UNREFERENCED_PARAMETER(EventType);
-    UNREFERENCED_PARAMETER(EventData);
+    const POWERBROADCAST_SETTING *Setting = EventData;
+
     UNREFERENCED_PARAMETER(Context);
     switch (Control)
     {
@@ -48,6 +51,14 @@ Handler(
         case SERVICE_CONTROL_SHUTDOWN:
             Report(SERVICE_STOP_PENDING, ERROR_SUCCESS);
             SetEvent(StopEvent);
+            return ERROR_SUCCESS;
+
+        case SERVICE_CONTROL_POWEREVENT:
+            if (EventType == PBT_POWERSETTINGCHANGE && Setting && IsEqualGUID(&Setting->PowerSetting, &ConsoleDisplayStateGuid) &&
+                Setting->DataLength >= sizeof(DWORD))
+            {
+                ProximityNoteDisplay(*(const UNALIGNED DWORD *)Setting->Data != 0);
+            }
             return ERROR_SUCCESS;
 
         case SERVICE_CONTROL_INTERROGATE:
@@ -63,6 +74,7 @@ ServiceMain(
     _In_reads_(Count) PWSTR *Arguments)
 {
     static WCHAR MissingPart[64];
+    HPOWERNOTIFY DisplayNotification;
     DWORD Error;
 
     UNREFERENCED_PARAMETER(Count);
@@ -89,9 +101,16 @@ ServiceMain(
     }
     else
     {
+        ProximityStart();
         Report(SERVICE_RUNNING, ERROR_SUCCESS);
+        DisplayNotification = RegisterPowerSettingNotification(StatusHandle, &ConsoleDisplayStateGuid, DEVICE_NOTIFY_SERVICE_HANDLE);
+        if (!DisplayNotification)
+            DPRINT1("phonesvc: the power button does not end the dark display at the ear: %lu\n", GetLastError());
         LineRun(StopEvent);
+        if (DisplayNotification)
+            UnregisterPowerSettingNotification(DisplayNotification);
         ServerStop();
+        ProximityStop();
     }
     LineFree();
     CloseHandle(StopEvent);

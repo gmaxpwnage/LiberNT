@@ -11,9 +11,11 @@ spec2def(phoneservice.dll phoneservice.spec)
 add_library(phoneservice MODULE
     phonesvc.c
     line.c
+    proximity.c
     radio.c
     server.c
     store.c
+    ${REACTOS_SOURCE_DIR}/base/services/sensorservice/sensor.c
     ${PHONE_DIR}/history.c
     ${PHONE_DIR}/pdu.c
     phonesvc.rc
@@ -21,5 +23,5 @@ add_library(phoneservice MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/phoneservice.def)
 set_module_type(phoneservice win32dll UNICODE)
 target_link_libraries(phoneservice ${PSEH_LIB})
-add_importlibs(phoneservice advapi32 rpcrt4 shell32 user32 msvcrt kernel32 ntdll)
+add_importlibs(phoneservice advapi32 cfgmgr32 hid rpcrt4 shell32 user32 msvcrt kernel32 ntdll)
 add_cd_file(TARGET phoneservice DESTINATION reactos/system32 FOR all)

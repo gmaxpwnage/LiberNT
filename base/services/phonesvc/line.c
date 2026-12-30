@@ -135,7 +135,7 @@ static
 BOOL
 Follow(VOID)
 {
-    BOOL New = Unsaved, There, Rang = IsRinging(), Show;
+    BOOL New = Unsaved, There, Rang = IsRinging(), Show, Covered;
     QCCELL_MESSAGE Message;
     SYSTEMTIME Now;
 
@@ -158,8 +158,10 @@ Follow(VOID)
         Save();
     Announce();
     LeaveCriticalSection(&Lock);
+    /* Only this thread changes the calls */
+    Covered = ProximityFollowCalls(Status.Calls);
     /* The system may sleep. The programs that tell the user about a call or a message only run while the display is on. */
-    if (Show)
+    if (Show && !Covered)
         SetThreadExecutionState(ES_DISPLAY_REQUIRED);
     return There;
 }
@@ -204,6 +206,7 @@ LineRun(
         ZeroMemory(&Status, sizeof(Status));
         Announce();
         LeaveCriticalSection(&Lock);
+        ProximityFollowCalls(Status.Calls);
     }
     while (WaitForSingleObject(Stop, RETRY_MILLISECONDS));
 
