@@ -58,4 +58,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Parmak izi algılayıcısına dokunun veya parolanızı girin."
+    IDS_LOGONUI_FINGER_UNKNOWN "Bu parmak izi tanınmadı. Yeniden deneyin veya parolanızı kullanın."
+    IDS_LOGONUI_FINGER_REJECTED "Algılayıcı parmağınızı okuyamadı. Yeniden dokunun."
+    IDS_LOGONUI_FINGER_LOCKOUT "Çok fazla deneme yapıldı. Parolanızı kullanın."
+    IDS_LOGONUI_FINGER_NOT_SET "Bu parmak izi oturum açma için ayarlanmamış. Parolanızı kullanın."
 END

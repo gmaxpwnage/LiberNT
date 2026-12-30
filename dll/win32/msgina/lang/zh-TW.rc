@@ -64,4 +64,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "觸碰指紋感應器或輸入密碼。"
+    IDS_LOGONUI_FINGER_UNKNOWN "無法辨識該指紋。請再試一次或使用密碼。"
+    IDS_LOGONUI_FINGER_REJECTED "感應器無法讀取您的手指。請再次觸碰。"
+    IDS_LOGONUI_FINGER_LOCKOUT "嘗試次數過多。請使用密碼。"
+    IDS_LOGONUI_FINGER_NOT_SET "此指紋未設定用於登入。請使用密碼。"
 END

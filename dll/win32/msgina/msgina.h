@@ -21,6 +21,7 @@ extern "C" {
 #include <ndk/rtlfuncs.h>
 #include <ndk/setypes.h> // For SE_*_PRIVILEGE
 #include <ntsecapi.h>
+#include <lmcons.h>
 
 #include <strsafe.h>
 
@@ -50,6 +51,11 @@ typedef struct
 
     ULONG nShutdownAction;
     INT nPendingAction;
+
+    /* Somebody whom a finger on the lock screen has identified */
+    WCHAR FingerUser[UNLEN + 1];
+    WCHAR FingerDomain[MAX_COMPUTERNAME_LENGTH + 1];
+    ULONGLONG FingerTime;
 
     /* Information to be filled during logon */
     WCHAR UserName[256];
@@ -99,6 +105,7 @@ MyLogonUser(
     LPWSTR lpszUsername,
     LPWSTR lpszDomain,
     LPWSTR lpszPassword,
+    BOOL Proven,
     SECURITY_LOGON_TYPE LogonType,
     PHANDLE phToken,
     PNTSTATUS SubStatus);
@@ -120,6 +127,7 @@ DoUnlock(
     IN PWSTR UserName,
     IN PWSTR Domain,
     IN PWSTR Password,
+    IN BOOL Proven,
     OUT PNTSTATUS SubStatus,
     OUT PINT Action);
 
@@ -143,6 +151,7 @@ DoLoginTasks(
     IN PWSTR UserName,
     IN PWSTR Domain,
     IN PWSTR Password,
+    IN BOOL Proven,
     IN SECURITY_LOGON_TYPE LogonType,
     OUT PNTSTATUS SubStatus);
 

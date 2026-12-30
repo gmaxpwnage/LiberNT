@@ -64,4 +64,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Dotknite sa snímača odtlačkov prstov alebo zadajte heslo."
+    IDS_LOGONUI_FINGER_UNKNOWN "Tento odtlačok prsta nebol rozpoznaný. Skúste to znova alebo použite heslo."
+    IDS_LOGONUI_FINGER_REJECTED "Snímač nedokázal prečítať váš prst. Dotknite sa ho znova."
+    IDS_LOGONUI_FINGER_LOCKOUT "Príliš veľa pokusov. Použite heslo."
+    IDS_LOGONUI_FINGER_NOT_SET "Tento odtlačok prsta nie je nastavený na prihlásenie. Použite heslo."
 END

@@ -56,4 +56,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Touch the fingerprint sensor or enter your password."
+    IDS_LOGONUI_FINGER_UNKNOWN "That fingerprint isn't recognized. Try again or use your password."
+    IDS_LOGONUI_FINGER_REJECTED "The sensor couldn't read your finger. Touch it again."
+    IDS_LOGONUI_FINGER_LOCKOUT "Too many tries. Use your password."
+    IDS_LOGONUI_FINGER_NOT_SET "This fingerprint isn't set up for sign-in. Use your password."
 END

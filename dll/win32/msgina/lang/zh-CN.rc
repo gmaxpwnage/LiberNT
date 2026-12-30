@@ -65,4 +65,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "选择“确定”立即重启。任何未保存的内容都将丢失。请仅将此作为最后手段使用。"
     IDS_LOGONUI_SIGN_IN "登录"
     IDS_LOGONUI_DATE_FORMAT "M月d日 dddd"
+    IDS_LOGONUI_FINGER_HINT "触摸指纹传感器或输入密码。"
+    IDS_LOGONUI_FINGER_UNKNOWN "无法识别该指纹。请重试或使用密码。"
+    IDS_LOGONUI_FINGER_REJECTED "传感器无法读取你的手指。请再次触摸。"
+    IDS_LOGONUI_FINGER_LOCKOUT "尝试次数过多。请使用密码。"
+    IDS_LOGONUI_FINGER_NOT_SET "此指纹未设置为用于登录。请使用密码。"
 END

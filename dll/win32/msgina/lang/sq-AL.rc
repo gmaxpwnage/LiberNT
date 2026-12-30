@@ -60,4 +60,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Prekni sensorin e gjurmëve të gishtave ose shkruani fjalëkalimin."
+    IDS_LOGONUI_FINGER_UNKNOWN "Kjo gjurmë gishti nuk njihet. Provoni përsëri ose përdorni fjalëkalimin."
+    IDS_LOGONUI_FINGER_REJECTED "Sensori nuk mundi të lexojë gishtin. Prekeni përsëri."
+    IDS_LOGONUI_FINGER_LOCKOUT "Shumë përpjekje. Përdorni fjalëkalimin."
+    IDS_LOGONUI_FINGER_NOT_SET "Kjo gjurmë gishti nuk është caktuar për hyrje. Përdorni fjalëkalimin."
 END

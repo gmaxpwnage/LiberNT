@@ -51,6 +51,100 @@ ConnectToLsa(
 static const CHAR User32TokenSourceName[] = "User32  ";
 C_ASSERT(sizeof(User32TokenSourceName) == RTL_FIELD_SIZE(TOKEN_SOURCE, SourceName) + 1);
 
+static
+NTSTATUS
+MakePasswordLogon(
+    _In_ PUNICODE_STRING DomainName,
+    _In_ PUNICODE_STRING UserName,
+    _In_ PUNICODE_STRING Password,
+    _In_ SECURITY_LOGON_TYPE LogonType,
+    _Out_ PVOID *Buffer,
+    _Out_ PULONG Length)
+{
+    PMSV1_0_INTERACTIVE_LOGON AuthInfo;
+    ULONG AuthInfoLength;
+    ULONG_PTR Ptr;
+
+    AuthInfoLength = sizeof(MSV1_0_INTERACTIVE_LOGON)+
+                     DomainName->MaximumLength +
+                     UserName->MaximumLength +
+                     Password->MaximumLength;
+
+    AuthInfo = RtlAllocateHeap(RtlGetProcessHeap(),
+                               HEAP_ZERO_MEMORY,
+                               AuthInfoLength);
+    if (AuthInfo == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    AuthInfo->MessageType = (LogonType == Unlock) ? MsV1_0WorkstationUnlockLogon : MsV1_0InteractiveLogon;
+
+    Ptr = (ULONG_PTR)AuthInfo + sizeof(MSV1_0_INTERACTIVE_LOGON);
+
+    AuthInfo->LogonDomainName.Length = DomainName->Length;
+    AuthInfo->LogonDomainName.MaximumLength = DomainName->MaximumLength;
+    AuthInfo->LogonDomainName.Buffer = (DomainName->Buffer == NULL) ? NULL : (PWCHAR)Ptr;
+    if (DomainName->MaximumLength > 0)
+    {
+        RtlCopyMemory(AuthInfo->LogonDomainName.Buffer,
+                      DomainName->Buffer,
+                      DomainName->MaximumLength);
+
+        Ptr += DomainName->MaximumLength;
+    }
+
+    AuthInfo->UserName.Length = UserName->Length;
+    AuthInfo->UserName.MaximumLength = UserName->MaximumLength;
+    AuthInfo->UserName.Buffer = (PWCHAR)Ptr;
+    if (UserName->MaximumLength > 0)
+    {
+        RtlCopyMemory(AuthInfo->UserName.Buffer,
+                      UserName->Buffer,
+                      UserName->MaximumLength);
+    }
+
+    Ptr += UserName->MaximumLength;
+
+    AuthInfo->Password.Length = Password->Length;
+    AuthInfo->Password.MaximumLength = Password->MaximumLength;
+    AuthInfo->Password.Buffer = (PWCHAR)Ptr;
+    if (Password->MaximumLength > 0)
+    {
+        RtlCopyMemory(AuthInfo->Password.Buffer,
+                      Password->Buffer,
+                      Password->MaximumLength);
+    }
+
+    *Buffer = AuthInfo;
+    *Length = AuthInfoLength;
+    return STATUS_SUCCESS;
+}
+
+/* For a user whom something else than the password has identified */
+static
+NTSTATUS
+MakeProvenLogon(
+    _In_ PUNICODE_STRING DomainName,
+    _In_ PUNICODE_STRING UserName,
+    _Out_ PVOID *Buffer,
+    _Out_ PULONG Length)
+{
+    PMSV1_0_S4U_LOGON AuthInfo;
+
+    *Length = sizeof(*AuthInfo) + UserName->Length + DomainName->Length;
+    *Buffer = AuthInfo = RtlAllocateHeap(RtlGetProcessHeap(), HEAP_ZERO_MEMORY, *Length);
+    if (AuthInfo == NULL)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    AuthInfo->MessageType = MsV1_0S4ULogon;
+    AuthInfo->UserPrincipalName.Length = AuthInfo->UserPrincipalName.MaximumLength = UserName->Length;
+    AuthInfo->UserPrincipalName.Buffer = (PWCHAR)(AuthInfo + 1);
+    RtlCopyMemory(AuthInfo->UserPrincipalName.Buffer, UserName->Buffer, UserName->Length);
+    AuthInfo->DomainName.Length = AuthInfo->DomainName.MaximumLength = DomainName->Length;
+    AuthInfo->DomainName.Buffer = AuthInfo->UserPrincipalName.Buffer + UserName->Length / sizeof(WCHAR);
+    RtlCopyMemory(AuthInfo->DomainName.Buffer, DomainName->Buffer, DomainName->Length);
+    return STATUS_SUCCESS;
+}
+
 NTSTATUS
 MyLogonUser(
     HANDLE LsaHandle,
@@ -58,6 +152,7 @@ MyLogonUser(
     LPWSTR lpszUsername,
     LPWSTR lpszDomain,
     LPWSTR lpszPassword,
+    BOOL Proven,
     SECURITY_LOGON_TYPE LogonType,
     PHANDLE phToken,
     PNTSTATUS SubStatus)
@@ -70,9 +165,8 @@ MyLogonUser(
     UNICODE_STRING DomainName;
     UNICODE_STRING UserName;
     UNICODE_STRING Password;
-    PMSV1_0_INTERACTIVE_LOGON AuthInfo = NULL;
+    PVOID AuthInfo = NULL;
     ULONG AuthInfoLength;
-    ULONG_PTR Ptr;
     TOKEN_SOURCE TokenSource;
     PTOKEN_GROUPS TokenGroups = NULL;
     PSID_AND_ATTRIBUTES Groups;
@@ -98,57 +192,12 @@ MyLogonUser(
     RtlInitUnicodeString(&Password,
                          lpszPassword);
 
-    AuthInfoLength = sizeof(MSV1_0_INTERACTIVE_LOGON)+
-                     DomainName.MaximumLength +
-                     UserName.MaximumLength +
-                     Password.MaximumLength;
-
-    AuthInfo = RtlAllocateHeap(RtlGetProcessHeap(),
-                               HEAP_ZERO_MEMORY,
-                               AuthInfoLength);
-    if (AuthInfo == NULL)
-    {
-        Status = STATUS_INSUFFICIENT_RESOURCES;
+    if (Proven)
+        Status = MakeProvenLogon(&DomainName, &UserName, &AuthInfo, &AuthInfoLength);
+    else
+        Status = MakePasswordLogon(&DomainName, &UserName, &Password, LogonType, &AuthInfo, &AuthInfoLength);
+    if (!NT_SUCCESS(Status))
         goto done;
-    }
-
-    AuthInfo->MessageType = (LogonType == Unlock) ? MsV1_0WorkstationUnlockLogon : MsV1_0InteractiveLogon;
-
-    Ptr = (ULONG_PTR)AuthInfo + sizeof(MSV1_0_INTERACTIVE_LOGON);
-
-    AuthInfo->LogonDomainName.Length = DomainName.Length;
-    AuthInfo->LogonDomainName.MaximumLength = DomainName.MaximumLength;
-    AuthInfo->LogonDomainName.Buffer = (DomainName.Buffer == NULL) ? NULL : (PWCHAR)Ptr;
-    if (DomainName.MaximumLength > 0)
-    {
-        RtlCopyMemory(AuthInfo->LogonDomainName.Buffer,
-                      DomainName.Buffer,
-                      DomainName.MaximumLength);
-
-        Ptr += DomainName.MaximumLength;
-    }
-
-    AuthInfo->UserName.Length = UserName.Length;
-    AuthInfo->UserName.MaximumLength = UserName.MaximumLength;
-    AuthInfo->UserName.Buffer = (PWCHAR)Ptr;
-    if (UserName.MaximumLength > 0)
-    {
-        RtlCopyMemory(AuthInfo->UserName.Buffer,
-                      UserName.Buffer,
-                      UserName.MaximumLength);
-    }
-
-    Ptr += UserName.MaximumLength;
-
-    AuthInfo->Password.Length = Password.Length;
-    AuthInfo->Password.MaximumLength = Password.MaximumLength;
-    AuthInfo->Password.Buffer = (PWCHAR)Ptr;
-    if (Password.MaximumLength > 0)
-    {
-        RtlCopyMemory(AuthInfo->Password.Buffer,
-                      Password.Buffer,
-                      Password.MaximumLength);
-    }
 
     /* Create the Logon SID*/
     AllocateLocallyUniqueId(&LogonId);
@@ -263,9 +312,7 @@ done:
 
     if (AuthInfo != NULL)
     {
-        /* Zero out the password buffers before freeing */
-        SecureZeroMemory(AuthInfo->Password.Buffer, AuthInfo->Password.MaximumLength);
-        SecureZeroMemory(&AuthInfo->Password, sizeof(AuthInfo->Password));
+        SecureZeroMemory(AuthInfo, AuthInfoLength);
         RtlFreeHeap(RtlGetProcessHeap(), 0, AuthInfo);
     }
 

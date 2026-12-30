@@ -56,4 +56,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "[OK] を選ぶとすぐに再起動します。保存していない内容はすべて失われます。最後の手段としてのみ使ってください。"
     IDS_LOGONUI_SIGN_IN "サインイン"
     IDS_LOGONUI_DATE_FORMAT "M月d日 dddd"
+    IDS_LOGONUI_FINGER_HINT "指紋センサーに触れるか、パスワードを入力してください。"
+    IDS_LOGONUI_FINGER_UNKNOWN "この指紋は認識されませんでした。もう一度試すか、パスワードを使用してください。"
+    IDS_LOGONUI_FINGER_REJECTED "指を読み取れませんでした。もう一度センサーに触れてください。"
+    IDS_LOGONUI_FINGER_LOCKOUT "試行回数が多すぎます。パスワードを使用してください。"
+    IDS_LOGONUI_FINGER_NOT_SET "この指紋はサインイン用に設定されていません。パスワードを使用してください。"
 END

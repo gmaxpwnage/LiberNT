@@ -56,4 +56,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "حدد موافق لإعادة التشغيل فورًا. سيتم فقد أي شيء لم تحفظه. استخدم هذا كملاذ أخير فقط."
     IDS_LOGONUI_SIGN_IN "تسجيل الدخول"
     IDS_LOGONUI_DATE_FORMAT "dddd، d MMMM"
+    IDS_LOGONUI_FINGER_HINT "المس مستشعر بصمة الإصبع أو أدخل كلمة المرور."
+    IDS_LOGONUI_FINGER_UNKNOWN "لم يتم التعرّف على بصمة الإصبع. حاول مرة أخرى أو استخدم كلمة المرور."
+    IDS_LOGONUI_FINGER_REJECTED "تعذّر على المستشعر قراءة إصبعك. المسه مرة أخرى."
+    IDS_LOGONUI_FINGER_LOCKOUT "محاولات كثيرة جدًا. استخدم كلمة المرور."
+    IDS_LOGONUI_FINGER_NOT_SET "لم يتم إعداد بصمة الإصبع هذه لتسجيل الدخول. استخدم كلمة المرور."
 END

@@ -56,4 +56,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Berør fingeravtrykkssensoren eller skriv inn passordet."
+    IDS_LOGONUI_FINGER_UNKNOWN "Fingeravtrykket ble ikke gjenkjent. Prøv på nytt eller bruk passordet."
+    IDS_LOGONUI_FINGER_REJECTED "Sensoren kunne ikke lese fingeren. Berør den på nytt."
+    IDS_LOGONUI_FINGER_LOCKOUT "For mange forsøk. Bruk passordet."
+    IDS_LOGONUI_FINGER_NOT_SET "Dette fingeravtrykket er ikke konfigurert for pålogging. Bruk passordet."
 END

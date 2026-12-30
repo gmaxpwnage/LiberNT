@@ -16,6 +16,7 @@ extern "C" {
 }
 #include <shellframe.h>
 #include "logonui.h"
+#include "finger.h"
 
 #define LOGONUI_TIMER_ANIMATION 1
 #define LOGONUI_TIMER_CLOCK     2
@@ -24,6 +25,9 @@ extern "C" {
 #define LOGONUI_CLOCK_MS        500
 #define LOGONUI_CONFIRM_MS      1600
 #define WM_LOGONUI_DONE         (WM_APP + 0x40)
+#define WM_LOGONUI_FINGER       (WM_APP + 0x41)
+#define LOGONUI_NOTE_MS         4000
+#define LOGONUI_FINGER_MS       10000
 #define LOGONUI_MAX_USERS       6
 #define LOGONUI_MAX_OPTIONS     4
 #define LOGONUI_TEXT            256
@@ -103,6 +107,7 @@ struct LogonJob
     WCHAR Password[LOGONUI_TEXT];
     WCHAR NewPassword[LOGONUI_TEXT];
     WCHAR Hint[LOGONUI_TEXT];
+    BOOL Proven;
     NTSTATUS Status;
     NTSTATUS SubStatus;
     INT Action;
@@ -657,6 +662,10 @@ public:
     HWND ConfirmEdit = NULL;
     WCHAR Users[LOGONUI_MAX_USERS][UNLEN + 1] = {};
     BOOL NoPassword[LOGONUI_MAX_USERS] = {};
+    BOOL HasFinger[LOGONUI_MAX_USERS] = {};
+    PFINGER_LISTENER Fingers = NULL;
+    BOOL FingerLockout = FALSE;
+    ULONGLONG NoteTime = 0;
     int UserCount = 0;
     int Selected = 0;
     WCHAR Message[512] = L"";
@@ -754,6 +763,7 @@ public:
         {
             StringCchCopyW(Users[0], _countof(Users[0]), Context->UserName);
             NoPassword[0] = IsUserPasswordBlank(Context->UserName);
+            HasFinger[0] = FingerIsEnrolled(Context->UserName);
             UserCount = 1;
             Selected = 0;
             return;
@@ -773,6 +783,7 @@ public:
                     continue;
                 StringCchCopyW(Users[UserCount], _countof(Users[UserCount]), Info[i].usri1_name);
                 NoPassword[UserCount] = IsLogonUserPasswordBlank(Users[UserCount]);
+                HasFinger[UserCount] = FingerIsEnrolled(Users[UserCount]);
                 if (!_wcsicmp(Users[UserCount], Context->UserName))
                     Default = UserCount;
                 UserCount++;
@@ -960,6 +971,7 @@ public:
         }
         if (Pending)
             PostMessageW(Window, WM_LOGONUI_DONE, 0, (LPARAM)Pending);
+        StartFingers();
         return TRUE;
     }
 
@@ -967,6 +979,8 @@ public:
     {
         if (g_LockWindow == Window)
             g_LockWindow = NULL;
+        FingerStop(Fingers);
+        Fingers = NULL;
         if (Worker)
         {
             WaitForSingleObject(Worker, INFINITE);
@@ -1477,9 +1491,10 @@ public:
                 Finish(WLX_SAS_ACTION_LOGON, Done);
                 return;
             }
-            if (Done->Status == STATUS_PASSWORD_EXPIRED || Done->Status == STATUS_PASSWORD_MUST_CHANGE ||
-                (Done->Status == STATUS_ACCOUNT_RESTRICTION &&
-                 (Done->SubStatus == STATUS_PASSWORD_EXPIRED || Done->SubStatus == STATUS_PASSWORD_MUST_CHANGE)))
+            if (!Done->Proven &&
+                (Done->Status == STATUS_PASSWORD_EXPIRED || Done->Status == STATUS_PASSWORD_MUST_CHANGE ||
+                 (Done->Status == STATUS_ACCOUNT_RESTRICTION &&
+                  (Done->SubStatus == STATUS_PASSWORD_EXPIRED || Done->SubStatus == STATUS_PASSWORD_MUST_CHANGE))))
             {
                 NTSTATUS Reason = Done->Status == STATUS_ACCOUNT_RESTRICTION ? Done->SubStatus : Done->Status;
 
@@ -1518,6 +1533,8 @@ public:
             {
                 Error = IDS_LOGONUI_FAILED;
             }
+            if (Done->Proven && (Error == IDS_LOGONUI_WRONG_PASSWORD || Error == IDS_LOGONUI_FAILED))
+                Error = IDS_LOGONUI_FINGER_NOT_SET;
         }
         else if (Done->Kind == Job::Unlock)
         {
@@ -1527,7 +1544,7 @@ public:
                 return;
             }
             if (NT_SUCCESS(Done->Status))
-                Error = IDS_LOGONUI_UNLOCK_OTHER;
+                Error = Done->Proven ? IDS_LOGONUI_FINGER_UNKNOWN : IDS_LOGONUI_UNLOCK_OTHER;
             else if (Done->Status == STATUS_ACCOUNT_LOCKED_OUT)
                 Error = IDS_LOGONUI_LOCKED_OUT;
             else if (Done->Status == STATUS_ACCOUNT_RESTRICTION && Done->SubStatus == STATUS_ACCOUNT_DISABLED)
@@ -1535,7 +1552,7 @@ public:
             else if (Done->Status == STATUS_ACCOUNT_RESTRICTION)
                 Error = IDS_LOGONUI_RESTRICTION;
             else
-                Error = IDS_LOGONUI_WRONG_PASSWORD;
+                Error = Done->Proven ? IDS_LOGONUI_FINGER_NOT_SET : IDS_LOGONUI_WRONG_PASSWORD;
         }
         else if (Done->Kind == Job::Change)
         {
@@ -1598,6 +1615,85 @@ public:
             StringCchCatW(Message, _countof(Message), Done->Hint);
         }
         Release(Done);
+    }
+
+    void StartFingers()
+    {
+        BOOL Signing = Mode == LogonUiSignIn || Mode == LogonUiUnlock;
+        BOOL Fresh = Context->FingerUser[0] && GetTickCount64() - Context->FingerTime < LOGONUI_FINGER_MS;
+
+        if ((!Signing && Mode != LogonUiNotice && Mode != LogonUiLockedNotice) || Context->bLiveSystem ||
+            GetSystemMetrics(SM_REMOTESESSION))
+            return;
+        if (Signing && Fresh && Current == Page::SignIn && !Pending)
+            SubmitFinger(Context->FingerUser, Context->FingerDomain);
+        Context->FingerUser[0] = UNICODE_NULL;
+        Fingers = FingerListen(Window, WM_LOGONUI_FINGER);
+    }
+
+    void SubmitFinger(PCWSTR User, PCWSTR Domain)
+    {
+        LogonJob *Request = NewJob(Mode == LogonUiUnlock ? Job::Unlock : Job::Logon);
+        int i;
+
+        if (!Request)
+            return;
+        for (i = 0; Mode == LogonUiSignIn && i < UserCount; i++)
+        {
+            if (!_wcsicmp(Users[i], User))
+            {
+                Selected = i;
+                Layout(0);
+            }
+        }
+        StringCchCopyW(Request->User, _countof(Request->User), User);
+        StringCchCopyW(Request->Domain, _countof(Request->Domain), Domain);
+        Request->Proven = TRUE;
+        BeginJob(Request);
+    }
+
+    void Note(UINT Id)
+    {
+        SetMessage(Id, NULL);
+        NoteTime = GetTickCount64();
+        InvalidateRect(Window, NULL, FALSE);
+    }
+
+    void FingerTouched(PFINGER_RESULT Touch)
+    {
+        BOOL Lock = Current == Page::Lock;
+
+        if (Busy || Completed || Dismissed || (!Lock && Current != Page::SignIn))
+            return;
+        SetThreadExecutionState(ES_DISPLAY_REQUIRED);
+        if (Touch->Status == WINBIO_E_CRED_PROV_SECURITY_LOCKOUT)
+        {
+            FingerLockout = TRUE;
+            Note(IDS_LOGONUI_FINGER_LOCKOUT);
+        }
+        else if (Touch->Status == WINBIO_E_CRED_PROV_NO_CREDENTIAL)
+        {
+            Note(IDS_LOGONUI_FINGER_NOT_SET);
+        }
+        else if (Touch->Status == WINBIO_E_BAD_CAPTURE)
+        {
+            Note(IDS_LOGONUI_FINGER_REJECTED);
+        }
+        else if (FAILED(Touch->Status))
+        {
+            Note(IDS_LOGONUI_FINGER_UNKNOWN);
+        }
+        else if (!Lock)
+        {
+            SubmitFinger(Touch->User, Touch->Domain);
+        }
+        else if (!CadRequired)
+        {
+            StringCchCopyW(Context->FingerUser, _countof(Context->FingerUser), Touch->User);
+            StringCchCopyW(Context->FingerDomain, _countof(Context->FingerDomain), Touch->Domain);
+            Context->FingerTime = GetTickCount64();
+            Dismiss();
+        }
     }
 
     void Release(LogonJob *Done)
@@ -1952,6 +2048,12 @@ public:
         GetDateFormatW(LOCALE_USER_DEFAULT, 0, &Now, Format, Date, _countof(Date));
         Text(Dc, ClockFont, ClockText, Clock, DT_CENTER | DT_SINGLELINE | DT_BOTTOM, RGB(255, 255, 255));
         Text(Dc, DateFont, Date, DateRect, DT_CENTER | DT_SINGLELINE, RGB(244, 244, 244));
+        if (Message[0])
+        {
+            RECT NoteRect = {Center - S(400), HintRect.top - S(48), Center + S(400), HintRect.top - S(8)};
+
+            Text(Dc, SmallFont, Message, NoteRect, DT_CENTER | DT_SINGLELINE | DT_VCENTER, RGB(255, 255, 255));
+        }
         LoadText(CadRequired ? (Locked() ? IDS_LOGONUI_HINT_CAD_UNLOCK : IDS_LOGONUI_HINT_CAD_SIGNIN)
                              : (Locked() ? IDS_LOGONUI_HINT_UNLOCK : IDS_LOGONUI_HINT_SIGNIN),
                  Hint, _countof(Hint));
@@ -2051,6 +2153,13 @@ public:
         {
             LoadText(IDS_LOGONUI_CAPSLOCK, Caps, _countof(Caps));
             Text(Dc, SmallFont, Caps, MessageRect, DT_CENTER | DT_SINGLELINE, RGB(236, 236, 236));
+        }
+        else if (Current == Page::SignIn && Fingers && !FingerLockout && !OtherUser() && HasFinger[Selected])
+        {
+            WCHAR Hint[128];
+
+            LoadText(IDS_LOGONUI_FINGER_HINT, Hint, _countof(Hint));
+            Text(Dc, SmallFont, Hint, MessageRect, DT_CENTER | DT_WORDBREAK, RGB(236, 236, 236));
         }
     }
 
@@ -2269,6 +2378,13 @@ public:
         BOOL Caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
 
         UpdateClock();
+        if (NoteTime && GetTickCount64() - NoteTime >= LOGONUI_NOTE_MS)
+        {
+            NoteTime = 0;
+            if (Current == Page::Lock)
+                Message[0] = UNICODE_NULL;
+            InvalidateRect(Window, NULL, FALSE);
+        }
         if (Caps != CapsLock)
         {
             CapsLock = Caps;
@@ -2280,13 +2396,15 @@ public:
 static VOID
 RunLogon(PGINA_CONTEXT Context, LogonJob *Pending)
 {
-    Pending->Status = DoLoginTasks(Context, Pending->User, Pending->Domain, Pending->Password,
+    Pending->Status = DoLoginTasks(Context, Pending->User, Pending->Domain, Pending->Password, Pending->Proven,
                                    GetSystemMetrics(SM_REMOTESESSION) ? RemoteInteractive : Interactive,
                                    &Pending->SubStatus);
     if (NT_SUCCESS(Pending->Status))
     {
         if (!GinaCreateProfile(Context, Pending->User, Pending->Domain, Pending->Password))
             Pending->Status = STATUS_UNSUCCESSFUL;
+        else if (!Pending->Proven && Pending->Password[0])
+            FingerPasswordAccepted();
         SecureZeroMemory(Context->Password, sizeof(Context->Password));
     }
     else if (Pending->Status == STATUS_LOGON_FAILURE)
@@ -2308,8 +2426,10 @@ LogonJobThread(PVOID Parameter)
     }
     else if (Pending->Kind == Job::Unlock)
     {
-        Pending->Status = DoUnlock(Context, Pending->User, Pending->Domain, Pending->Password,
+        Pending->Status = DoUnlock(Context, Pending->User, Pending->Domain, Pending->Password, Pending->Proven,
                                    &Pending->SubStatus, &Pending->Action);
+        if (NT_SUCCESS(Pending->Status) && !Pending->Proven && Pending->Password[0])
+            FingerPasswordAccepted();
         if (Pending->Status == STATUS_LOGON_FAILURE)
             GetUserPasswordHint(Pending->User, Pending->Hint, _countof(Pending->Hint));
     }
@@ -2432,6 +2552,11 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
 
         case WM_LOGONUI_DONE:
             Screen->JobDone((LogonJob *)lParam);
+            return TRUE;
+
+        case WM_LOGONUI_FINGER:
+            Screen->FingerTouched((PFINGER_RESULT)lParam);
+            HeapFree(GetProcessHeap(), 0, (PVOID)lParam);
             return TRUE;
 
         case WM_DISPLAYCHANGE:

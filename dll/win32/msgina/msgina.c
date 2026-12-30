@@ -782,6 +782,7 @@ DoUnlock(
     IN PWSTR UserName,
     IN PWSTR Domain,
     IN PWSTR Password,
+    IN BOOL Proven,
     OUT PNTSTATUS SubStatus,
     OUT PINT Action)
 {
@@ -805,6 +806,7 @@ DoUnlock(
                          UserName,
                          Domain,
                          Password,
+                         Proven,
                          Unlock,
                          &hToken,
                          SubStatus);
@@ -815,7 +817,7 @@ DoUnlock(
     }
 
     if ((pgContext->UserToken != NULL && IsSameTokenUser(hToken, pgContext->UserToken)) ||
-        IsAdminToken(hToken))
+        (!Proven && IsAdminToken(hToken)))
         *Action = WLX_SAS_ACTION_UNLOCK_WKSTA;
 
     CloseHandle(hToken);
@@ -983,6 +985,7 @@ DoLoginTasks(
     IN PWSTR UserName,
     IN PWSTR Domain,
     IN PWSTR Password,
+    IN BOOL Proven,
     IN SECURITY_LOGON_TYPE LogonType,
     OUT PNTSTATUS SubStatus)
 {
@@ -1000,6 +1003,7 @@ DoLoginTasks(
                          UserName,
                          Domain,
                          Password,
+                         Proven,
                          LogonType,
                          &pgContext->UserToken,
                          SubStatus);
@@ -1212,7 +1216,7 @@ RemoteLogon(
         return WLX_SAS_ACTION_NONE;
 
     Status = DoLoginTasks(pgContext, Credentials.pszUserName, Credentials.pszDomain, Credentials.pszPassword,
-                          RemoteInteractive, &SubStatus);
+                          FALSE, RemoteInteractive, &SubStatus);
     if (NT_SUCCESS(Status) &&
         GinaCreateProfile(pgContext, Credentials.pszUserName, Credentials.pszDomain, Credentials.pszPassword))
     {

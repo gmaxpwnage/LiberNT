@@ -56,4 +56,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Sentuh sensor sidik jari atau masukkan kata sandi Anda."
+    IDS_LOGONUI_FINGER_UNKNOWN "Sidik jari itu tidak dikenali. Coba lagi atau gunakan kata sandi Anda."
+    IDS_LOGONUI_FINGER_REJECTED "Sensor tidak dapat membaca jari Anda. Sentuh lagi."
+    IDS_LOGONUI_FINGER_LOCKOUT "Terlalu banyak percobaan. Gunakan kata sandi Anda."
+    IDS_LOGONUI_FINGER_NOT_SET "Sidik jari ini belum disiapkan untuk masuk. Gunakan kata sandi Anda."
 END

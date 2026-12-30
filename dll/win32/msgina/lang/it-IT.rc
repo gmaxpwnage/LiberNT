@@ -65,4 +65,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Tocca il sensore di impronte digitali o immetti la password."
+    IDS_LOGONUI_FINGER_UNKNOWN "Impronta digitale non riconosciuta. Riprova o usa la password."
+    IDS_LOGONUI_FINGER_REJECTED "Il sensore non ha potuto leggere il dito. Toccalo di nuovo."
+    IDS_LOGONUI_FINGER_LOCKOUT "Troppi tentativi. Usa la password."
+    IDS_LOGONUI_FINGER_NOT_SET "Questa impronta digitale non è configurata per l'accesso. Usa la password."
 END

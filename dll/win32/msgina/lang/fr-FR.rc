@@ -56,4 +56,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Sélectionnez OK pour redémarrer immédiatement. Tout ce que vous n'avez pas enregistré sera perdu. N'utilisez cette option qu'en dernier recours."
     IDS_LOGONUI_SIGN_IN "Se connecter"
     IDS_LOGONUI_DATE_FORMAT "dddd d MMMM"
+    IDS_LOGONUI_FINGER_HINT "Touchez le capteur d'empreintes digitales ou entrez votre mot de passe."
+    IDS_LOGONUI_FINGER_UNKNOWN "Cette empreinte digitale n'est pas reconnue. Réessayez ou utilisez votre mot de passe."
+    IDS_LOGONUI_FINGER_REJECTED "Le capteur n'a pas pu lire votre doigt. Touchez-le à nouveau."
+    IDS_LOGONUI_FINGER_LOCKOUT "Trop de tentatives. Utilisez votre mot de passe."
+    IDS_LOGONUI_FINGER_NOT_SET "Cette empreinte digitale n'est pas configurée pour la connexion. Utilisez votre mot de passe."
 END

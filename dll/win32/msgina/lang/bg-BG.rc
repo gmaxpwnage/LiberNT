@@ -56,4 +56,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Докоснете сензора за пръстови отпечатъци или въведете паролата си."
+    IDS_LOGONUI_FINGER_UNKNOWN "Този пръстов отпечатък не е разпознат. Опитайте отново или използвайте паролата си."
+    IDS_LOGONUI_FINGER_REJECTED "Сензорът не можа да прочете пръста ви. Докоснете го отново."
+    IDS_LOGONUI_FINGER_LOCKOUT "Твърде много опити. Използвайте паролата си."
+    IDS_LOGONUI_FINGER_NOT_SET "Този пръстов отпечатък не е настроен за влизане. Използвайте паролата си."
 END

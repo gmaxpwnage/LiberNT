@@ -58,4 +58,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Коснитесь сканера отпечатков пальцев или введите пароль."
+    IDS_LOGONUI_FINGER_UNKNOWN "Отпечаток пальца не распознан. Повторите попытку или используйте пароль."
+    IDS_LOGONUI_FINGER_REJECTED "Сканеру не удалось считать палец. Коснитесь его еще раз."
+    IDS_LOGONUI_FINGER_LOCKOUT "Слишком много попыток. Используйте пароль."
+    IDS_LOGONUI_FINGER_NOT_SET "Этот отпечаток пальца не настроен для входа. Используйте пароль."
 END

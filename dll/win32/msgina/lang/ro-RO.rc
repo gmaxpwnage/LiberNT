@@ -65,4 +65,9 @@ BEGIN
     IDS_LOGONUI_EMERGENCY_TEXT "Select OK to restart right away. Anything you haven't saved will be lost. Use this only as a last resort."
     IDS_LOGONUI_SIGN_IN "Sign in"
     IDS_LOGONUI_DATE_FORMAT "dddd, MMMM d"
+    IDS_LOGONUI_FINGER_HINT "Atingeți senzorul de amprentă sau introduceți parola."
+    IDS_LOGONUI_FINGER_UNKNOWN "Amprenta nu este recunoscută. Încercați din nou sau utilizați parola."
+    IDS_LOGONUI_FINGER_REJECTED "Senzorul nu a putut citi degetul. Atingeți-l din nou."
+    IDS_LOGONUI_FINGER_LOCKOUT "Prea multe încercări. Utilizați parola."
+    IDS_LOGONUI_FINGER_NOT_SET "Această amprentă nu este configurată pentru conectare. Utilizați parola."
 END
