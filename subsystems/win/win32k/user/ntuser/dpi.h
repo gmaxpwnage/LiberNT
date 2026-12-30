@@ -34,6 +34,7 @@ BOOL UserDpiIsVirtualCaller(VOID);
 BOOL UserDpiIsVirtualWindow(_In_opt_ PWND Wnd);
 LONG UserDpiToLogical(_In_ LONG Value);
 LONG UserDpiToPhysical(_In_ LONG Value);
+BOOL UserDpiMoveToLogical(_In_ LONG From, _In_ LONG To, _Out_ PLONG Distance);
 VOID UserDpiPointToLogical(_Inout_ PPOINT Point);
 VOID UserDpiPointToPhysical(_Inout_ PPOINT Point);
 VOID UserDpiRectToLogical(_Inout_ PRECT Rect);

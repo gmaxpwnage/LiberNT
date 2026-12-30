@@ -120,6 +120,7 @@ list(APPEND SOURCE
     GetKeyState.c
     MouseLLNoMotion.c
     MouseMoveOnWindowChange.c
+    MoveCoveredChild.c
     MoveSizeCapture.c
     GuiThreadConversion.c
     KeyboardTypeAhead.c

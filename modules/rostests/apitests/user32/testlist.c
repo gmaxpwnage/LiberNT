@@ -122,6 +122,7 @@ extern void func_GetKeyboardLayoutName(void);
 extern void func_GetKeyState(void);
 extern void func_MouseLLNoMotion(void);
 extern void func_MouseMoveOnWindowChange(void);
+extern void func_MoveCoveredChild(void);
 extern void func_MoveSizeCapture(void);
 extern void func_KeyboardTypeAhead(void);
 extern void func_GetMessageTime(void);
@@ -418,6 +419,7 @@ const struct test winetest_testlist[] =
     { "GetKeyState", func_GetKeyState },
     { "MouseLLNoMotion", func_MouseLLNoMotion },
     { "MouseMoveOnWindowChange", func_MouseMoveOnWindowChange },
+    { "MoveCoveredChild", func_MoveCoveredChild },
     { "MoveSizeCapture", func_MoveSizeCapture },
     { "KeyboardTypeAhead", func_KeyboardTypeAhead },
     { "GetMessageTime", func_GetMessageTime },

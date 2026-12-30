@@ -2566,6 +2566,19 @@ IntCompositionGetRedirectSurface(_In_ PWND Wnd)
 }
 
 BOOL
+IntCompositionIsLogicalChild(_In_ PWND Wnd)
+{
+    PWND Ancestor = IntCompositionTopLevel(Wnd);
+    REDIRECT_ENTRY *e;
+
+    if (!gbCompositionEnabled || Ancestor == NULL || Ancestor == Wnd)
+        return FALSE;
+
+    e = IntCompositionFind(Ancestor);
+    return e != NULL && e->Redirect.psurf != NULL && e->Redirect.Virtual;
+}
+
+BOOL
 IntCompositionCanHoldSize(_In_ LONG cx, _In_ LONG cy)
 {
     ULONG Stride, Bytes;
@@ -7982,6 +7995,7 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
     PDC pdc;
     RECTL rcOwn, rcSurf;
     POINTL Origin, AncestorOrigin;
+    POINT AncestorClientLog = {0, 0};
     PREGION prgn;
     BOOL bPrint;
     BOOL Virtual;
@@ -8069,9 +8083,10 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
     ClientSpace = Virtual && (Wnd != ancestor || !(DcxFlags & DCX_WINDOW));
     if (ClientSpace)
     {
-        POINT AncestorClientLog = { ancestor->rcClient.left, ancestor->rcClient.top };
         POINT OwnLog = { rcOwn.left, rcOwn.top };
 
+        AncestorClientLog.x = ancestor->rcClient.left;
+        AncestorClientLog.y = ancestor->rcClient.top;
         UserDpiPointToLogical(&AncestorClientLog);
         UserDpiPointToLogical(&OwnLog);
         Origin.x = (ancestor->rcClient.left - ancestor->rcWindow.left) + (OwnLog.x - AncestorClientLog.x);
@@ -8149,14 +8164,13 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
             IntGdiCombineRgn(prgn, prgn, prgnClientScreen, RGN_AND);
             REGION_Delete(prgnClientScreen);
         }
-        REGION_bOffsetRgn(prgn, -ancestor->rcClient.left, -ancestor->rcClient.top);
         prgnLogical = UserDpiCreateLogicalRegion(prgn);
         REGION_Delete(prgn);
         prgn = prgnLogical;
         if (prgn == NULL)
             return;
 
-        REGION_bOffsetRgn(prgn, ClientPhysX, ClientPhysY);
+        REGION_bOffsetRgn(prgn, ClientPhysX - AncestorClientLog.x, ClientPhysY - AncestorClientLog.y);
         rcSurf.left = ClientPhysX;
         rcSurf.top = ClientPhysY;
         rcSurf.right = Redirect->ClientLogCx > 0 ? min(ClientPhysX + Redirect->ClientLogCx, Redirect->cx) : ClientPhysX;
@@ -8191,24 +8205,16 @@ IntCompositionRedirectDC(_In_opt_ PWND Wnd, _In_ HDC hDC, _In_ ULONG DcxFlags, _
         {
             if (ClientSpace)
             {
-                PREGION prgnTmp = IntSysCreateRectpRgn(0, 0, 0, 0);
-                if (prgnTmp != NULL)
-                {
-                    PREGION prgnLogical;
+                PREGION prgnLogical = UserDpiCreateLogicalRegion(prgnClip);
 
-                    IntGdiCombineRgn(prgnTmp, prgnClip, NULL, RGN_COPY);
-                    REGION_bOffsetRgn(prgnTmp, -ancestor->rcClient.left, -ancestor->rcClient.top);
-                    prgnLogical = UserDpiCreateLogicalRegion(prgnTmp);
-                    REGION_Delete(prgnTmp);
-                    if (prgnLogical != NULL)
-                    {
-                        REGION_bOffsetRgn(prgnLogical,
-                                          ancestor->rcClient.left - ancestor->rcWindow.left,
-                                          ancestor->rcClient.top - ancestor->rcWindow.top);
-                        IntGdiCombineRgn(prgn, prgn, prgnLogical,
-                                         (DcxFlags & DCX_INTERSECTRGN) ? RGN_AND : RGN_DIFF);
-                        REGION_Delete(prgnLogical);
-                    }
+                if (prgnLogical != NULL)
+                {
+                    REGION_bOffsetRgn(prgnLogical,
+                                      ancestor->rcClient.left - ancestor->rcWindow.left - AncestorClientLog.x,
+                                      ancestor->rcClient.top - ancestor->rcWindow.top - AncestorClientLog.y);
+                    IntGdiCombineRgn(prgn, prgn, prgnLogical,
+                                     (DcxFlags & DCX_INTERSECTRGN) ? RGN_AND : RGN_DIFF);
+                    REGION_Delete(prgnLogical);
                 }
             }
             else

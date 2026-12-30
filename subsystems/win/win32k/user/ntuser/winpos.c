@@ -2527,6 +2527,8 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
    ULONG WvrFlags = 0;
    RECTL OldWindowRect, OldClientRect;
    LONG ClientShiftX = 0, ClientShiftY = 0;
+   LONG LogicalDx = 0, LogicalDy = 0;
+   BOOL LogicalChild;
    BOOL ClientMoved = FALSE;
    BOOL CopyClientMove = TRUE;
    PREGION StaleRgn = NULL;
@@ -2873,6 +2875,19 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
          }
       }
 
+      LogicalChild = IntCompositionIsLogicalChild(Window);
+      if (LogicalChild)
+      {
+         const RECTL *From = ClientMoved ? &NewClientRect : &NewWindowRect;
+         const RECTL *To = ClientMoved ? &OldClientRect : &OldWindowRect;
+
+         if (!UserDpiMoveToLogical(From->left, To->left, &LogicalDx) ||
+             !UserDpiMoveToLogical(From->top, To->top, &LogicalDy))
+         {
+            CopyClientMove = FALSE;
+         }
+      }
+
       /* Determine the new visible region */
       VisAfter = bComposited ? VIS_ComputeRedirectedRegion(Window, FALSE) :
                  IntCompositionComputeVisibleRegion(Window, FALSE, FALSE,
@@ -3050,11 +3065,18 @@ co_WinPosBatchApply(PWINPOS_ENTRY Entry)
                    ClientMoved )
          {
             RECTL DisplayAreaRect;
+            LONG SourceDx = OldWindowRect.left - NewWindowRect.left + ClientShiftX;
+            LONG SourceDy = OldWindowRect.top - NewWindowRect.top + ClientShiftY;
 
+            if (LogicalChild)
+            {
+               SourceDx = LogicalDx;
+               SourceDy = LogicalDy;
+               UserDpiRectToLogical((PRECT)&CopyRect);
+               RECTL_vInflateRect(&CopyRect, 1, 1);
+            }
             RECTL_bUnionRect(&DisplayAreaRect, &OldWindowRect, &NewWindowRect);
-            WinPosCopyWindowBits(Window, CopyRgn, &CopyRect, &DisplayAreaRect,
-                                 OldWindowRect.left - NewWindowRect.left + ClientShiftX,
-                                 OldWindowRect.top - NewWindowRect.top + ClientShiftY);
+            WinPosCopyWindowBits(Window, CopyRgn, &CopyRect, &DisplayAreaRect, SourceDx, SourceDy);
             IntValidateParent(Window, CopyRgn);
          }
       }

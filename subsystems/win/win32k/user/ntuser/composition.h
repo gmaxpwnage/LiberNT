@@ -163,6 +163,7 @@ extern PWND g_UpdateLayeredDrawWnd;
 /* Redirection surface for a window (NULL when composition is off or the window
  * is not redirected — callers then fall back to the primary). */
 PSURFACE IntCompositionGetRedirectSurface(_In_ PWND Wnd);
+BOOL IntCompositionIsLogicalChild(_In_ PWND Wnd);
 
 PREGION IntCompositionComputeVisibleRegion(_In_ PWND Wnd, _In_ BOOLEAN ClientArea, _In_ BOOLEAN ClipChildren, _In_ BOOLEAN ClipSiblings);
 

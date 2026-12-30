@@ -1247,7 +1247,7 @@ public:
         if (!Edit)
             return;
         SetWindowPos(Edit, NULL, Field.left + S(12) + Offset, (Field.top + Field.bottom - EditHeight) / 2,
-                     Right - Field.left - S(12), EditHeight, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
+                     Right - Field.left - S(12), EditHeight, SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
     void Layout(int Offset)

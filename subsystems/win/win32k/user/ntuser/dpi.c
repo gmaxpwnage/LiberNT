@@ -80,6 +80,17 @@ UserDpiToPhysical(_In_ LONG Value)
     return UserDpiMulDiv(Value, (LONG)UserGetSystemDpi(), USER_SYSTEM_DPI_DEFAULT);
 }
 
+/* Fails if the pixels between the two places do not all move by the same logical distance */
+BOOL
+UserDpiMoveToLogical(_In_ LONG From, _In_ LONG To, _Out_ PLONG Distance)
+{
+    LONGLONG Product = ((LONGLONG)To - From) * USER_SYSTEM_DPI_DEFAULT;
+    LONG Dpi = (LONG)UserGetSystemDpi();
+
+    *Distance = (LONG)(Product / Dpi);
+    return Product % Dpi == 0 && (Product == 0 || (From >= 0 && To >= 0));
+}
+
 VOID
 UserDpiPointToLogical(_Inout_ PPOINT Point)
 {
