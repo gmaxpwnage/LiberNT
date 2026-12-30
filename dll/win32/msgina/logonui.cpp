@@ -21,9 +21,11 @@ extern "C" {
 #define LOGONUI_TIMER_ANIMATION 1
 #define LOGONUI_TIMER_CLOCK     2
 #define LOGONUI_TIMER_FINISH    3
+#define LOGONUI_TIMER_KEYBOARD  4
 #define LOGONUI_FRAME_MS        15
 #define LOGONUI_CLOCK_MS        500
 #define LOGONUI_CONFIRM_MS      1600
+#define LOGONUI_KEYBOARD_MS     100
 #define WM_LOGONUI_DONE         (WM_APP + 0x40)
 #define WM_LOGONUI_FINGER       (WM_APP + 0x41)
 #define LOGONUI_NOTE_MS         4000
@@ -36,6 +38,7 @@ extern "C" {
 #define LOGONUI_PASSWORD_CHAR   0x2022
 #define LOGONUI_CUE_PROP        L"LiberNTLogonCue"
 #define LOGONUI_COVER_CLASS     L"LiberNTLogonCover"
+#define LOGONUI_OSK_CLASS       L"OSKMainWindow"
 
 enum class Page
 {
@@ -73,6 +76,7 @@ enum Hit
     HitCancel,
     HitOk,
     HitEmergency,
+    HitKeyboard,
     HitUser = 100,
     HitOption = 200
 };
@@ -186,6 +190,16 @@ CoverWindowProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
     }
 
     return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+/* How far the fields, and the message below them if there is room, have to go up to stay above the on-screen keyboard.
+ * The upper edge of the keyboard is 0 without one. */
+static int
+KeyboardLift(int FieldsTop, int FieldsBottom, int MessageBottom, int KeyboardTop)
+{
+    if (MessageBottom <= KeyboardTop || FieldsBottom - FieldsTop > KeyboardTop)
+        return 0;
+    return min(MessageBottom - KeyboardTop, FieldsTop);
 }
 
 static float
@@ -684,12 +698,16 @@ public:
     HANDLE Worker = NULL;
     LogonJob *Pending = NULL;
     BOOL Busy = FALSE;
+    HANDLE KeyboardProcess = NULL;
+    DWORD KeyboardId = 0;
+    HWND KeyboardWindow = NULL;
+    int KeyboardTop = 0;
     ULONGLONG BusyStart = 0;
     WCHAR ClockText[64] = L"";
     BOOL CapsLock = FALSE;
     RECT Avatar = {}, Name = {}, Title = {}, Subtitle = {}, UserField = {}, PasswordField = {}, OldField = {},
-         NewField = {}, ConfirmField = {}, Submit = {}, MessageRect = {}, Power = {}, Cancel = {}, Ok = {},
-         LegalRect = {};
+         NewField = {}, ConfirmField = {}, Submit = {}, MessageRect = {}, Power = {}, Keyboard = {}, Cancel = {},
+         Ok = {}, LegalRect = {};
     RECT UserItems[LOGONUI_MAX_USERS + 1] = {};
     RECT OptionRows[_countof(PowerChoices)] = {};
 
@@ -717,6 +735,11 @@ public:
     BOOL Passwordless() const
     {
         return !OtherUser() && NoPassword[Selected];
+    }
+
+    BOOL AsksPassword() const
+    {
+        return !Busy && !Completed && (Current == Page::Password || (Current == Page::SignIn && !Passwordless()));
     }
 
     PCWSTR SelectedName() const
@@ -981,6 +1004,7 @@ public:
             g_LockWindow = NULL;
         FingerStop(Fingers);
         Fingers = NULL;
+        CloseKeyboard();
         if (Worker)
         {
             WaitForSingleObject(Worker, INFINITE);
@@ -1223,7 +1247,7 @@ public:
         if (!Edit)
             return;
         SetWindowPos(Edit, NULL, Field.left + S(12) + Offset, (Field.top + Field.bottom - EditHeight) / 2,
-                     Right - Field.left - S(12), EditHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+                     Right - Field.left - S(12), EditHeight, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOCOPYBITS);
     }
 
     void Layout(int Offset)
@@ -1231,6 +1255,7 @@ public:
         int Center = Width / 2, FieldWidth = S(316), FieldHeight = S(42), y, i;
 
         SetRect(&Power, Width - S(24) - S(46), Height - S(24) - S(46), Width - S(24), Height - S(24));
+        SetRect(&Keyboard, Power.left - S(12) - S(46), Power.top, Power.left - S(12), Power.bottom);
         SetRect(&Cancel, Power.left - S(16) - S(132), Power.top + S(2), Power.left - S(16), Power.bottom - S(2));
 
         if (Current == Page::SignIn)
@@ -1260,6 +1285,8 @@ public:
 
                 SetRect(&UserItems[i], S(24), Bottom - S(52), S(24) + S(280), Bottom);
             }
+            ShiftRects(-KeyboardLift(OtherUser() ? UserField.top : PasswordField.top, PasswordField.bottom,
+                                     MessageRect.bottom, KeyboardTop));
             PlaceEdit(UserEdit, UserField, 0);
             PlaceEdit(PasswordEdit, PasswordField, 0);
         }
@@ -1284,6 +1311,8 @@ public:
             SetRect(&Submit, ConfirmField.right - S(42), ConfirmField.top, ConfirmField.right, ConfirmField.bottom);
             SetRect(&MessageRect, Center - S(260), ConfirmField.bottom + S(16), Center + S(260),
                     ConfirmField.bottom + S(16) + S(64));
+            ShiftRects(-KeyboardLift(ExpiredFlow ? NewField.top : OldField.top, ConfirmField.bottom, MessageRect.bottom,
+                                     KeyboardTop));
             PlaceEdit(OldEdit, OldField, 0);
             PlaceEdit(NewEdit, NewField, 0);
             PlaceEdit(ConfirmEdit, ConfirmField, 0);
@@ -1783,6 +1812,86 @@ public:
             Finish(Command, NULL);
     }
 
+    HWND FindKeyboard() const
+    {
+        HWND Found = FindWindowW(LOGONUI_OSK_CLASS, NULL);
+        DWORD Id = 0;
+
+        if (Found)
+            GetWindowThreadProcessId(Found, &Id);
+        return Found && Id == KeyboardId && IsWindowVisible(Found) ? Found : NULL;
+    }
+
+    void ToggleKeyboard()
+    {
+        STARTUPINFOW Startup = {sizeof(Startup)};
+        PROCESS_INFORMATION Process;
+        WCHAR Desktop[] = L"WinSta0\\Winlogon", Path[MAX_PATH];
+        UINT Length = GetSystemDirectoryW(Path, _countof(Path));
+
+        if (KeyboardProcess)
+        {
+            CloseKeyboard();
+            Layout(0);
+            InvalidateRect(Window, NULL, FALSE);
+            return;
+        }
+        Startup.lpDesktop = Desktop;
+        if (!Length || Length >= _countof(Path) || FAILED(StringCchCatW(Path, _countof(Path), L"\\osk.exe")) ||
+            !CreateProcessW(Path, NULL, NULL, NULL, FALSE, 0, NULL, NULL, &Startup, &Process))
+        {
+            ERR("The on-screen keyboard does not start: %lu\n", GetLastError());
+            return;
+        }
+        CloseHandle(Process.hThread);
+        KeyboardProcess = Process.hProcess;
+        KeyboardId = Process.dwProcessId;
+        SetTimer(Window, LOGONUI_TIMER_KEYBOARD, LOGONUI_KEYBOARD_MS, NULL);
+    }
+
+    void CloseKeyboard()
+    {
+        HWND Found;
+
+        if (!KeyboardProcess)
+            return;
+        Found = FindKeyboard();
+        if (!Found || !PostMessageW(Found, WM_CLOSE, 0, 0))
+            TerminateProcess(KeyboardProcess, 0);
+        ForgetKeyboard();
+    }
+
+    void ForgetKeyboard()
+    {
+        KillTimer(Window, LOGONUI_TIMER_KEYBOARD);
+        CloseHandle(KeyboardProcess);
+        KeyboardProcess = NULL;
+        KeyboardWindow = NULL;
+        KeyboardTop = 0;
+    }
+
+    void FollowKeyboard()
+    {
+        int Before = KeyboardTop;
+        RECT Place;
+
+        if (!KeyboardProcess)
+            return;
+        if (WaitForSingleObject(KeyboardProcess, 0) != WAIT_TIMEOUT)
+        {
+            ForgetKeyboard();
+        }
+        else
+        {
+            KeyboardWindow = FindKeyboard();
+            KeyboardTop = KeyboardWindow && GetWindowRect(KeyboardWindow, &Place) ? Place.top : 0;
+        }
+        if (KeyboardTop == Before)
+            return;
+        Layout(0);
+        InvalidateRect(Window, NULL, FALSE);
+    }
+
     void Activate(int Target)
     {
         if (Busy || Completed || Animation == Anim::Dismiss)
@@ -1797,6 +1906,10 @@ public:
                 SwitchPage(Page::Emergency);
             else
                 PowerMenu();
+        }
+        else if (Target == HitKeyboard)
+        {
+            ToggleKeyboard();
         }
         else if (Target == HitEmergency && Current == Page::Emergency)
         {
@@ -1900,6 +2013,8 @@ public:
         }
         if (CanPowerOff && Current != Page::Legal && Current != Page::Power && PtInRect(&Power, Point))
             return HitPower;
+        if (AsksPassword() && PtInRect(&Keyboard, Point))
+            return HitKeyboard;
         if ((Current == Page::SignIn || Current == Page::Password) && PtInRect(&Submit, Point))
             return HitSubmit;
         if ((Current == Page::Options || Current == Page::Power) && PtInRect(&Cancel, Point))
@@ -2062,6 +2177,12 @@ public:
 
     void DrawPower(Gdiplus::Graphics &Graphics)
     {
+        if (AsksPassword())
+        {
+            if (Hover == HitKeyboard)
+                FillCircle(Graphics, Keyboard, 40, RGB(255, 255, 255));
+            Glyph(Graphics, L"keyboard_20_regular", Keyboard, S(22), RGB(255, 255, 255));
+        }
         if (!CanPowerOff)
             return;
         if (Hover == HitPower)
@@ -2197,6 +2318,7 @@ public:
         DrawField(Graphics, NewEdit, NewField, FALSE);
         DrawField(Graphics, ConfirmEdit, ConfirmField, TRUE);
         DrawMessage(Dc);
+        DrawPower(Graphics);
     }
 
     void DrawOptions(Gdiplus::Graphics &Graphics, HDC Dc)
@@ -2480,6 +2602,8 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
                 Screen->Tick();
             else if (wParam == LOGONUI_TIMER_CLOCK)
                 Screen->ClockTick();
+            else if (wParam == LOGONUI_TIMER_KEYBOARD)
+                Screen->FollowKeyboard();
             else if (wParam == LOGONUI_TIMER_FINISH)
                 Screen->Finish(Screen->CompletedAction, NULL);
             return TRUE;
@@ -2558,6 +2682,12 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
             Screen->FingerTouched((PFINGER_RESULT)lParam);
             HeapFree(GetProcessHeap(), 0, (PVOID)lParam);
             return TRUE;
+
+        case WM_WINDOWPOSCHANGING:
+            /* Both are topmost, and a click here must not cover the keyboard */
+            if (IsWindow(Screen->KeyboardWindow))
+                ((WINDOWPOS *)lParam)->hwndInsertAfter = Screen->KeyboardWindow;
+            return FALSE;
 
         case WM_DISPLAYCHANGE:
             if (!Screen->Resize() && !Screen->Wall)

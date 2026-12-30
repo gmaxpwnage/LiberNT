@@ -20,3 +20,10 @@ add_executable(msgina_wallpaper t_wallpaper.c "${flags}" "${query}" "${wallpaper
 target_include_directories(msgina_wallpaper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(msgina_wallpaper PRIVATE -Wall -Wextra -Werror)
 add_test(NAME msgina.wallpaper COMMAND msgina_wallpaper)
+
+set(lift "${CMAKE_CURRENT_BINARY_DIR}/keyboard_lift.h")
+host_extract("${lift}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msgina/logonui.cpp" FUNCTIONS KeyboardLift)
+add_executable(msgina_keyboard t_keyboard.c "${lift}")
+target_include_directories(msgina_keyboard PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(msgina_keyboard PRIVATE -Wall -Wextra -Werror)
+add_test(NAME msgina.keyboard COMMAND msgina_keyboard)

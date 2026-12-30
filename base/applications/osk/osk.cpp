@@ -71,6 +71,8 @@ static int RepeatKey = NO_KEY;
 static int HotKey = NO_KEY;
 static HFONT LetterFont, NameFont, HintFont;
 static BOOL MenuShown;
+/* On the desktop of the sign-in screen, where nobody has proved yet who they are */
+static BOOL Secure;
 /* Everything but the letters and the keys in use, which are the only parts that change while the user types */
 static HBITMAP Resting;
 
@@ -206,21 +208,27 @@ PartRect(
     return Place;
 }
 
+static
+int
+FirstStripPart(VOID)
+{
+    return Secure ? PART_CLOSE : PART_SETTINGS;
+}
+
 /* The gaps belong to the keys next to them, so that no tap is lost */
 static
 int
 FindPart(
     _In_ POINT Point)
 {
-    static const int Parts[] = { PART_SETTINGS, PART_MINIMIZE, PART_CLOSE };
     int Index;
     RECT Place;
 
-    for (Index = 0; Index < (int)ARRAYSIZE(Parts); ++Index)
+    for (Index = FirstStripPart(); Index >= PART_CLOSE; --Index)
     {
-        Place = PartRect(Parts[Index]);
+        Place = PartRect(Index);
         if (PtInRect(&Place, Point))
-            return Parts[Index];
+            return Index;
     }
     for (Index = 0; Index < (int)KeyCount; ++Index)
     {
@@ -428,7 +436,8 @@ WorkArea(
     MONITORINFO Monitor = { sizeof(Monitor) };
 
     GetMonitorInfoW(MonitorFromWindow(Main, MONITOR_DEFAULTTOPRIMARY), &Monitor);
-    *Area = Monitor.rcWork;
+    /* The sign-in screen has no taskbar */
+    *Area = Secure ? Monitor.rcMonitor : Monitor.rcWork;
 }
 
 static
@@ -480,6 +489,8 @@ KeepSettings(VOID)
     WINDOWPLACEMENT Placement = { sizeof(Placement) };
     MONITORINFO Monitor = { sizeof(Monitor) };
 
+    if (Secure)
+        return;
     if (GetWindowPlacement(Main, &Placement) && GetMonitorInfoW(MonitorFromWindow(Main, MONITOR_DEFAULTTOPRIMARY), &Monitor))
     {
         /* The placement counts from the work area */
@@ -953,7 +964,6 @@ PaintResting(
     _In_ HDC Memory,
     _In_ const RECT &Client)
 {
-    static const int Parts[] = { PART_SETTINGS, PART_MINIMIZE, PART_CLOSE };
     Canvas Surface(Memory, Client);
     RECT Grip;
     int Index;
@@ -961,8 +971,8 @@ PaintResting(
     Surface.Fill(Client, Style.Colors().Window);
     SetRect(&Grip, Client.right / 2 - S(20), S(STRIP_HEIGHT) / 2 - S(2), Client.right / 2 + S(20), S(STRIP_HEIGHT) / 2 + S(2));
     Surface.FillRound(Grip, (float)S(2), Style.Colors().TextDisabled);
-    for (Index = 0; Index < (int)ARRAYSIZE(Parts); ++Index)
-        PaintPart(Surface, Parts[Index], TRUE);
+    for (Index = FirstStripPart(); Index >= PART_CLOSE; --Index)
+        PaintPart(Surface, Index, TRUE);
     for (Index = 0; Index < (int)KeyCount; ++Index)
         PaintPart(Surface, Index, TRUE);
     if (Style.IsHighContrast())
@@ -1204,7 +1214,8 @@ WindowProcedure(
             return 0;
 
         case WM_SHOW_SETTINGS:
-            ShowSettings();
+            if (!Secure)
+                ShowSettings();
             return 0;
 
         case WM_ERASEBKGND:
@@ -1249,6 +1260,15 @@ WindowProcedure(
     return DefWindowProcW(Window, Message, WParam, LParam);
 }
 
+static
+BOOL
+IsSecureDesktop(VOID)
+{
+    WCHAR Name[32];
+
+    return GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()), UOI_NAME, Name, sizeof(Name), NULL) && !_wcsicmp(Name, L"Winlogon");
+}
+
 extern "C"
 int
 WINAPI
@@ -1266,10 +1286,20 @@ wWinMain(
     UNREFERENCED_PARAMETER(CommandLine);
     UNREFERENCED_PARAMETER(Show);
     Instance = This;
-    CreateMutexW(NULL, FALSE, L"OSKRunning");
-    if (GetLastError() == ERROR_ALREADY_EXISTS)
-        return 0;
+    Secure = IsSecureDesktop();
+    /* A program of the user must not keep the keyboard away from the sign-in screen by holding the name */
+    if (!Secure)
+    {
+        CreateMutexW(NULL, FALSE, L"OSKRunning");
+        if (GetLastError() == ERROR_ALREADY_EXISTS)
+            return 0;
+    }
     LoadSettings(&Settings);
+    if (Secure)
+    {
+        Settings.OnTop = TRUE;
+        Settings.HasPlace = FALSE;
+    }
     if (!Startup())
         return 1;
     Class.style = CS_HREDRAW | CS_VREDRAW;
@@ -1280,7 +1310,7 @@ wWinMain(
     Class.lpszClassName = OSK_CLASS;
     LoadStringW(This, IDS_OSK, Title, ARRAYSIZE(Title));
     if (RegisterClassExW(&Class) &&
-        CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_NOACTIVATE, OSK_CLASS, Title, WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX,
+        CreateWindowExW(WS_EX_TOPMOST | WS_EX_APPWINDOW | WS_EX_NOACTIVATE, OSK_CLASS, Title, WS_POPUP | WS_THICKFRAME | (Secure ? 0 : WS_SYSMENU | WS_MINIMIZEBOX),
                         0, 0, 0, 0, NULL, NULL, This, NULL))
     {
         ShowWindow(Main, SW_SHOWNOACTIVATE);
