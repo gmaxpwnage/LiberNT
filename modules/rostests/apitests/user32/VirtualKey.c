@@ -138,6 +138,21 @@ static void checkKeypadMap(LPCWSTR name, HKL hkl, UINT divideBase)
     }
 }
 
+static void checkMainKeys(LPCWSTR name, HKL hkl)
+{
+    SHORT result;
+    WCHAR ch;
+
+    /* The number pad has these characters too, but only while Num Lock is on */
+    for (ch = L'0'; ch <= L'9'; ++ch)
+    {
+        result = VkKeyScanExW(ch, hkl);
+        ok(LOBYTE(result) == ch, "%ls character %lc returned %#x\n", name, ch, result);
+    }
+    result = VkKeyScanExW(L'.', hkl);
+    ok(LOBYTE(result) == VK_OEM_PERIOD, "%ls character . returned %#x\n", name, result);
+}
+
 static void testKeypadMap(void)
 {
     static const struct
@@ -148,6 +163,8 @@ static void testKeypadMap(void)
     } layouts[] = {
         {L"00000409", 0x04090409, VK_OEM_2},
         {L"00000407", 0x04070407, VK_OEM_MINUS},
+        {L"00000809", 0x08090809, VK_OEM_2},
+        {L"0000040c", 0x040c040c, VK_OEM_8},
     };
     HKL hkl, *existing;
     INT count, i, j;
@@ -193,7 +210,10 @@ static void testKeypadMap(void)
         if ((ULONG_PTR)hkl != layouts[i].expected)
             skip("Cannot exercise %ls: unexpected layout %p\n", layouts[i].name, hkl);
         else
+        {
             checkKeypadMap(layouts[i].name, hkl, layouts[i].divideBase);
+            checkMainKeys(layouts[i].name, hkl);
+        }
 
         if (!loaded)
         {
