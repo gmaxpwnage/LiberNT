@@ -69,4 +69,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Датчик не зміг зчитати палець. Торкніться його ще раз."
     IDS_LOGONUI_FINGER_LOCKOUT "Забагато спроб. Скористайтеся паролем."
     IDS_LOGONUI_FINGER_NOT_SET "Цей відбиток пальця не налаштовано для входу. Скористайтеся паролем."
+    IDS_LOGONUI_CALL_INCOMING "Вхідний виклик"
+    IDS_LOGONUI_CALL_ANSWER "Відповісти"
+    IDS_LOGONUI_CALL_DECLINE "Відхилити"
+    IDS_LOGONUI_CALL_END "Завершити виклик"
+    IDS_LOGONUI_CALL_DIALING "Виклик"
+    IDS_LOGONUI_CALL_UNKNOWN "Невідомий номер"
+    IDS_LOGONUI_CALL_FAILED "Не вдалося. Спробуйте ще раз."
 END

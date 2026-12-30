@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "指を読み取れませんでした。もう一度センサーに触れてください。"
     IDS_LOGONUI_FINGER_LOCKOUT "試行回数が多すぎます。パスワードを使用してください。"
     IDS_LOGONUI_FINGER_NOT_SET "この指紋はサインイン用に設定されていません。パスワードを使用してください。"
+    IDS_LOGONUI_CALL_INCOMING "着信"
+    IDS_LOGONUI_CALL_ANSWER "応答"
+    IDS_LOGONUI_CALL_DECLINE "拒否"
+    IDS_LOGONUI_CALL_END "通話を終了"
+    IDS_LOGONUI_CALL_DIALING "発信中"
+    IDS_LOGONUI_CALL_UNKNOWN "不明な番号"
+    IDS_LOGONUI_CALL_FAILED "うまくいきませんでした。もう一度お試しください。"
 END

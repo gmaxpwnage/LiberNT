@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "تعذّر على المستشعر قراءة إصبعك. المسه مرة أخرى."
     IDS_LOGONUI_FINGER_LOCKOUT "محاولات كثيرة جدًا. استخدم كلمة المرور."
     IDS_LOGONUI_FINGER_NOT_SET "لم يتم إعداد بصمة الإصبع هذه لتسجيل الدخول. استخدم كلمة المرور."
+    IDS_LOGONUI_CALL_INCOMING "مكالمة واردة"
+    IDS_LOGONUI_CALL_ANSWER "رد"
+    IDS_LOGONUI_CALL_DECLINE "رفض"
+    IDS_LOGONUI_CALL_END "إنهاء المكالمة"
+    IDS_LOGONUI_CALL_DIALING "جارٍ الاتصال"
+    IDS_LOGONUI_CALL_UNKNOWN "رقم غير معروف"
+    IDS_LOGONUI_CALL_FAILED "لم ينجح ذلك. حاول مرة أخرى."
 END

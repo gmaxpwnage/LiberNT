@@ -63,4 +63,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Algılayıcı parmağınızı okuyamadı. Yeniden dokunun."
     IDS_LOGONUI_FINGER_LOCKOUT "Çok fazla deneme yapıldı. Parolanızı kullanın."
     IDS_LOGONUI_FINGER_NOT_SET "Bu parmak izi oturum açma için ayarlanmamış. Parolanızı kullanın."
+    IDS_LOGONUI_CALL_INCOMING "Gelen arama"
+    IDS_LOGONUI_CALL_ANSWER "Yanıtla"
+    IDS_LOGONUI_CALL_DECLINE "Reddet"
+    IDS_LOGONUI_CALL_END "Aramayı sonlandır"
+    IDS_LOGONUI_CALL_DIALING "Aranıyor"
+    IDS_LOGONUI_CALL_UNKNOWN "Bilinmeyen numara"
+    IDS_LOGONUI_CALL_FAILED "İşe yaramadı. Yeniden deneyin."
 END

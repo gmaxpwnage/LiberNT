@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "The sensor couldn't read your finger. Touch it again."
     IDS_LOGONUI_FINGER_LOCKOUT "Too many tries. Use your password."
     IDS_LOGONUI_FINGER_NOT_SET "This fingerprint isn't set up for sign-in. Use your password."
+    IDS_LOGONUI_CALL_INCOMING "Incoming call"
+    IDS_LOGONUI_CALL_ANSWER "Answer"
+    IDS_LOGONUI_CALL_DECLINE "Decline"
+    IDS_LOGONUI_CALL_END "End call"
+    IDS_LOGONUI_CALL_DIALING "Calling"
+    IDS_LOGONUI_CALL_UNKNOWN "Unknown number"
+    IDS_LOGONUI_CALL_FAILED "That didn't work. Try again."
 END

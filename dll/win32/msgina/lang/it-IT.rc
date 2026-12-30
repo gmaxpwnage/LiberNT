@@ -70,4 +70,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Il sensore non ha potuto leggere il dito. Toccalo di nuovo."
     IDS_LOGONUI_FINGER_LOCKOUT "Troppi tentativi. Usa la password."
     IDS_LOGONUI_FINGER_NOT_SET "Questa impronta digitale non è configurata per l'accesso. Usa la password."
+    IDS_LOGONUI_CALL_INCOMING "Chiamata in arrivo"
+    IDS_LOGONUI_CALL_ANSWER "Rispondi"
+    IDS_LOGONUI_CALL_DECLINE "Rifiuta"
+    IDS_LOGONUI_CALL_END "Termina chiamata"
+    IDS_LOGONUI_CALL_DIALING "Chiamata in corso"
+    IDS_LOGONUI_CALL_UNKNOWN "Numero sconosciuto"
+    IDS_LOGONUI_CALL_FAILED "Operazione non riuscita. Riprova."
 END

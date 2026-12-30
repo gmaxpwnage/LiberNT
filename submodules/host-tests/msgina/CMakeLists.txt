@@ -27,3 +27,12 @@ add_executable(msgina_keyboard t_keyboard.c "${lift}")
 target_include_directories(msgina_keyboard PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(msgina_keyboard PRIVATE -Wall -Wextra -Werror)
 add_test(NAME msgina.keyboard COMMAND msgina_keyboard)
+
+set(place "${CMAKE_CURRENT_BINARY_DIR}/place_call.h")
+host_extract("${place}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msgina/logonui.cpp" FUNCTIONS PlaceCall)
+add_executable(msgina_callcard t_callcard.c "${place}")
+target_include_directories(msgina_callcard PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_compile_options(msgina_callcard PRIVATE -Wall -Wextra -Werror)
+add_test(NAME msgina.callcard COMMAND msgina_callcard)
+
+host_c_test(NAME msgina.call SOURCE t_call.c DEFINES _WINSOCKAPI_ _WINSOCK2API_ INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}/../phone/stubs)

@@ -63,4 +63,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Сканеру не удалось считать палец. Коснитесь его еще раз."
     IDS_LOGONUI_FINGER_LOCKOUT "Слишком много попыток. Используйте пароль."
     IDS_LOGONUI_FINGER_NOT_SET "Этот отпечаток пальца не настроен для входа. Используйте пароль."
+    IDS_LOGONUI_CALL_INCOMING "Входящий вызов"
+    IDS_LOGONUI_CALL_ANSWER "Ответить"
+    IDS_LOGONUI_CALL_DECLINE "Отклонить"
+    IDS_LOGONUI_CALL_END "Завершить вызов"
+    IDS_LOGONUI_CALL_DIALING "Вызов"
+    IDS_LOGONUI_CALL_UNKNOWN "Неизвестный номер"
+    IDS_LOGONUI_CALL_FAILED "Не получилось. Повторите попытку."
 END

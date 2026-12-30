@@ -65,4 +65,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Sensori nuk mundi të lexojë gishtin. Prekeni përsëri."
     IDS_LOGONUI_FINGER_LOCKOUT "Shumë përpjekje. Përdorni fjalëkalimin."
     IDS_LOGONUI_FINGER_NOT_SET "Kjo gjurmë gishti nuk është caktuar për hyrje. Përdorni fjalëkalimin."
+    IDS_LOGONUI_CALL_INCOMING "Telefonatë hyrëse"
+    IDS_LOGONUI_CALL_ANSWER "Përgjigju"
+    IDS_LOGONUI_CALL_DECLINE "Refuzo"
+    IDS_LOGONUI_CALL_END "Mbylle telefonatën"
+    IDS_LOGONUI_CALL_DIALING "Po telefonohet"
+    IDS_LOGONUI_CALL_UNKNOWN "Numër i panjohur"
+    IDS_LOGONUI_CALL_FAILED "Nuk funksionoi. Provoni përsëri."
 END

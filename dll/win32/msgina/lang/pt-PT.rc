@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "O sensor não conseguiu ler o dedo. Toque novamente."
     IDS_LOGONUI_FINGER_LOCKOUT "Demasiadas tentativas. Utilize a palavra-passe."
     IDS_LOGONUI_FINGER_NOT_SET "Esta impressão digital não está configurada para iniciar sessão. Utilize a palavra-passe."
+    IDS_LOGONUI_CALL_INCOMING "Chamada recebida"
+    IDS_LOGONUI_CALL_ANSWER "Atender"
+    IDS_LOGONUI_CALL_DECLINE "Recusar"
+    IDS_LOGONUI_CALL_END "Terminar chamada"
+    IDS_LOGONUI_CALL_DIALING "A chamar"
+    IDS_LOGONUI_CALL_UNKNOWN "Número desconhecido"
+    IDS_LOGONUI_CALL_FAILED "Não funcionou. Tente novamente."
 END

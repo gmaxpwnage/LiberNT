@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Сензорът не можа да прочете пръста ви. Докоснете го отново."
     IDS_LOGONUI_FINGER_LOCKOUT "Твърде много опити. Използвайте паролата си."
     IDS_LOGONUI_FINGER_NOT_SET "Този пръстов отпечатък не е настроен за влизане. Използвайте паролата си."
+    IDS_LOGONUI_CALL_INCOMING "Входящо повикване"
+    IDS_LOGONUI_CALL_ANSWER "Отговор"
+    IDS_LOGONUI_CALL_DECLINE "Отказ"
+    IDS_LOGONUI_CALL_END "Край на разговора"
+    IDS_LOGONUI_CALL_DIALING "Набиране"
+    IDS_LOGONUI_CALL_UNKNOWN "Неизвестен номер"
+    IDS_LOGONUI_CALL_FAILED "Не се получи. Опитайте отново."
 END

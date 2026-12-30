@@ -72,4 +72,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Czytnik nie mógł odczytać palca. Dotknij go ponownie."
     IDS_LOGONUI_FINGER_LOCKOUT "Zbyt wiele prób. Użyj hasła."
     IDS_LOGONUI_FINGER_NOT_SET "Ten odcisk palca nie jest skonfigurowany do logowania. Użyj hasła."
+    IDS_LOGONUI_CALL_INCOMING "Połączenie przychodzące"
+    IDS_LOGONUI_CALL_ANSWER "Odbierz"
+    IDS_LOGONUI_CALL_DECLINE "Odrzuć"
+    IDS_LOGONUI_CALL_END "Zakończ połączenie"
+    IDS_LOGONUI_CALL_DIALING "Łączenie"
+    IDS_LOGONUI_CALL_UNKNOWN "Nieznany numer"
+    IDS_LOGONUI_CALL_FAILED "Nie udało się. Spróbuj ponownie."
 END

@@ -69,4 +69,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Snímač nedokázal přečíst váš prst. Dotkněte se ho znovu."
     IDS_LOGONUI_FINGER_LOCKOUT "Příliš mnoho pokusů. Použijte heslo."
     IDS_LOGONUI_FINGER_NOT_SET "Tento otisk prstu není nastaven pro přihlášení. Použijte heslo."
+    IDS_LOGONUI_CALL_INCOMING "Příchozí hovor"
+    IDS_LOGONUI_CALL_ANSWER "Přijmout"
+    IDS_LOGONUI_CALL_DECLINE "Odmítnout"
+    IDS_LOGONUI_CALL_END "Ukončit hovor"
+    IDS_LOGONUI_CALL_DIALING "Vytáčení"
+    IDS_LOGONUI_CALL_UNKNOWN "Neznámé číslo"
+    IDS_LOGONUI_CALL_FAILED "Nepodařilo se to. Zkuste to znovu."
 END

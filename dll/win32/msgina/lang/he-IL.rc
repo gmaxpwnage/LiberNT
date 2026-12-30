@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "החיישן לא הצליח לקרוא את האצבע. גע בו שוב."
     IDS_LOGONUI_FINGER_LOCKOUT "יותר מדי ניסיונות. השתמש בסיסמה."
     IDS_LOGONUI_FINGER_NOT_SET "טביעת האצבע הזו אינה מוגדרת לכניסה. השתמש בסיסמה."
+    IDS_LOGONUI_CALL_INCOMING "שיחה נכנסת"
+    IDS_LOGONUI_CALL_ANSWER "מענה"
+    IDS_LOGONUI_CALL_DECLINE "דחייה"
+    IDS_LOGONUI_CALL_END "סיום שיחה"
+    IDS_LOGONUI_CALL_DIALING "מחייג"
+    IDS_LOGONUI_CALL_UNKNOWN "מספר לא ידוע"
+    IDS_LOGONUI_CALL_FAILED "הפעולה לא הצליחה. נסה שוב."
 END

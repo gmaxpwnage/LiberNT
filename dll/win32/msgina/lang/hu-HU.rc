@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Az érzékelő nem tudta beolvasni az ujját. Érintse meg újra."
     IDS_LOGONUI_FINGER_LOCKOUT "Túl sok próbálkozás. Használja a jelszavát."
     IDS_LOGONUI_FINGER_NOT_SET "Ez az ujjlenyomat nincs beállítva a bejelentkezéshez. Használja a jelszavát."
+    IDS_LOGONUI_CALL_INCOMING "Bejövő hívás"
+    IDS_LOGONUI_CALL_ANSWER "Fogadás"
+    IDS_LOGONUI_CALL_DECLINE "Elutasítás"
+    IDS_LOGONUI_CALL_END "Hívás befejezése"
+    IDS_LOGONUI_CALL_DIALING "Hívás"
+    IDS_LOGONUI_CALL_UNKNOWN "Ismeretlen szám"
+    IDS_LOGONUI_CALL_FAILED "Nem sikerült. Próbálja újra."
 END

@@ -18,6 +18,7 @@ extern "C" {
 #include <shellframe.h>
 #include "logonui.h"
 #include "finger.h"
+#include "call.h"
 
 #define LOGONUI_TIMER_ANIMATION 1
 #define LOGONUI_TIMER_CLOCK     2
@@ -29,6 +30,7 @@ extern "C" {
 #define LOGONUI_KEYBOARD_MS     100
 #define WM_LOGONUI_DONE         (WM_APP + 0x40)
 #define WM_LOGONUI_FINGER       (WM_APP + 0x41)
+#define WM_LOGONUI_CALL         (WM_APP + 0x42)
 #define LOGONUI_NOTE_MS         4000
 /* TODO: read it from the power scheme (GUID_VIDEO_CONSOLE_LOCK_TIMEOUT), where 60 seconds is the default */
 #define LOGONUI_LOCK_IDLE_MS    60000
@@ -39,6 +41,11 @@ extern "C" {
 #define LOGONUI_ACCENT          RGB(0, 103, 192)
 #define LOGONUI_ACCENT_HOT      RGB(0, 120, 215)
 #define LOGONUI_PASSWORD_CHAR   0x2022
+/* The buttons of a call, as notifications have them */
+#define LOGONUI_CALL_ANSWER     RGB(15, 123, 15)
+#define LOGONUI_CALL_ANSWER_HOT RGB(24, 143, 24)
+#define LOGONUI_CALL_END        RGB(196, 43, 28)
+#define LOGONUI_CALL_END_HOT    RGB(214, 58, 48)
 #define LOGONUI_CUE_PROP        L"LiberNTLogonCue"
 #define LOGONUI_COVER_CLASS     L"LiberNTLogonCover"
 #define LOGONUI_OSK_CLASS       L"OSKMainWindow"
@@ -83,6 +90,9 @@ enum Hit
     HitOk,
     HitEmergency,
     HitKeyboard,
+    HitCallCard,
+    HitCallAnswer,
+    HitCallEnd,
     HitUser = 100,
     HitOption = 200
 };
@@ -206,6 +216,22 @@ KeyboardLift(int FieldsTop, int FieldsBottom, int MessageBottom, int KeyboardTop
     if (MessageBottom <= KeyboardTop || FieldsBottom - FieldsTop > KeyboardTop)
         return 0;
     return min(MessageBottom - KeyboardTop, FieldsTop);
+}
+
+/* A call is a card below the clock of the lock screen, or above the user on the page with the password. The button that ends the
+ * call stays where the one that declines it was, so that a second touch of the other one cannot hang up. */
+static void
+PlaceCall(int Width, int Top, float Scale, RECT *Card, RECT *Number, RECT *State, RECT *Answer, RECT *End)
+{
+    int Edge = (int)(16 * Scale + 0.5f), CardWidth = min((int)(420 * Scale + 0.5f), Width - 2 * Edge);
+    int Left = (Width - CardWidth) / 2, Inner = Left + Edge, Right = Left + CardWidth - Edge;
+    int Middle = Left + CardWidth / 2, Gap = (int)(4 * Scale + 0.5f);
+
+    SetRect(Number, Inner, Top + (int)(12 * Scale + 0.5f), Right, Top + (int)(60 * Scale + 0.5f));
+    SetRect(State, Inner, Number->bottom, Right, Top + (int)(88 * Scale + 0.5f));
+    SetRect(Answer, Inner, Top + (int)(100 * Scale + 0.5f), Middle - Gap, Top + (int)(148 * Scale + 0.5f));
+    SetRect(End, Middle + Gap, Answer->top, Right, Answer->bottom);
+    SetRect(Card, Left, Top, Left + CardWidth, Answer->bottom + Edge);
 }
 
 static float
@@ -689,6 +715,11 @@ public:
     BOOL DisplayOff = FALSE;
     ULONGLONG DisplayOnTime = 0;
     ULONGLONG NoteTime = 0;
+    BOOL ShowsCalls = FALSE;
+    CALL_STATE Call = {};
+    DWORD CallSeconds = 0;
+    int Pressed = HitNone;
+    RECT CallCard = {}, CallNumber = {}, CallLine = {}, CallYes = {}, CallNo = {};
     int UserCount = 0;
     int Selected = 0;
     WCHAR Message[512] = L"";
@@ -1006,6 +1037,13 @@ public:
         if (Pending)
             PostMessageW(Window, WM_LOGONUI_DONE, 0, (LPARAM)Pending);
         StartFingers();
+        ShowsCalls = (Mode == LogonUiLockedNotice || Mode == LogonUiUnlock) && !GetSystemMetrics(SM_REMOTESESSION) &&
+                     CallMayShow(Context->UserToken);
+        if (ShowsCalls)
+        {
+            CallWatch(Window, WM_LOGONUI_CALL);
+            CallChanged();
+        }
         return TRUE;
     }
 
@@ -1018,6 +1056,7 @@ public:
         DisplayNotify = NULL;
         FingerStop(Fingers);
         Fingers = NULL;
+        CallUnwatch(Window);
         CloseKeyboard();
         if (Worker)
         {
@@ -1356,6 +1395,36 @@ public:
             SetRect(&LegalRect, Title.left, Title.bottom + S(18), Title.right, Height - S(200));
             SetRect(&Ok, Center - S(66), Height - S(150), Center + S(66), Height - S(150) + S(42));
         }
+        PlaceCall(Width, Current == Page::Lock ? LockDate(0).bottom + S(24) : S(24), Scale, &CallCard, &CallNumber,
+                  &CallLine, &CallYes, &CallNo);
+    }
+
+    BOOL CallShown() const
+    {
+        return Call.Present && !Dismissed && (Current == Page::Lock || Current == Page::SignIn);
+    }
+
+    void CallChanged()
+    {
+        CALL_STATE Before = Call;
+
+        CallGet(&Call);
+        /* A touch that began on a button of the last call is not for this one */
+        if (Before.Present != Call.Present || Before.Id != Call.Id || Before.Ringing != Call.Ringing)
+        {
+            Pressed = HitNone;
+            Hover = HitNone;
+        }
+        /* The display has its full time after a call as well */
+        if (Before.Present && !Call.Present)
+            DisplayOnTime = GetTickCount64();
+        CallSeconds = CallLength();
+        InvalidateRect(Window, NULL, FALSE);
+    }
+
+    DWORD CallLength() const
+    {
+        return Call.Answered ? Call.Seconds + (GetTickCount() - Call.Ticks) / 1000 : 0;
     }
 
     void SaveScreen()
@@ -1910,7 +1979,19 @@ public:
     {
         if (Busy || Completed || Animation == Anim::Dismiss)
             return;
-        if (Current == Page::Lock && Target != HitPower)
+        if (Target == HitCallAnswer)
+        {
+            CallAnswer(Call.Id);
+        }
+        else if (Target == HitCallEnd)
+        {
+            CallEnd(Call.Id);
+        }
+        else if (Target == HitCallCard)
+        {
+            return;
+        }
+        else if (Current == Page::Lock && Target != HitPower)
         {
             Dismiss();
         }
@@ -2011,6 +2092,15 @@ public:
 
         if (Busy)
             return HitNone;
+        if (CallShown() && Animation != Anim::Dismiss)
+        {
+            if (Call.Ringing && PtInRect(&CallYes, Point))
+                return HitCallAnswer;
+            if (PtInRect(&CallNo, Point))
+                return HitCallEnd;
+            if (PtInRect(&CallCard, Point))
+                return HitCallCard;
+        }
         if (Current == Page::Lock)
         {
             if (CanPowerOff && !Dismissed && Animation != Anim::Dismiss && PtInRect(&Power, Point))
@@ -2163,13 +2253,56 @@ public:
         Text(Dc, NameFont, Welcome, Label, DT_CENTER | DT_SINGLELINE, RGB(255, 255, 255));
     }
 
+    RECT LockDate(int Shift) const
+    {
+        int Bottom = (int)(Height * 0.17f) + Shift + S(170);
+        RECT Date = {0, Bottom - S(4), Width, Bottom + S(46)};
+
+        return Date;
+    }
+
+    void DrawCallButton(Gdiplus::Graphics &Graphics, HDC Dc, const RECT &Button, UINT Name, COLORREF Color)
+    {
+        WCHAR Label[64];
+
+        FillRound(Graphics, Button, (float)S(8), 255, Color);
+        LoadText(Name, Label, _countof(Label));
+        Text(Dc, BodyFont, Label, Button, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, RGB(255, 255, 255));
+    }
+
+    /* Over the page, which may move below it */
+    void DrawCall(HDC Dc)
+    {
+        Gdiplus::Graphics Graphics(Dc);
+        WCHAR Label[64];
+
+        if (!CallShown())
+            return;
+        Graphics.SetSmoothingMode(Gdiplus::SmoothingModeAntiAlias);
+        Graphics.SetPixelOffsetMode(Gdiplus::PixelOffsetModeHalf);
+        FillRound(Graphics, CallCard, (float)S(12), 216, RGB(32, 32, 32));
+        LoadText(IDS_LOGONUI_CALL_UNKNOWN, Label, _countof(Label));
+        Text(Dc, NameFont, Call.Number[0] ? Call.Number : Label, CallNumber,
+             DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, RGB(255, 255, 255));
+        if (Call.Answered)
+            StringCchPrintfW(Label, _countof(Label), L"%lu:%02lu", CallSeconds / 60, CallSeconds % 60);
+        else
+            LoadText(Call.Ringing ? IDS_LOGONUI_CALL_INCOMING : IDS_LOGONUI_CALL_DIALING, Label, _countof(Label));
+        Text(Dc, BodyFont, Label, CallLine, DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, RGB(228, 228, 228));
+        if (Call.Ringing)
+            DrawCallButton(Graphics, Dc, CallYes, IDS_LOGONUI_CALL_ANSWER,
+                           Hover == HitCallAnswer ? LOGONUI_CALL_ANSWER_HOT : LOGONUI_CALL_ANSWER);
+        DrawCallButton(Graphics, Dc, CallNo, Call.Ringing ? IDS_LOGONUI_CALL_DECLINE : IDS_LOGONUI_CALL_END,
+                       Hover == HitCallEnd ? LOGONUI_CALL_END_HOT : LOGONUI_CALL_END);
+    }
+
     void DrawLock(HDC Dc, int Shift)
     {
         SYSTEMTIME Now;
         WCHAR Date[96] = L"", Hint[96], Format[32];
         int Center = Width / 2, Top = (int)(Height * 0.17f) + Shift;
         RECT Clock = {0, Top, Width, Top + S(170)};
-        RECT DateRect = {0, Clock.bottom - S(4), Width, Clock.bottom + S(46)};
+        RECT DateRect = LockDate(Shift);
         RECT HintRect = {Center - S(400), Height - S(78), Center + S(400), Height - S(46)};
 
         GetLocalTime(&Now);
@@ -2452,6 +2585,12 @@ public:
 
     void Render()
     {
+        RenderPage();
+        DrawCall(FrameDc);
+    }
+
+    void RenderPage()
+    {
         BOOL Sharp = Current == Page::Lock;
         int Shift = 0;
         BYTE Alpha = 255;
@@ -2515,7 +2654,7 @@ public:
         SYSTEM_POWER_CAPABILITIES Capabilities;
         LASTINPUTINFO Input = {sizeof(Input)};
 
-        if ((Mode != LogonUiLockedNotice && Mode != LogonUiUnlock) || Busy || DisplayOff ||
+        if ((Mode != LogonUiLockedNotice && Mode != LogonUiUnlock) || Busy || DisplayOff || Call.Present ||
             GetTickCount64() - DisplayOnTime < LOGONUI_LOCK_IDLE_MS || !GetLastInputInfo(&Input) ||
             GetTickCount() - Input.dwTime < LOGONUI_LOCK_IDLE_MS)
         {
@@ -2548,6 +2687,9 @@ public:
         }
         DisplayOnTime = GetTickCount64();
         SetTimer(Window, LOGONUI_TIMER_CLOCK, LOGONUI_CLOCK_MS, NULL);
+        /* In case the service has started since */
+        if (ShowsCalls)
+            CallWatch(Window, WM_LOGONUI_CALL);
         ClockTick();
     }
 
@@ -2563,6 +2705,11 @@ public:
             if (Current == Page::Lock)
                 Message[0] = UNICODE_NULL;
             InvalidateRect(Window, NULL, FALSE);
+        }
+        if (CallShown() && CallLength() != CallSeconds)
+        {
+            CallSeconds = CallLength();
+            InvalidateRect(Window, &CallCard, FALSE);
         }
         if (Caps != CapsLock)
         {
@@ -2686,7 +2833,9 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
             ScreenToClient(Dialog, &Point);
             if (LOWORD(lParam) == HTCLIENT && (HWND)wParam == Dialog)
             {
-                SetCursor(LoadCursorW(NULL, Screen->HitTest(Point) != HitNone ? IDC_HAND : IDC_ARROW));
+                int Target = Screen->HitTest(Point);
+
+                SetCursor(LoadCursorW(NULL, Target != HitNone && Target != HitCallCard ? IDC_HAND : IDC_ARROW));
                 SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, TRUE);
                 return TRUE;
             }
@@ -2697,7 +2846,8 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
         {
             POINT Point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
 
-            if (Screen->Current == Page::Lock && Screen->HitTest(Point) == HitNone)
+            Screen->Pressed = Screen->HitTest(Point);
+            if (Screen->Current == Page::Lock && Screen->Pressed == HitNone)
                 Screen->Dismiss();
             return TRUE;
         }
@@ -2705,8 +2855,12 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
         case WM_LBUTTONUP:
         {
             POINT Point = {GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            int Target = Screen->HitTest(Point);
+            int Target = Screen->HitTest(Point), Pressed = Screen->Pressed;
 
+            Screen->Pressed = HitNone;
+            /* A card can appear or change under the finger */
+            if ((Target == HitCallAnswer || Target == HitCallEnd) && Target != Pressed)
+                return TRUE;
             if (Target != HitNone)
                 Screen->Activate(Target);
             return TRUE;
@@ -2738,6 +2892,12 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
         case WM_LOGONUI_FINGER:
             Screen->FingerTouched((PFINGER_RESULT)lParam);
             HeapFree(GetProcessHeap(), 0, (PVOID)lParam);
+            return TRUE;
+
+        case WM_LOGONUI_CALL:
+            if (wParam)
+                Screen->Note(IDS_LOGONUI_CALL_FAILED);
+            Screen->CallChanged();
             return TRUE;
 
         case WM_WINDOWPOSCHANGING:

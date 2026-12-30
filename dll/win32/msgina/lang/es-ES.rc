@@ -70,4 +70,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "El sensor no pudo leer tu dedo. Tócalo de nuevo."
     IDS_LOGONUI_FINGER_LOCKOUT "Demasiados intentos. Usa tu contraseña."
     IDS_LOGONUI_FINGER_NOT_SET "Esta huella digital no está configurada para iniciar sesión. Usa tu contraseña."
+    IDS_LOGONUI_CALL_INCOMING "Llamada entrante"
+    IDS_LOGONUI_CALL_ANSWER "Responder"
+    IDS_LOGONUI_CALL_DECLINE "Rechazar"
+    IDS_LOGONUI_CALL_END "Finalizar llamada"
+    IDS_LOGONUI_CALL_DIALING "Llamando"
+    IDS_LOGONUI_CALL_UNKNOWN "Número desconocido"
+    IDS_LOGONUI_CALL_FAILED "No ha funcionado. Inténtalo de nuevo."
 END

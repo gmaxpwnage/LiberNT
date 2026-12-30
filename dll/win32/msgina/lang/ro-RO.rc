@@ -70,4 +70,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Senzorul nu a putut citi degetul. Atingeți-l din nou."
     IDS_LOGONUI_FINGER_LOCKOUT "Prea multe încercări. Utilizați parola."
     IDS_LOGONUI_FINGER_NOT_SET "Această amprentă nu este configurată pentru conectare. Utilizați parola."
+    IDS_LOGONUI_CALL_INCOMING "Apel primit"
+    IDS_LOGONUI_CALL_ANSWER "Răspundeți"
+    IDS_LOGONUI_CALL_DECLINE "Respingeți"
+    IDS_LOGONUI_CALL_END "Încheiați apelul"
+    IDS_LOGONUI_CALL_DIALING "Se apelează"
+    IDS_LOGONUI_CALL_UNKNOWN "Număr necunoscut"
+    IDS_LOGONUI_CALL_FAILED "Nu a funcționat. Încercați din nou."
 END

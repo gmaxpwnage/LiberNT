@@ -2,8 +2,10 @@
 spec2def(msgina.dll msgina.spec)
 
 include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/phonesvc.idl)
 
 list(APPEND SOURCE
+    call.c
     finger.c
     gui.c
     logonuser.c
@@ -16,6 +18,7 @@ list(APPEND SOURCE
 
 list(APPEND PCH_SKIP_SOURCE
     logonui.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/phonesvc_c.c
     ${CMAKE_CURRENT_BINARY_DIR}/msgina_stubs.c)
 
 add_library(msgina MODULE

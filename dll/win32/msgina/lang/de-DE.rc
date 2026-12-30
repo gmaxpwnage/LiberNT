@@ -72,4 +72,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Der Sensor konnte Ihren Finger nicht lesen. Berühren Sie ihn erneut."
     IDS_LOGONUI_FINGER_LOCKOUT "Zu viele Versuche. Verwenden Sie Ihr Kennwort."
     IDS_LOGONUI_FINGER_NOT_SET "Dieser Fingerabdruck ist nicht für die Anmeldung eingerichtet. Verwenden Sie Ihr Kennwort."
+    IDS_LOGONUI_CALL_INCOMING "Eingehender Anruf"
+    IDS_LOGONUI_CALL_ANSWER "Annehmen"
+    IDS_LOGONUI_CALL_DECLINE "Ablehnen"
+    IDS_LOGONUI_CALL_END "Anruf beenden"
+    IDS_LOGONUI_CALL_DIALING "Wird angerufen"
+    IDS_LOGONUI_CALL_UNKNOWN "Unbekannte Nummer"
+    IDS_LOGONUI_CALL_FAILED "Das hat nicht funktioniert. Versuchen Sie es noch einmal."
 END

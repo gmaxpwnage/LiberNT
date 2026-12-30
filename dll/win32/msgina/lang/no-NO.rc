@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Sensoren kunne ikke lese fingeren. Berør den på nytt."
     IDS_LOGONUI_FINGER_LOCKOUT "For mange forsøk. Bruk passordet."
     IDS_LOGONUI_FINGER_NOT_SET "Dette fingeravtrykket er ikke konfigurert for pålogging. Bruk passordet."
+    IDS_LOGONUI_CALL_INCOMING "Innkommende anrop"
+    IDS_LOGONUI_CALL_ANSWER "Svar"
+    IDS_LOGONUI_CALL_DECLINE "Avvis"
+    IDS_LOGONUI_CALL_END "Avslutt samtalen"
+    IDS_LOGONUI_CALL_DIALING "Ringer"
+    IDS_LOGONUI_CALL_UNKNOWN "Ukjent nummer"
+    IDS_LOGONUI_CALL_FAILED "Det fungerte ikke. Prøv på nytt."
 END

@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Sensor tidak dapat membaca jari Anda. Sentuh lagi."
     IDS_LOGONUI_FINGER_LOCKOUT "Terlalu banyak percobaan. Gunakan kata sandi Anda."
     IDS_LOGONUI_FINGER_NOT_SET "Sidik jari ini belum disiapkan untuk masuk. Gunakan kata sandi Anda."
+    IDS_LOGONUI_CALL_INCOMING "Panggilan masuk"
+    IDS_LOGONUI_CALL_ANSWER "Jawab"
+    IDS_LOGONUI_CALL_DECLINE "Tolak"
+    IDS_LOGONUI_CALL_END "Akhiri panggilan"
+    IDS_LOGONUI_CALL_DIALING "Memanggil"
+    IDS_LOGONUI_CALL_UNKNOWN "Nomor tidak dikenal"
+    IDS_LOGONUI_CALL_FAILED "Tidak berhasil. Coba lagi."
 END

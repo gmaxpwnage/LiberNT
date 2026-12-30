@@ -61,4 +61,11 @@ BEGIN
     IDS_LOGONUI_FINGER_REJECTED "Le capteur n'a pas pu lire votre doigt. Touchez-le à nouveau."
     IDS_LOGONUI_FINGER_LOCKOUT "Trop de tentatives. Utilisez votre mot de passe."
     IDS_LOGONUI_FINGER_NOT_SET "Cette empreinte digitale n'est pas configurée pour la connexion. Utilisez votre mot de passe."
+    IDS_LOGONUI_CALL_INCOMING "Appel entrant"
+    IDS_LOGONUI_CALL_ANSWER "Répondre"
+    IDS_LOGONUI_CALL_DECLINE "Refuser"
+    IDS_LOGONUI_CALL_END "Terminer l'appel"
+    IDS_LOGONUI_CALL_DIALING "Appel en cours"
+    IDS_LOGONUI_CALL_UNKNOWN "Numéro inconnu"
+    IDS_LOGONUI_CALL_FAILED "Cela n'a pas fonctionné. Réessayez."
 END
