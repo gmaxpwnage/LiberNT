@@ -119,18 +119,33 @@ Announce(VOID)
 
 static
 BOOL
+IsRinging(VOID)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    {
+        if (Status.Calls[Index].State == QCCELL_CALL_INCOMING || Status.Calls[Index].State == QCCELL_CALL_WAITING)
+            return TRUE;
+    }
+    return FALSE;
+}
+
+static
+BOOL
 Follow(VOID)
 {
-    BOOL New = Unsaved, There;
+    BOOL New = Unsaved, There, Rang = IsRinging(), Show;
     QCCELL_MESSAGE Message;
     SYSTEMTIME Now;
 
     EnterCriticalSection(&Lock);
     There = RadioGetStatus(Radio, &Status);
+    Show = !Rang && IsRinging();
     while (There && RadioReadMessage(Radio, &Message))
     {
         if (StoreAddMessage(&Store, Message.Pdu, Message.Length, GetTickCount()))
-            New = TRUE;
+            New = Show = TRUE;
         else
             DPRINT1("phonesvc: a message cannot be read\n");
     }
@@ -143,6 +158,9 @@ Follow(VOID)
         Save();
     Announce();
     LeaveCriticalSection(&Lock);
+    /* The system may sleep. The programs that tell the user about a call or a message only run while the display is on. */
+    if (Show)
+        SetThreadExecutionState(ES_DISPLAY_REQUIRED);
     return There;
 }
 
