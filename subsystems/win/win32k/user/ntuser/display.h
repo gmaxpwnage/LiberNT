@@ -15,6 +15,7 @@ NTAPI
 UserDetachConsole(VOID);
 
 LONG
+APIENTRY
 UserChangeDisplaySettings(
     PUNICODE_STRING pustrDevice,
     LPDEVMODEW pdm,
