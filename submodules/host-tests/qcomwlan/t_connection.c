@@ -160,6 +160,10 @@ TestReports(void)
     HOST_CHECK(Adapter.Connection == QcwConnectionNone && !Adapter.Deliver);
     HOST_CHECK(QcwDisconnectNetwork(&Adapter, DOT11_ASSOC_STATUS_DISASSOCIATED_BY_OS) == NDIS_STATUS_INVALID_STATE);
 
+    /* The radio is off while the display is */
+    Adapter.Resting = TRUE;
+    HOST_CHECK(QcwConnectNetwork(&Adapter) == NDIS_STATUS_DOT11_POWER_STATE_INVALID && Adapter.Connection == QcwConnectionNone);
+
     /* Joined and lost before the thread looks */
     Connect(TRUE);
     QcwLinkChanged(&Adapter.Device, QcwLinkNoAnswer, 0);

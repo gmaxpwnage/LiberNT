@@ -353,6 +353,8 @@ QcwSetNumber(
     _In_ ULONG Number)
 {
     PQCW_SETTINGS Settings = &Adapter->Settings;
+    NTSTATUS Status;
+    KIRQL Irql;
 
     switch (Oid)
     {
@@ -374,9 +376,17 @@ QcwSetNumber(
         case OID_DOT11_CIPHER_DEFAULT_KEY_ID:
             Settings->DefaultKey = Number;
             return Number < QCW_KEY_COUNT;
-        /* FIXME: the radio never sleeps */
+        /* TODO: the levels of power saving only differ in how long the radio may miss frames; the firmware wakes for each beacon that announces some */
         case OID_DOT11_POWER_MGMT_REQUEST:
-            return Number == DOT11_POWER_SAVING_NO_POWER_SAVING;
+            if (Number != DOT11_POWER_SAVING_NO_POWER_SAVING && Number != DOT11_POWER_SAVING_FAST_PSP &&
+                Number != DOT11_POWER_SAVING_MAX_PSP && Number != DOT11_POWER_SAVING_MAXIMUM_LEVEL)
+            {
+                return FALSE;
+            }
+            KeAcquireSpinLock(&Adapter->Lock, &Irql);
+            Status = QcwSetPowerSaving(&Adapter->Device, Number != DOT11_POWER_SAVING_NO_POWER_SAVING);
+            KeReleaseSpinLock(&Adapter->Lock, Irql);
+            return NT_SUCCESS(Status);
     }
     return FALSE;
 }

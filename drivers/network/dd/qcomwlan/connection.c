@@ -310,7 +310,7 @@ QcwConnectNetwork(
 
     KeAcquireSpinLock(&Adapter->Lock, &Irql);
     Secure = Settings->Authentication == DOT11_AUTH_ALGO_RSNA_PSK;
-    if (!Adapter->RadioOn || Adapter->FirmwareGone)
+    if (!Adapter->RadioOn || Adapter->FirmwareGone || Adapter->Resting)
     {
         Status = NDIS_STATUS_DOT11_POWER_STATE_INVALID;
     }

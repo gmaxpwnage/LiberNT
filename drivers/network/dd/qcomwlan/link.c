@@ -70,6 +70,9 @@
 #define QCW_POWER_RECEIVE_WAKE      0
 #define QCW_POWER_SEND_WAKE         1
 #define QCW_POWER_POLL_COUNT        2
+#define QCW_POWER_AWAKE_TIME        3
+/* In milliseconds after the last frame */
+#define QCW_AWAKE_TIME              100
 
 #define QCW_PEER_AUTHENTICATED      0x00000001
 #define QCW_PEER_PRIORITIES         0x00000002
@@ -257,11 +260,42 @@ QcwSendSetting(
     return QcwSendNumbers(Device, Id, Kind, Numbers, sizeof(Numbers));
 }
 
+/* Without a network the radio always sleeps: the firmware keeps it on otherwise. It stays on for the frames of a new link.
+ * A mode that could not be sent is sent at the next change of the link. */
+static
+BOOLEAN
+QcwUpdatePower(
+    _Inout_ PQCW_DEVICE Device,
+    _In_ BOOLEAN Always)
+{
+    ULONG Mode[2] = { 0, 0 };
+    BOOLEAN Sleep = Device->Link.State == QcwLinkUp ? Device->PowerSaving && Device->Link.Authorized : Device->Link.State == QcwLinkIdle;
+
+    if (!Always && Sleep == Device->RadioSleeps)
+        return TRUE;
+    Mode[1] = Sleep;
+    if (!QcwSendNumbers(Device, QCW_COMMAND_POWER_MODE, QCW_BLOCK_POWER_MODE, Mode, sizeof(Mode)))
+        return FALSE;
+    Device->RadioSleeps = Sleep;
+    return TRUE;
+}
+
+NTSTATUS
+QcwSetPowerSaving(
+    _Inout_ PQCW_DEVICE Device,
+    _In_ BOOLEAN PowerSaving)
+{
+    Device->PowerSaving = PowerSaving;
+    /* Otherwise it is sent when the device is ready */
+    if (Device->State != QcwReady || QcwUpdatePower(Device, FALSE))
+        return STATUS_SUCCESS;
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
 NTSTATUS
 QcwSetDefaults(
     _Inout_ PQCW_DEVICE Device)
 {
-    static const ULONG AlwaysOn[2] = { 0, 0 };
     static const struct
     {
         USHORT Command;
@@ -279,6 +313,7 @@ QcwSetDefaults(
         { QCW_COMMAND_POWER_SETTING, QCW_BLOCK_POWER_SETTING, QCW_POWER_RECEIVE_WAKE, 0 },
         { QCW_COMMAND_POWER_SETTING, QCW_BLOCK_POWER_SETTING, QCW_POWER_SEND_WAKE, 1 },
         { QCW_COMMAND_POWER_SETTING, QCW_BLOCK_POWER_SETTING, QCW_POWER_POLL_COUNT, 0 },
+        { QCW_COMMAND_POWER_SETTING, QCW_BLOCK_POWER_SETTING, QCW_POWER_AWAKE_TIME, QCW_AWAKE_TIME },
     };
     ULONG Index;
 
@@ -288,7 +323,7 @@ QcwSetDefaults(
         if (!QcwSendSetting(Device, Settings[Index].Command, Settings[Index].Block, Settings[Index].Setting, Settings[Index].Value))
             return STATUS_INSUFFICIENT_RESOURCES;
     if (!QcwSendSetting(Device, QCW_COMMAND_SETTING, QCW_BLOCK_SETTING, QCW_SETTING_STREAMS, max(Device->Capabilities.Chains, 1)) ||
-        !QcwSendNumbers(Device, QCW_COMMAND_POWER_MODE, QCW_BLOCK_POWER_MODE, AlwaysOn, sizeof(AlwaysOn)))
+        !QcwUpdatePower(Device, TRUE))
     {
         return STATUS_INSUFFICIENT_RESOURCES;
     }
@@ -416,6 +451,7 @@ QcwSendStart(
                          Link->ChannelMode | ((ChannelFlags & QCW_CHANNEL_RADAR) ? QCW_CHANNEL_RADAR | QCW_CHANNEL_PASSIVE : 0));
     QcwCommandAdd(Command, QCW_BLOCK_LIST, 0, FALSE);
     QcwLinkWait(Device, QcwLinkStarting, QCW_FIRMWARE_TIME);
+    QcwUpdatePower(Device, FALSE);
     QcwCommandSend(Device, Command);
     return TRUE;
 }
@@ -696,6 +732,8 @@ QcwLinkAssociated(
         return;
     }
     Link->State = QcwLinkUp;
+    Link->Authorized = !Link->SecurityLength;
+    QcwUpdatePower(Device, FALSE);
     QcwLinkChanged(Device, QcwLinkJoined, 0);
 }
 
@@ -792,6 +830,7 @@ QcwLinkStarted(
     {
         DPRINT1("qcomwlan: the channel did not start: %lx\n", Event ? Event->Status : MAXULONG);
         Device->Link.State = QcwLinkIdle;
+        QcwUpdatePower(Device, FALSE);
         QcwLinkChanged(Device, QcwLinkBroken, 0);
         return;
     }
@@ -814,8 +853,15 @@ QcwKeyInstalled(
         DPRINT1("qcomwlan: key %lu, flags %lx, was not taken: %lx\n", Event->Index, Event->Flags, Event->Status);
         return;
     }
-    if (!(Event->Flags & QCW_KEY_GROUP) && !QcwSendPeerSetting(Device, QCW_PEER_AUTHORIZED, 1))
+    if (Event->Flags & QCW_KEY_GROUP)
+        return;
+    if (!QcwSendPeerSetting(Device, QCW_PEER_AUTHORIZED, 1))
+    {
         QcwLinkEnd(Device, QcwLinkBroken, 0);
+        return;
+    }
+    Device->Link.Authorized = TRUE;
+    QcwUpdatePower(Device, FALSE);
 }
 
 static
@@ -856,6 +902,7 @@ QcwLinkEvent(
             if (Device->Link.State == QcwLinkStopping)
             {
                 Device->Link.State = QcwLinkIdle;
+                QcwUpdatePower(Device, FALSE);
                 QcwLinkChanged(Device, QcwLinkLeft, 0);
             }
             return TRUE;

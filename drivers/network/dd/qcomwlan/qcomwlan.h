@@ -26,6 +26,7 @@
 #define QCW_WORK_FAILED             0x02
 #define QCW_WORK_SCAN_DONE          0x04
 #define QCW_WORK_CONNECTION         0x08
+#define QCW_WORK_REST               0x10
 
 #define QCW_SECOND                  10000000ULL
 
@@ -93,6 +94,10 @@ struct _QCW_ADAPTER
     KEVENT FirmwareOff;
     BOOLEAN FirmwareEnabled;
     BOOLEAN FirmwareGone;
+    PVOID DisplayWatch;
+    BOOLEAN DisplayOff;
+    /* The radio is off until the display comes on */
+    BOOLEAN Resting;
     ULONG Restarts;
 
     PETHREAD Thread;

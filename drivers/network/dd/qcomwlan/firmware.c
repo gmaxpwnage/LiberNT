@@ -64,6 +64,7 @@ QcwStateChanged(
         if (!NT_SUCCESS(QcwScan(Device)))
             QcwFinishScan(Adapter, FALSE);
     }
+    QcwQueueWork(Adapter, QCW_WORK_REST);
 }
 
 VOID
@@ -167,6 +168,32 @@ QcwStartDevice(
 }
 
 static
+NTSTATUS
+QcwEnableFirmware(
+    _Inout_ PQCW_ADAPTER Adapter)
+{
+    BOOLEAN Enable;
+    NTSTATUS Status;
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&Adapter->Lock, &Irql);
+    Enable = !Adapter->FirmwareEnabled && !Adapter->FirmwareGone && !Adapter->Resting && !Adapter->Halting &&
+             Adapter->Restarts <= QCW_MAXIMUM_RESTARTS;
+    if (Enable)
+    {
+        KeClearEvent(&Adapter->FirmwareOff);
+        Adapter->FirmwareEnabled = TRUE;
+    }
+    KeReleaseSpinLock(&Adapter->Lock, Irql);
+    if (!Enable)
+        return STATUS_SUCCESS;
+    Status = Adapter->Firmware.Enable(Adapter->Firmware.Context, &QcwSetup);
+    if (!NT_SUCCESS(Status))
+        Adapter->FirmwareEnabled = FALSE;
+    return Status;
+}
+
+static
 VOID
 NTAPI
 QcwFirmwareEvent(
@@ -194,13 +221,9 @@ QcwFirmwareEvent(
             QcwFinishScan(Adapter, FALSE);
             KeReleaseSpinLock(&Adapter->Lock, Irql);
         }
-        else if (!Adapter->Halting && Adapter->Restarts <= QCW_MAXIMUM_RESTARTS)
+        else
         {
-            KeClearEvent(&Adapter->FirmwareOff);
-            Adapter->FirmwareEnabled = TRUE;
-            Status = Adapter->Firmware.Enable(Adapter->Firmware.Context, &QcwSetup);
-            if (!NT_SUCCESS(Status))
-                Adapter->FirmwareEnabled = FALSE;
+            Status = QcwEnableFirmware(Adapter);
         }
     }
     if (!NT_SUCCESS(Status))
@@ -310,6 +333,60 @@ QcwRestart(
     Adapter->Firmware.Disable(Adapter->Firmware.Context);
 }
 
+/* Without a network the radio has nothing to do while the display is off. It is only switched off when it is ready, so that
+ * the firmware always reports that it is off: if the display came on before that, the radio starts again then. */
+static
+VOID
+QcwUpdateRest(
+    _Inout_ PQCW_ADAPTER Adapter)
+{
+    BOOLEAN Rest, Resting;
+    NTSTATUS Status;
+    KIRQL Irql;
+
+    KeAcquireSpinLock(&Adapter->Lock, &Irql);
+    Resting = Adapter->Resting;
+    Rest = Adapter->DisplayOff && (Resting || (Adapter->Device.State == QcwReady && Adapter->Connection == QcwConnectionNone &&
+                                               Adapter->Device.Link.State == QcwLinkIdle));
+    Adapter->Resting = Rest;
+    if (Rest && !Resting)
+        QcwFinishScan(Adapter, FALSE);
+    KeReleaseSpinLock(&Adapter->Lock, Irql);
+    if (Rest == Resting)
+        return;
+    DPRINT1("qcomwlan: the radio %s\n", Rest ? "rests" : "starts again");
+    if (Rest)
+    {
+        Adapter->Firmware.Disable(Adapter->Firmware.Context);
+        return;
+    }
+    Status = QcwEnableFirmware(Adapter);
+    if (!NT_SUCCESS(Status))
+        DPRINT1("qcomwlan: the radio did not start again: %lx\n", Status);
+}
+
+static
+NTSTATUS
+NTAPI
+QcwDisplayChanged(
+    _In_ LPCGUID Setting,
+    _In_reads_bytes_(Length) PVOID Value,
+    _In_ ULONG Length,
+    _Inout_opt_ PVOID Context)
+{
+    PQCW_ADAPTER Adapter = Context;
+    KIRQL Irql;
+
+    UNREFERENCED_PARAMETER(Setting);
+    if (Length < sizeof(ULONG))
+        return STATUS_INVALID_PARAMETER;
+    KeAcquireSpinLock(&Adapter->Lock, &Irql);
+    Adapter->DisplayOff = *(PULONG)Value == PowerMonitorOff;
+    QcwQueueWork(Adapter, QCW_WORK_REST);
+    KeReleaseSpinLock(&Adapter->Lock, Irql);
+    return STATUS_SUCCESS;
+}
+
 /* The caller holds the lock */
 static
 BOOLEAN
@@ -354,6 +431,8 @@ QcwThread(
             QcwReportScan(Adapter);
         if (Work & QCW_WORK_CONNECTION)
             QcwUpdateConnection(Adapter);
+        if (Work & QCW_WORK_REST)
+            QcwUpdateRest(Adapter);
         KeAcquireSpinLock(&Adapter->Lock, &Irql);
         Timed = QcwHasDeadline(Adapter);
         KeReleaseSpinLock(&Adapter->Lock, Irql);
@@ -405,6 +484,12 @@ QcwStartFirmware(
     Status = ObReferenceObjectByHandle(Thread, SYNCHRONIZE, *PsThreadType, KernelMode, (PVOID *)&Adapter->Thread, NULL);
     ASSERT(NT_SUCCESS(Status));
     ZwClose(Thread);
+    Status = PoRegisterPowerSettingCallback(NULL, &GUID_CONSOLE_DISPLAY_STATE, QcwDisplayChanged, Adapter, &Adapter->DisplayWatch);
+    if (!NT_SUCCESS(Status))
+    {
+        Adapter->DisplayWatch = NULL;
+        DPRINT1("qcomwlan: the radio stays on while the display is off: %lx\n", Status);
+    }
     return IoRegisterPlugPlayNotification(EventCategoryDeviceInterfaceChange, PNPNOTIFY_DEVICE_INTERFACE_INCLUDE_EXISTING_INTERFACES,
                                           (PVOID)&GUID_QCWLAN_FIRMWARE, QcwDriverObject, QcwInterfaceChanged, Adapter, &Adapter->Notification);
 }
@@ -417,6 +502,8 @@ QcwStopFirmware(
 
     PAGED_CODE();
     Adapter->Halting = TRUE;
+    if (Adapter->DisplayWatch)
+        PoUnregisterPowerSettingCallback(Adapter->DisplayWatch);
     if (Adapter->Notification)
         IoUnregisterPlugPlayNotification(Adapter->Notification);
     if (Adapter->Thread)
@@ -451,7 +538,7 @@ QcwRequestScan(
     KIRQL Irql;
 
     KeAcquireSpinLock(&Adapter->Lock, &Irql);
-    if (!Adapter->RadioOn || Adapter->FirmwareGone)
+    if (!Adapter->RadioOn || Adapter->FirmwareGone || Adapter->Resting)
     {
         Status = NDIS_STATUS_DOT11_POWER_STATE_INVALID;
     }

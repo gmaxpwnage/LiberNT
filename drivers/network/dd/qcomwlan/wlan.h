@@ -153,6 +153,8 @@ typedef struct _QCW_LINK
     BOOLEAN IsUp;
     /* There is a pairwise key */
     BOOLEAN Encrypted;
+    /* The handshake is over, or the network has none */
+    BOOLEAN Authorized;
     QCW_NETWORK Network;
     QCW_ABILITIES Abilities;
     /* The security element of the request. Without one the network is open. */
@@ -194,6 +196,10 @@ struct _QCW_DEVICE
 
     UCHAR Address[6];
     QCW_LINK Link;
+    /* Wanted while a network is joined */
+    BOOLEAN PowerSaving;
+    /* What the firmware was told */
+    BOOLEAN RadioSleeps;
     /* The buffers for sending that are free */
     USHORT SendFree[QCW_SEND_BUFFER_COUNT];
     ULONG SendFreeCount;
@@ -402,6 +408,12 @@ QcwScan(
 NTSTATUS
 QcwSetDefaults(
     _Inout_ PQCW_DEVICE Device);
+
+/* Whether the radio may sleep between the beacons of a joined network */
+NTSTATUS
+QcwSetPowerSaving(
+    _Inout_ PQCW_DEVICE Device,
+    _In_ BOOLEAN PowerSaving);
 
 /* Reports the outcome with QcwLinkChanged */
 NTSTATUS

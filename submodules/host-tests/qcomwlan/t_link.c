@@ -314,6 +314,72 @@ TestLeave(void)
     CheckRemoved();
 }
 
+/* What the last command about power saving says, or MAXULONG without one */
+static ULONG
+PowerMode(void)
+{
+    ULONG Index, Mode = MAXULONG;
+
+    for (Index = 0; Index < SentCount; ++Index)
+        if (Sent[Index].Endpoint == COMMANDS && Sent[Index].Data[0] == 0x9001)
+        {
+            HOST_CHECK(Sent[Index].Data[1] == ((108u << 16) | 8) && !Sent[Index].Data[2]);
+            Mode = Sent[Index].Data[3];
+        }
+    return Mode;
+}
+
+static void
+TestPower(void)
+{
+    static const UCHAR Key[QCW_KEY_LENGTH] = { 1 };
+    static const ULONG Installed[6] = { 0 }, Started[4] = { 0 }, NotStarted[4] = { 0, 0, 0, 3 }, Stopped[1] = { 0 };
+    static const USHORT Authenticated[3] = { 0, 2, 0 }, Associated[3] = { 0x0431, 0, 0xc005 };
+    ULONG Saving;
+
+    for (Saving = 0; Saving <= 1; ++Saving)
+    {
+        /* The radio sleeps without a network, whatever is wanted */
+        Start();
+        HOST_CHECK(NT_SUCCESS(QcwSetDefaults(&Device)) && PowerMode() == 1);
+        SentCount = 0;
+        HOST_CHECK(NT_SUCCESS(QcwSetPowerSaving(&Device, (BOOLEAN)Saving)) && PowerMode() == MAXULONG);
+
+        /* It is on for all frames of the handshake */
+        HOST_CHECK(NT_SUCCESS(QcwJoin(&Device, &TestNetwork, Security, sizeof(Security))) && PowerMode() == 0);
+        Event(0x5001, 0x28, Started, 4);
+        MapPeer();
+        Frame(0xb0, Authenticated, 3);
+        FrameSent();
+        Frame(0x10, Associated, 3);
+        HOST_CHECK(Device.Link.State == QcwLinkUp && PowerMode() == MAXULONG);
+        HOST_CHECK(NT_SUCCESS(QcwSetKey(&Device, FALSE, 0, Key)));
+        Event(0x5003, 0x2a, Installed, 6);
+        HOST_CHECK(PowerMode() == (Saving ? 1 : MAXULONG));
+
+        SentCount = 0;
+        HOST_CHECK(NT_SUCCESS(QcwSetPowerSaving(&Device, !Saving)) && PowerMode() == !Saving);
+        SentCount = 0;
+        HOST_CHECK(NT_SUCCESS(QcwSetPowerSaving(&Device, !Saving)) && PowerMode() == MAXULONG);
+        HOST_CHECK(NT_SUCCESS(QcwSetPowerSaving(&Device, FALSE)));
+
+        QcwLeave(&Device);
+        FrameSent();
+        Event(0x5002, 0x29, Stopped, 1);
+        HOST_CHECK(Device.Link.State == QcwLinkIdle && PowerMode() == 1);
+    }
+
+    SentCount = 0;
+    HOST_CHECK(NT_SUCCESS(QcwJoin(&Device, &TestNetwork, Security, 0)) && PowerMode() == 0);
+    Event(0x5001, 0x28, NotStarted, 4);
+    HOST_CHECK(Device.Link.State == QcwLinkIdle && PowerMode() == 1);
+
+    /* A radio that is not ready gets the mode later */
+    Start();
+    Device.State = QcwFailed;
+    HOST_CHECK(NT_SUCCESS(QcwSetPowerSaving(&Device, TRUE)) && PowerMode() == MAXULONG && Device.PowerSaving);
+}
+
 static void
 TestRefusal(void)
 {
@@ -458,6 +524,7 @@ main(void)
     TestJoin();
     TestWideJoin();
     TestLeave();
+    TestPower();
     TestRefusal();
     TestData();
     TestArrival();
