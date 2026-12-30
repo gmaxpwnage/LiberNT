@@ -1343,9 +1343,9 @@ public:
 
     void Fail(UINT Id, PCWSTR Argument, HWND Clear)
     {
-        SetMessage(Id, Argument);
         if (Clear)
             SetWindowTextW(Clear, L"");
+        SetMessage(Id, Argument);
         Start(Anim::Shake, 360);
         if (Clear)
             SetFocus(Clear);
