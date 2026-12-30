@@ -35,12 +35,13 @@ static BOOL ScreenSaverRequested = FALSE;
  * Updates or gets last input tick count
  */
 static DWORD FASTCALL
-IntLastInputTick(BOOL bUpdate)
+IntLastInputTick(BOOL bUpdate, BOOL bWakeDisplay)
 {
     if (bUpdate)
     {
         LastInputTick = EngGetTickCount32();
-        UserConsoleDisplayInput();
+        if (bWakeDisplay)
+            UserConsoleDisplayInput();
         if (gpsi)
         {
             gpsi->dwLastRITEventTickCount = LastInputTick;
@@ -53,6 +54,16 @@ IntLastInputTick(BOOL bUpdate)
         }
     }
     return LastInputTick;
+}
+
+/* As on Windows, every key but the volume buttons turns the display on */
+static
+BOOL
+IntIsVolumeKey(
+    _In_ const KEYBOARD_INPUT_DATA *Input)
+{
+    return (Input->Flags & KEY_E0) &&
+           (Input->MakeCode == 0x20 || Input->MakeCode == 0x2E || Input->MakeCode == 0x30);
 }
 
 /*
@@ -896,7 +907,7 @@ InputProcessMouse(
 
         if (!MouseInputProcessed)
         {
-            IntLastInputTick(TRUE);
+            IntLastInputTick(TRUE, TRUE);
             UserEnterExclusive();
             RawInputSetSourceDevice(&Device->Path);
             MouseInputProcessed = TRUE;
@@ -945,7 +956,7 @@ InputDevicesProcess(VOID)
               (Device->Data.Keyboard.Flags & KEY_BREAK) ? "up" : "down",
               Device->Data.Keyboard.MakeCode);
 
-        IntLastInputTick(TRUE);
+        IntLastInputTick(TRUE, !IntIsVolumeKey(&Device->Data.Keyboard));
 
         UserEnterExclusive();
         RawInputSetSourceDevice(&Device->Path);
@@ -1225,9 +1236,9 @@ RawInputThreadMain(VOID)
         InputDevicesProcess();
 
         if (HidInputProcess())
-            IntLastInputTick(TRUE);
+            IntLastInputTick(TRUE, TRUE);
         if (TouchInputProcess())
-            IntLastInputTick(TRUE);
+            IntLastInputTick(TRUE, TRUE);
 
         /* A display-only synchronization can copy a whole frame. Do not
          * hold USER across it or delay input already in this batch. */
@@ -1904,7 +1915,7 @@ NtUserSendInput(
     }
 
     if (uRet)
-        IntLastInputTick(TRUE);
+        IntLastInputTick(TRUE, TRUE);
 
 cleanup:
     TRACE("Leave NtUserSendInput, ret=%u\n", uRet);
