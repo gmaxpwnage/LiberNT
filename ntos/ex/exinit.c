@@ -223,6 +223,17 @@ ExpReadLoadOptions(
         ExBurnMemory(LoaderBlock, atol(Value));
     }
 
+    Value = ExpFindLoadOption(Options, "NUMPROC=");
+    if (Value != NULL)
+    {
+        KeNumprocSpecified = atol(Value);
+    }
+
+    if (ExpFindLoadOption(Options, "ONECPU") != NULL)
+    {
+        KeNumprocSpecified = 1;
+    }
+
     if (ExpFindLoadOption(Options, "REMOTEBOOTCLIENT") != NULL)
     {
         IoRemoteBootClient = TRUE;

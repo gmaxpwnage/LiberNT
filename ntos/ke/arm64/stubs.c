@@ -697,7 +697,7 @@ KeStartAllProcessors(
 
     /*
      * Honor the boot-time processor-count limits parsed from the kernel command
-     * line in ExpLoadInitialProcess (/NUMPROC=N, and /ONECPU which sets
+     * line in ExpReadLoadOptions (/NUMPROC=N, and /ONECPU which sets
      * KeNumprocSpecified = 1). KeBootprocSpecified caps boot-time starts the
      * same way. The loop below also stops naturally once the HAL reports no
      * more enabled MADT entries, so this only ever lowers the cap.
