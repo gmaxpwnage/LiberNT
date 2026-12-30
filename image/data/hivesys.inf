@@ -2873,6 +2873,20 @@ HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","Type",0x0001000
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","Action",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","GUID",0x00000001,1e,3c,9d,0b,a4,52,0c,4f,8e,37,1f,a2,5b,90,6d,14
 
+; Windows Biometric Service. It starts when a driver offers GUID_DEVINTERFACE_BIOMETRIC_READER.
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","DependOnService",0x00010000,"RPCSS"
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","Description",0x00000000,"Lets sign-in and programs use a fingerprint sensor without seeing what it stores."
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","DisplayName",0x00000000,"Windows Biometric Service"
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","ErrorControl",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","ImagePath",0x00020000,"%SystemRoot%\system32\svchost.exe -k WbioSvcGroup"
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","ObjectName",0x00000000,"LocalSystem"
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","Start",0x00010001,0x00000003
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","Type",0x00010001,0x00000020
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\wbiosrvc.dll"
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\TriggerInfo\0","Type",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\TriggerInfo\0","Action",0x00010001,0x00000001
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\TriggerInfo\0","GUID",0x00000001,3a,18,b5,e2,ea,99,c3,4c,ad,6b,80,ca,8d,71,5b,80
+
 ; Windows Time service
 HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","Description",0x00000000,%W32TIME_SERVICE_DESCRIPTION%
 HKLM,"SYSTEM\CurrentControlSet\Services\W32Time","DisplayName",0x00000000,%W32TIME_SERVICE%

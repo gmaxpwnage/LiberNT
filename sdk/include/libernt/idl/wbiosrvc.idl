@@ -1,0 +1,176 @@
+/*
+ * PROJECT:     LiberNT Windows Biometric Service
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Private interface between winbio.dll, Windows Hello and the biometric service
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <ms-dtyp.idl>
+
+cpp_quote("#define WBIO_ENDPOINT L\"wbiosrvc\"")
+cpp_quote("#define WBIO_SERVICE_NAME L\"WbioSrvc\"")
+cpp_quote("#define WBIO_UNIT 1")
+cpp_quote("#define WBIO_MAX_FINGERS 16")
+cpp_quote("#define WBIO_MAX_NAME 1024")
+cpp_quote("#define WBIO_DIGEST_SIZE 32")
+cpp_quote("#define WBIO_KEY_SIZE 256")
+cpp_quote("#define WBIO_EXPONENT_SIZE 3")
+
+/* All return an HRESULT */
+[
+    uuid(3f9d6c4e-1b52-4e0a-8a77-5d2f60c1be94),
+    version(1.0),
+    pointer_default(unique)
+]
+interface wbiosrvc
+{
+    typedef [context_handle_noserialize] void *WBIO_SESSION;
+
+    typedef enum _WBIO_OPERATION
+    {
+        WbioIdentify = 1,
+        WbioVerify = 2,
+        WbioLocate = 3,
+        WbioEnrollCapture = 4
+    } WBIO_OPERATION;
+
+    typedef enum _WBIO_FOCUS
+    {
+        WbioNoFocus = 0,
+        WbioWindowFocus = 1,
+        WbioManualFocus = 2
+    } WBIO_FOCUS;
+
+    typedef struct _WBIO_SID
+    {
+        DWORD Size;
+        BYTE Data[68];
+    } WBIO_SID;
+
+    typedef struct _WBIO_TOUCH
+    {
+        LONG Status;
+        WBIO_SID Owner;
+        BYTE Finger;
+        BYTE Match;
+        DWORD Reject;
+        DWORD Percent;
+    } WBIO_TOUCH;
+
+    typedef struct _WBIO_SENSOR
+    {
+        DWORD SubType;
+        DWORD Capabilities;
+        DWORD MajorVersion;
+        DWORD MinorVersion;
+        WCHAR DeviceInstanceId[256];
+        WCHAR Description[256];
+        WCHAR Manufacturer[256];
+        WCHAR Model[256];
+        WCHAR SerialNumber[256];
+    } WBIO_SENSOR;
+
+    LONG WbioOpenSession(
+        [in] handle_t Binding,
+        [out] WBIO_SESSION *Session);
+
+    LONG WbioCloseSession(
+        [in, out] WBIO_SESSION *Session);
+
+    LONG WbioGetSensor(
+        [in] handle_t Binding,
+        [out] WBIO_SENSOR *Sensor);
+
+    LONG WbioStart(
+        [in] WBIO_SESSION Session,
+        [in] DWORD Operation,
+        [in] DWORD Focus,
+        [in] WBIO_SID *Claim,
+        [in] BYTE Finger);
+
+    /* S_FALSE while no finger came. The focus holds until the next call. */
+    LONG WbioWait(
+        [in] WBIO_SESSION Session,
+        [in] DWORD Focus,
+        [in, range(0, 10000)] DWORD Milliseconds,
+        [out] WBIO_TOUCH *Touch);
+
+    LONG WbioCancel(
+        [in] WBIO_SESSION Session);
+
+    /* S_FALSE while another session has locked the sensor */
+    LONG WbioLock(
+        [in] WBIO_SESSION Session);
+
+    LONG WbioUnlock(
+        [in] WBIO_SESSION Session);
+
+    LONG WbioEnrollBegin(
+        [in] WBIO_SESSION Session,
+        [in] BYTE Finger);
+
+    LONG WbioEnrollCommit(
+        [in] WBIO_SESSION Session,
+        [out] WBIO_SID *Owner,
+        [out] BYTE *New);
+
+    LONG WbioEnrollDiscard(
+        [in] WBIO_SESSION Session);
+
+    LONG WbioEnumerate(
+        [in] WBIO_SESSION Session,
+        [in] WBIO_SID *Owner,
+        [out] BYTE Fingers[16],
+        [out] DWORD *Count);
+
+    LONG WbioDelete(
+        [in] WBIO_SESSION Session,
+        [in] WBIO_SID *Owner,
+        [in] BYTE Finger);
+
+    LONG WbioSetCredential(
+        [in] handle_t Binding,
+        [in, string] WCHAR *Password);
+
+    /* No owner stands for all accounts */
+    LONG WbioRemoveCredential(
+        [in] handle_t Binding,
+        [in] WBIO_SID *Owner);
+
+    LONG WbioGetCredential(
+        [in] handle_t Binding,
+        [in] WBIO_SID *Owner,
+        [out] BYTE *Set);
+
+    /* The sign-in screen has accepted a password, so that fingers are tried again */
+    LONG WbioPasswordAccepted(
+        [in] handle_t Binding);
+
+    /* S_OK once after the session has verified a finger of its own user that may sign in, otherwise S_FALSE */
+    LONG WbioTakeProof(
+        [in] WBIO_SESSION Session);
+
+    /* Keys of the user that a finger releases. Create and sign use up the proof of the session. */
+    LONG WbioCreateKey(
+        [in] WBIO_SESSION Session,
+        [in, string] WCHAR *Name,
+        [in] BYTE Replace,
+        [out] BYTE Modulus[256],
+        [out] BYTE Exponent[3]);
+
+    LONG WbioOpenKey(
+        [in] handle_t Binding,
+        [in, string] WCHAR *Name,
+        [out] BYTE Modulus[256],
+        [out] BYTE Exponent[3]);
+
+    LONG WbioSign(
+        [in] WBIO_SESSION Session,
+        [in, string] WCHAR *Name,
+        [in] BYTE Digest[32],
+        [out] BYTE Signature[256]);
+
+    LONG WbioDeleteKey(
+        [in] handle_t Binding,
+        [in, string] WCHAR *Name);
+}

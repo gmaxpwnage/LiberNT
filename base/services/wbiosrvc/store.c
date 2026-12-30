@@ -1,0 +1,165 @@
+/*
+ * PROJECT:     LiberNT Windows Biometric Service
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Which finger on the sensor belongs to which account
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <windows.h>
+#include "store.h"
+
+#define STORE_MAGIC                 0x42574E4C
+#define STORE_VERSION               1
+#define HEADER_SIZE                 16
+#define RECORD_SIZE                 80
+#define SID_OFFSET                  12
+#define SID_MINIMUM                 8
+
+static
+VOID
+PutNumber(
+    _Out_writes_bytes_(4) PUCHAR Place,
+    _In_ ULONG Number)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < 4; ++Index)
+        Place[Index] = (UCHAR)(Number >> (8 * Index));
+}
+
+static
+ULONG
+GetNumber(
+    _In_reads_bytes_(4) const UCHAR *Place)
+{
+    return Place[0] | (ULONG)Place[1] << 8 | (ULONG)Place[2] << 16 | (ULONG)Place[3] << 24;
+}
+
+static
+ULONG
+Checksum(
+    _In_reads_bytes_(Size) const UCHAR *Data,
+    _In_ ULONG Size)
+{
+    ULONG Value = 0xFFFFFFFF, Index, Bit;
+
+    for (Index = 0; Index < Size; ++Index)
+    {
+        Value ^= Data[Index];
+        for (Bit = 0; Bit < 8; ++Bit)
+            Value = Value >> 1 ^ (Value & 1 ? 0xEDB88320 : 0);
+    }
+    return ~Value;
+}
+
+BOOLEAN
+StoreParse(
+    _In_reads_bytes_(Size) const UCHAR *File,
+    _In_ ULONG Size,
+    _Out_ PWBIO_STORE Store)
+{
+    const UCHAR *Place = File + HEADER_SIZE;
+    ULONG Count, Index;
+
+    ZeroMemory(Store, sizeof(*Store));
+    if (Size < HEADER_SIZE || GetNumber(File) != STORE_MAGIC || GetNumber(File + 4) != STORE_VERSION)
+        return FALSE;
+    Count = GetNumber(File + 8);
+    if (Count > STORE_LIMIT || Size != HEADER_SIZE + Count * RECORD_SIZE ||
+        GetNumber(File + 12) != Checksum(Place, Count * RECORD_SIZE))
+        return FALSE;
+    for (Index = 0; Index < Count; ++Index, Place += RECORD_SIZE)
+    {
+        PWBIO_RECORD Record = &Store->Records[Index];
+
+        Record->Template = GetNumber(Place);
+        Record->Finger = Place[4];
+        Record->Trusted = Place[5] == 1;
+        Record->Owner.Size = GetNumber(Place + 8);
+        if (!Record->Template || Record->Owner.Size < SID_MINIMUM || Record->Owner.Size > STORE_SID_SIZE)
+        {
+            ZeroMemory(Store, sizeof(*Store));
+            return FALSE;
+        }
+        CopyMemory(Record->Owner.Sid, Place + SID_OFFSET, Record->Owner.Size);
+    }
+    Store->Count = Count;
+    return TRUE;
+}
+
+ULONG
+StoreFormat(
+    _In_ const WBIO_STORE *Store,
+    _Out_writes_bytes_(STORE_FILE_LIMIT) PUCHAR File)
+{
+    PUCHAR Place = File + HEADER_SIZE;
+    ULONG Index;
+
+    ZeroMemory(File, STORE_FILE_LIMIT);
+    for (Index = 0; Index < Store->Count; ++Index, Place += RECORD_SIZE)
+    {
+        const WBIO_RECORD *Record = &Store->Records[Index];
+
+        PutNumber(Place, Record->Template);
+        Place[4] = Record->Finger;
+        Place[5] = Record->Trusted ? 1 : 0;
+        PutNumber(Place + 8, Record->Owner.Size);
+        CopyMemory(Place + SID_OFFSET, Record->Owner.Sid, Record->Owner.Size);
+    }
+    PutNumber(File, STORE_MAGIC);
+    PutNumber(File + 4, STORE_VERSION);
+    PutNumber(File + 8, Store->Count);
+    PutNumber(File + 12, Checksum(File + HEADER_SIZE, Store->Count * RECORD_SIZE));
+    return HEADER_SIZE + Store->Count * RECORD_SIZE;
+}
+
+BOOLEAN
+StoreSameOwner(
+    _In_ const WBIO_OWNER *One,
+    _In_ const WBIO_OWNER *Other)
+{
+    return One->Size && One->Size == Other->Size && One->Size <= STORE_SID_SIZE && !memcmp(One->Sid, Other->Sid, One->Size);
+}
+
+PWBIO_RECORD
+StoreFindTemplate(
+    _In_ PWBIO_STORE Store,
+    _In_ ULONG Template)
+{
+    ULONG Index;
+
+    for (Index = 0; Template && Index < Store->Count; ++Index)
+    {
+        if (Store->Records[Index].Template == Template)
+            return &Store->Records[Index];
+    }
+    return NULL;
+}
+
+PWBIO_RECORD
+StoreFindFinger(
+    _In_ PWBIO_STORE Store,
+    _In_ const WBIO_OWNER *Owner,
+    _In_ UCHAR Finger)
+{
+    ULONG Index;
+
+    for (Index = 0; Index < Store->Count; ++Index)
+    {
+        if (StoreSameOwner(&Store->Records[Index].Owner, Owner) && (Finger == 0xFF || Store->Records[Index].Finger == Finger))
+            return &Store->Records[Index];
+    }
+    return NULL;
+}
+
+VOID
+StoreRemove(
+    _Inout_ PWBIO_STORE Store,
+    _In_ PWBIO_RECORD Record)
+{
+    ULONG Index = (ULONG)(Record - Store->Records);
+
+    --Store->Count;
+    MoveMemory(Record, Record + 1, (Store->Count - Index) * sizeof(*Record));
+    ZeroMemory(&Store->Records[Store->Count], sizeof(*Record));
+}

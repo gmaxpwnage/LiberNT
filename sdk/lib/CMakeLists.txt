@@ -57,6 +57,7 @@ add_subdirectory(poguid)
 add_subdirectory(pseh)
 
 add_subdirectory(rtl)
+add_subdirectory(wbioclient)
 add_subdirectory(rtl/boot)
 add_subdirectory(skiplist)
 add_subdirectory(strmiids)

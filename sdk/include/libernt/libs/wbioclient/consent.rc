@@ -1,0 +1,322 @@
+/*
+ * PROJECT:     LiberNT Windows Biometric Service client library
+ * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+ * PURPOSE:     Texts of the question for a finger
+ * COPYRIGHT:   Copyright 2026 LiberNT
+ */
+
+#include <libernt/libs/wbioclient/consent.h>
+
+#pragma code_page(65001)
+
+#ifdef LANGUAGE_EN_US
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows Security"
+    IDS_CONSENT_HEADING "Making sure it's you"
+    IDS_CONSENT_TOUCH "Touch the fingerprint sensor."
+    IDS_CONSENT_UNKNOWN "That fingerprint isn't recognized. Try again."
+    IDS_CONSENT_REJECTED "The sensor couldn't read your finger. Touch it again."
+END
+#endif
+
+#ifdef LANGUAGE_AR_SA
+LANGUAGE LANG_ARABIC, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "أمن Windows"
+    IDS_CONSENT_HEADING "التأكد من هويتك"
+    IDS_CONSENT_TOUCH "المس مستشعر بصمة الإصبع."
+    IDS_CONSENT_UNKNOWN "لم يتم التعرّف على بصمة الإصبع. حاول مرة أخرى."
+    IDS_CONSENT_REJECTED "تعذّر على المستشعر قراءة إصبعك. المسه مرة أخرى."
+END
+#endif
+
+#ifdef LANGUAGE_BG_BG
+LANGUAGE LANG_BULGARIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Защита в Windows"
+    IDS_CONSENT_HEADING "Проверяваме дали сте вие"
+    IDS_CONSENT_TOUCH "Докоснете сензора за пръстови отпечатъци."
+    IDS_CONSENT_UNKNOWN "Този пръстов отпечатък не е разпознат. Опитайте отново."
+    IDS_CONSENT_REJECTED "Сензорът не можа да прочете пръста ви. Докоснете го отново."
+END
+#endif
+
+#ifdef LANGUAGE_CS_CZ
+LANGUAGE LANG_CZECH, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Zabezpečení Windows"
+    IDS_CONSENT_HEADING "Ověřujeme, že jste to vy"
+    IDS_CONSENT_TOUCH "Dotkněte se snímače otisků prstů."
+    IDS_CONSENT_UNKNOWN "Tento otisk prstu nebyl rozpoznán. Zkuste to znovu."
+    IDS_CONSENT_REJECTED "Snímač nedokázal přečíst váš prst. Dotkněte se ho znovu."
+END
+#endif
+
+#ifdef LANGUAGE_DE_DE
+LANGUAGE LANG_GERMAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows-Sicherheit"
+    IDS_CONSENT_HEADING "Es wird überprüft, ob Sie es sind"
+    IDS_CONSENT_TOUCH "Berühren Sie den Fingerabdrucksensor."
+    IDS_CONSENT_UNKNOWN "Dieser Fingerabdruck wurde nicht erkannt. Versuchen Sie es erneut."
+    IDS_CONSENT_REJECTED "Der Sensor konnte Ihren Finger nicht lesen. Berühren Sie ihn erneut."
+END
+#endif
+
+#ifdef LANGUAGE_ES_ES
+LANGUAGE LANG_SPANISH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Seguridad de Windows"
+    IDS_CONSENT_HEADING "Verificando que eres tú"
+    IDS_CONSENT_TOUCH "Toca el sensor de huellas digitales."
+    IDS_CONSENT_UNKNOWN "No se reconoce esa huella digital. Inténtalo de nuevo."
+    IDS_CONSENT_REJECTED "El sensor no pudo leer tu dedo. Tócalo de nuevo."
+END
+#endif
+
+#ifdef LANGUAGE_FR_FR
+LANGUAGE LANG_FRENCH, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Sécurité Windows"
+    IDS_CONSENT_HEADING "Vérification de votre identité"
+    IDS_CONSENT_TOUCH "Touchez le capteur d'empreintes digitales."
+    IDS_CONSENT_UNKNOWN "Cette empreinte digitale n'est pas reconnue. Réessayez."
+    IDS_CONSENT_REJECTED "Le capteur n'a pas pu lire votre doigt. Touchez-le à nouveau."
+END
+#endif
+
+#ifdef LANGUAGE_HE_IL
+LANGUAGE LANG_HEBREW, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "אבטחת Windows"
+    IDS_CONSENT_HEADING "מוודאים שזה אתה"
+    IDS_CONSENT_TOUCH "גע בחיישן טביעות האצבע."
+    IDS_CONSENT_UNKNOWN "טביעת האצבע אינה מזוהה. נסה שוב."
+    IDS_CONSENT_REJECTED "החיישן לא הצליח לקרוא את האצבע. גע בו שוב."
+END
+#endif
+
+#ifdef LANGUAGE_HU_HU
+LANGUAGE LANG_HUNGARIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows biztonság"
+    IDS_CONSENT_HEADING "Az Ön személyazonosságának ellenőrzése"
+    IDS_CONSENT_TOUCH "Érintse meg az ujjlenyomat-érzékelőt."
+    IDS_CONSENT_UNKNOWN "Az ujjlenyomat nem ismerhető fel. Próbálja újra."
+    IDS_CONSENT_REJECTED "Az érzékelő nem tudta beolvasni az ujját. Érintse meg újra."
+END
+#endif
+
+#ifdef LANGUAGE_ID_ID
+LANGUAGE LANG_INDONESIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Keamanan Windows"
+    IDS_CONSENT_HEADING "Memastikan ini memang Anda"
+    IDS_CONSENT_TOUCH "Sentuh sensor sidik jari."
+    IDS_CONSENT_UNKNOWN "Sidik jari itu tidak dikenali. Coba lagi."
+    IDS_CONSENT_REJECTED "Sensor tidak dapat membaca jari Anda. Sentuh lagi."
+END
+#endif
+
+#ifdef LANGUAGE_IT_IT
+LANGUAGE LANG_ITALIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Sicurezza di Windows"
+    IDS_CONSENT_HEADING "Verifica della tua identità"
+    IDS_CONSENT_TOUCH "Tocca il sensore di impronte digitali."
+    IDS_CONSENT_UNKNOWN "Impronta digitale non riconosciuta. Riprova."
+    IDS_CONSENT_REJECTED "Il sensore non ha potuto leggere il dito. Toccalo di nuovo."
+END
+#endif
+
+#ifdef LANGUAGE_JA_JP
+LANGUAGE LANG_JAPANESE, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows セキュリティ"
+    IDS_CONSENT_HEADING "本人確認を行っています"
+    IDS_CONSENT_TOUCH "指紋センサーに触れてください。"
+    IDS_CONSENT_UNKNOWN "この指紋は認識されませんでした。もう一度試してください。"
+    IDS_CONSENT_REJECTED "指を読み取れませんでした。もう一度センサーに触れてください。"
+END
+#endif
+
+#ifdef LANGUAGE_NB_NO
+LANGUAGE LANG_NORWEGIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows-sikkerhet"
+    IDS_CONSENT_HEADING "Bekrefter at det er deg"
+    IDS_CONSENT_TOUCH "Berør fingeravtrykkssensoren."
+    IDS_CONSENT_UNKNOWN "Fingeravtrykket ble ikke gjenkjent. Prøv på nytt."
+    IDS_CONSENT_REJECTED "Sensoren kunne ikke lese fingeren. Berør den på nytt."
+END
+#endif
+
+#ifdef LANGUAGE_PL_PL
+LANGUAGE LANG_POLISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Zabezpieczenia systemu Windows"
+    IDS_CONSENT_HEADING "Sprawdzanie, czy to Ty"
+    IDS_CONSENT_TOUCH "Dotknij czytnika linii papilarnych."
+    IDS_CONSENT_UNKNOWN "Nie rozpoznano tego odcisku palca. Spróbuj ponownie."
+    IDS_CONSENT_REJECTED "Czytnik nie mógł odczytać palca. Dotknij go ponownie."
+END
+#endif
+
+#ifdef LANGUAGE_PT_PT
+LANGUAGE LANG_PORTUGUESE, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Segurança do Windows"
+    IDS_CONSENT_HEADING "A confirmar a sua identidade"
+    IDS_CONSENT_TOUCH "Toque no sensor de impressões digitais."
+    IDS_CONSENT_UNKNOWN "Essa impressão digital não é reconhecida. Tente novamente."
+    IDS_CONSENT_REJECTED "O sensor não conseguiu ler o dedo. Toque novamente."
+END
+#endif
+
+#ifdef LANGUAGE_RO_RO
+LANGUAGE LANG_ROMANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Securitate Windows"
+    IDS_CONSENT_HEADING "Ne asigurăm că sunteți dvs."
+    IDS_CONSENT_TOUCH "Atingeți senzorul de amprentă."
+    IDS_CONSENT_UNKNOWN "Amprenta nu este recunoscută. Încercați din nou."
+    IDS_CONSENT_REJECTED "Senzorul nu a putut citi degetul. Atingeți-l din nou."
+END
+#endif
+
+#ifdef LANGUAGE_RU_RU
+LANGUAGE LANG_RUSSIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Безопасность Windows"
+    IDS_CONSENT_HEADING "Проверяем, что это вы"
+    IDS_CONSENT_TOUCH "Коснитесь сканера отпечатков пальцев."
+    IDS_CONSENT_UNKNOWN "Отпечаток пальца не распознан. Повторите попытку."
+    IDS_CONSENT_REJECTED "Сканеру не удалось считать палец. Коснитесь его еще раз."
+END
+#endif
+
+#ifdef LANGUAGE_SK_SK
+LANGUAGE LANG_SLOVAK, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Zabezpečenie Windows"
+    IDS_CONSENT_HEADING "Overujeme, či ste to vy"
+    IDS_CONSENT_TOUCH "Dotknite sa snímača odtlačkov prstov."
+    IDS_CONSENT_UNKNOWN "Tento odtlačok prsta nebol rozpoznaný. Skúste to znova."
+    IDS_CONSENT_REJECTED "Snímač nedokázal prečítať váš prst. Dotknite sa ho znova."
+END
+#endif
+
+#ifdef LANGUAGE_SQ_AL
+LANGUAGE LANG_ALBANIAN, SUBLANG_NEUTRAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Siguria e Windows"
+    IDS_CONSENT_HEADING "Po sigurohemi që jeni ju"
+    IDS_CONSENT_TOUCH "Prekni sensorin e gjurmëve të gishtave."
+    IDS_CONSENT_UNKNOWN "Kjo gjurmë gishti nuk njihet. Provoni përsëri."
+    IDS_CONSENT_REJECTED "Sensori nuk mundi të lexojë gishtin. Prekeni përsëri."
+END
+#endif
+
+#ifdef LANGUAGE_TR_TR
+LANGUAGE LANG_TURKISH, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows Güvenliği"
+    IDS_CONSENT_HEADING "Siz olduğunuzdan emin oluyoruz"
+    IDS_CONSENT_TOUCH "Parmak izi algılayıcısına dokunun."
+    IDS_CONSENT_UNKNOWN "Bu parmak izi tanınmadı. Yeniden deneyin."
+    IDS_CONSENT_REJECTED "Algılayıcı parmağınızı okuyamadı. Yeniden dokunun."
+END
+#endif
+
+#ifdef LANGUAGE_UK_UA
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Безпека Windows"
+    IDS_CONSENT_HEADING "Перевіряємо, що це ви"
+    IDS_CONSENT_TOUCH "Торкніться датчика відбитків пальців."
+    IDS_CONSENT_UNKNOWN "Відбиток пальця не розпізнано. Спробуйте ще раз."
+    IDS_CONSENT_REJECTED "Датчик не зміг зчитати палець. Торкніться його ще раз."
+END
+#endif
+
+#ifdef LANGUAGE_ZH_CN
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_SIMPLIFIED
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows 安全中心"
+    IDS_CONSENT_HEADING "正在确认是你本人"
+    IDS_CONSENT_TOUCH "触摸指纹传感器。"
+    IDS_CONSENT_UNKNOWN "无法识别该指纹。请重试。"
+    IDS_CONSENT_REJECTED "传感器无法读取你的手指。请再次触摸。"
+END
+#endif
+
+#ifdef LANGUAGE_ZH_HK
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_HONGKONG
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows 安全性"
+    IDS_CONSENT_HEADING "正在確認是您本人"
+    IDS_CONSENT_TOUCH "觸碰指紋感應器。"
+    IDS_CONSENT_UNKNOWN "無法辨識該指紋。請再試一次。"
+    IDS_CONSENT_REJECTED "感應器無法讀取您的手指。請再次觸碰。"
+END
+#endif
+
+#ifdef LANGUAGE_ZH_TW
+LANGUAGE LANG_CHINESE, SUBLANG_CHINESE_TRADITIONAL
+
+STRINGTABLE
+BEGIN
+    IDS_CONSENT_TITLE "Windows 安全性"
+    IDS_CONSENT_HEADING "正在確認是您本人"
+    IDS_CONSENT_TOUCH "觸碰指紋感應器。"
+    IDS_CONSENT_UNKNOWN "無法辨識該指紋。請再試一次。"
+    IDS_CONSENT_REJECTED "感應器無法讀取您的手指。請再次觸碰。"
+END
+#endif
