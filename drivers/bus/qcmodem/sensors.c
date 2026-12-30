@@ -19,6 +19,8 @@
 #define QCM_SENSOR_START_CHANGES    514
 #define QCM_SENSOR_STOP             10
 #define QCM_SENSOR_SAMPLE           1025
+/* The proximity sensor has a message of its own */
+#define QCM_SENSOR_PROXIMITY        769
 
 /* Kinds of values in a message (Protocol Buffers encoding) */
 #define QCM_FIELD_NUMBER            0
@@ -280,6 +282,29 @@ QcmSensorSample(
         Link->Sensors.Sample(Link->Sensors.Context, Index, Sensor->Values, Count);
 }
 
+/* Near is 1 and far is 0, a whole number. The raw value and how reliable it is follow. */
+static
+VOID
+QcmSensorNear(
+    _Inout_ PQCM_LINK Link,
+    _In_reads_bytes_(Length) const UCHAR *Data,
+    _In_ ULONG Length)
+{
+    PQCM_SENSOR Sensor = &Link->Sensors.Sensors[QcmSensorProximity];
+    QCM_FIELD Field;
+
+    while (QcmNextField(&Data, &Length, &Field))
+    {
+        if (Field.Id != 1 || Field.Kind != QCM_FIELD_NUMBER)
+            continue;
+        Sensor->Values[0] = QcmNumberToFloat(Field.Value != 0);
+        ++Sensor->Samples;
+        if (Link->Sensors.Sample)
+            Link->Sensors.Sample(Link->Sensors.Context, QcmSensorProximity, Sensor->Values, 1);
+        return;
+    }
+}
+
 static
 VOID
 QcmSensorEvent(
@@ -310,13 +335,17 @@ QcmSensorEvent(
             QcmSensorFound(Link, Payload, PayloadLength);
         return;
     }
-    for (Index = 0; Index < QcmSensorCount && Id == QCM_SENSOR_SAMPLE; ++Index)
+    for (Index = 0; Index < QcmSensorCount; ++Index)
     {
-        if (Link->Sensors.Sensors[Index].Found && Link->Sensors.Sensors[Index].Number[0] == Number[0] &&
-            Link->Sensors.Sensors[Index].Number[1] == Number[1])
+        if (!Link->Sensors.Sensors[Index].Found || Link->Sensors.Sensors[Index].Number[0] != Number[0] ||
+            Link->Sensors.Sensors[Index].Number[1] != Number[1])
         {
-            QcmSensorSample(Link, Index, Payload, PayloadLength);
+            continue;
         }
+        if (Id == QCM_SENSOR_SAMPLE)
+            QcmSensorSample(Link, Index, Payload, PayloadLength);
+        else if (Id == QCM_SENSOR_PROXIMITY && Index == QcmSensorProximity)
+            QcmSensorNear(Link, Payload, PayloadLength);
     }
 }
 

@@ -99,6 +99,41 @@ static VOID TestNumbers(VOID)
     }
 }
 
+/* Near or far is a whole number in a message of its own, followed by the raw value and how reliable it is */
+static VOID Proximity(ULONG Id, UCHAR Near)
+{
+    static const UCHAR Raw[2] = { 0xac, 0x02 }, Reliable = 3;
+    QCM_PARTS Payload = { 0 };
+
+    QcmAddField(&Payload, 1, QCM_FIELD_NUMBER, &Near, sizeof(Near));
+    QcmAddField(&Payload, 2, QCM_FIELD_NUMBER, Raw, sizeof(Raw));
+    QcmAddField(&Payload, 3, QCM_FIELD_NUMBER, &Reliable, sizeof(Reliable));
+    Calls = 0;
+    Event(0xaaaa, 0xbbbb, Id, &Payload);
+}
+
+static VOID TestProximity(VOID)
+{
+    QCM_PARTS Payload = { 0 };
+
+    Found("proximity", 0xaaaa, 0xbbbb);
+    HOST_CHECK(Link->Sensors.Sensors[QcmSensorProximity].Found);
+    Proximity(769, 1);
+    HOST_CHECK(Calls && Sensor == QcmSensorProximity && Count == 1 && QcmFloatToNumber(Values[0], 10000) == 10000);
+    Proximity(769, 0);
+    HOST_CHECK(Calls && Sensor == QcmSensorProximity && Count == 1 && QcmFloatToNumber(Values[0], 10000) == 0);
+    /* Other messages of the sensor, and one without the field, say nothing */
+    Proximity(768, 1);
+    HOST_CHECK(!Calls);
+    QcmAddField(&Payload, 2, QCM_FIELD_NUMBER, "\x05", 1);
+    Event(0xaaaa, 0xbbbb, 769, &Payload);
+    HOST_CHECK(!Calls);
+    /* The number means something else for other sensors */
+    QcmAddField(&Payload, 1, QCM_FIELD_NUMBER, "\x01", 1);
+    Event(0x1111, 0x2222, 769, &Payload);
+    HOST_CHECK(!Calls);
+}
+
 int main(void)
 {
     const float Gravity[3] = { 0.5f, -0.25f, 9.75f };
@@ -133,6 +168,7 @@ int main(void)
     Event(0x1111, 0x2222, QCM_SENSOR_SAMPLE, &Payload);
     HOST_CHECK(Calls && Sensor == QcmSensorAccelerometer && Count == 3 && !memcmp(Values, Gravity, sizeof(Gravity)));
     HOST_CHECK(QcmFloatToNumber(Values[2], 10000) == 97500);
+    TestProximity();
     Link->Sensors.Sensors[QcmSensorAccelerometer].Wanted = 0;
     QcmSensorsPoll(Link);
     HOST_CHECK(!Link->Sensors.Sensors[QcmSensorAccelerometer].Running);
