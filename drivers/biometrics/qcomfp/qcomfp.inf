@@ -1,0 +1,55 @@
+; PROJECT:     LiberNT Qualcomm Fingerprint Driver
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[Version]
+Signature = "$Windows NT$"
+Class = Biometric
+ClassGUID = {53D29EF7-377C-4D14-864B-EB3A85769359}
+Provider = %LiberNT%
+DriverVer = 12/29/2026,1.0.0.0
+PnpLockdown = 1
+
+[DestinationDirs]
+DefaultDestDir = 12
+
+[Manufacturer]
+%StdMfg% = StdMfg,NTARM64
+
+[StdMfg.NTARM64]
+%QcomFp.DeviceDesc% = QcomFp_Inst,FDT\fpc_fpc1022
+
+[QcomFp_Inst.NT]
+CopyFiles = QcomFp_CopyFiles
+
+[QcomFp_CopyFiles]
+qcomfp.sys
+
+[QcomFp_Inst.NT.HW]
+AddReg = QcomFp_Security
+
+[QcomFp_Security]
+HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
+HKR,,Exclusive,0x10001,1
+
+[QcomFp_Inst.NT.Services]
+AddService = qcomfp,0x00000002,QcomFp_Service
+
+[QcomFp_Service]
+DisplayName = %QcomFp.ServiceDesc%
+ServiceType = 1
+StartType = 3
+ErrorControl = 1
+ServiceBinary = %12%\qcomfp.sys
+
+[QcomFp_Inst.NT.Wdf]
+KmdfService = qcomfp,QcomFp_Wdf
+
+[QcomFp_Wdf]
+KmdfLibraryVersion = 1.17
+
+[Strings]
+LiberNT = "LiberNT Project"
+StdMfg = "Fingerprint Cards"
+QcomFp.DeviceDesc = "Fingerprint sensor"
+QcomFp.ServiceDesc = "Qualcomm Fingerprint Driver"

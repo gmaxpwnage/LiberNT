@@ -1,0 +1,15 @@
+set(QCOM_FINGERPRINT_FIRMWARE_DIR "" CACHE PATH "Directory holding the fingerprint program of a Qualcomm phone, fpctzappfingerprint.*")
+
+add_library(qcomfp MODULE driver.c hardware.c files.c capture.c secure.c service.c finger.c keeper.c qcomfp.rc)
+set_module_type(qcomfp kmdfdriver)
+target_link_libraries(qcomfp fdtdrv)
+add_importlibs(qcomfp ntoskrnl hal cng)
+add_cd_file(TARGET qcomfp DESTINATION reactos/system32/drivers FOR all)
+add_driver_inf(qcomfp qcomfp.inf)
+
+if(QCOM_FINGERPRINT_FIRMWARE_DIR)
+    file(GLOB _qcom_finger_firmware ${QCOM_FINGERPRINT_FIRMWARE_DIR}/fpctzappfingerprint.mdt ${QCOM_FINGERPRINT_FIRMWARE_DIR}/fpctzappfingerprint.b0*)
+    foreach(_qcom_finger_file ${_qcom_finger_firmware})
+        add_cd_file(FILE ${_qcom_finger_file} DESTINATION reactos/system32/drivers/qcom/fingerprint NO_CAB FOR all)
+    endforeach()
+endif()
