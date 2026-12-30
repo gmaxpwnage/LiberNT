@@ -13,6 +13,7 @@
 #include <math.h>
 extern "C" {
 #include <ndk/exfuncs.h>
+#include <ndk/pofuncs.h>
 }
 #include <shellframe.h>
 #include "logonui.h"
@@ -29,6 +30,8 @@ extern "C" {
 #define WM_LOGONUI_DONE         (WM_APP + 0x40)
 #define WM_LOGONUI_FINGER       (WM_APP + 0x41)
 #define LOGONUI_NOTE_MS         4000
+/* TODO: read it from the power scheme (GUID_VIDEO_CONSOLE_LOCK_TIMEOUT), where 60 seconds is the default */
+#define LOGONUI_LOCK_IDLE_MS    60000
 #define LOGONUI_FINGER_MS       10000
 #define LOGONUI_MAX_USERS       6
 #define LOGONUI_MAX_OPTIONS     4
@@ -39,6 +42,9 @@ extern "C" {
 #define LOGONUI_CUE_PROP        L"LiberNTLogonCue"
 #define LOGONUI_COVER_CLASS     L"LiberNTLogonCover"
 #define LOGONUI_OSK_CLASS       L"OSKMainWindow"
+
+static const GUID ConsoleDisplayState =
+    {0x6FE69556, 0x704A, 0x47A0, {0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47}};
 
 enum class Page
 {
@@ -679,6 +685,9 @@ public:
     BOOL HasFinger[LOGONUI_MAX_USERS] = {};
     PFINGER_LISTENER Fingers = NULL;
     BOOL FingerLockout = FALSE;
+    HPOWERNOTIFY DisplayNotify = NULL;
+    BOOL DisplayOff = FALSE;
+    ULONGLONG DisplayOnTime = 0;
     ULONGLONG NoteTime = 0;
     int UserCount = 0;
     int Selected = 0;
@@ -975,6 +984,8 @@ public:
         UpdateClock();
         CapsLock = (GetKeyState(VK_CAPITAL) & 1) != 0;
         SetTimer(Window, LOGONUI_TIMER_CLOCK, LOGONUI_CLOCK_MS, NULL);
+        DisplayOnTime = GetTickCount64();
+        DisplayNotify = RegisterPowerSettingNotification(Window, &ConsoleDisplayState, DEVICE_NOTIFY_WINDOW_HANDLE);
         Layout(0);
         if ((Mode == LogonUiSignIn || Mode == LogonUiUnlock) && g_LockWindow && IsWindowVisible(g_LockWindow))
             Start(Anim::Dismiss, 340);
@@ -1002,6 +1013,9 @@ public:
     {
         if (g_LockWindow == Window)
             g_LockWindow = NULL;
+        if (DisplayNotify)
+            UnregisterPowerSettingNotification(DisplayNotify);
+        DisplayNotify = NULL;
         FingerStop(Fingers);
         Fingers = NULL;
         CloseKeyboard();
@@ -2495,10 +2509,53 @@ public:
         EndPaint(Window, &Paint);
     }
 
+    /* A locked computer that no one uses turns its display off soon, and sleeps if it can do so at once */
+    void CheckIdle()
+    {
+        SYSTEM_POWER_CAPABILITIES Capabilities;
+        LASTINPUTINFO Input = {sizeof(Input)};
+
+        if ((Mode != LogonUiLockedNotice && Mode != LogonUiUnlock) || Busy || DisplayOff ||
+            GetTickCount64() - DisplayOnTime < LOGONUI_LOCK_IDLE_MS || !GetLastInputInfo(&Input) ||
+            GetTickCount() - Input.dwTime < LOGONUI_LOCK_IDLE_MS)
+        {
+            return;
+        }
+        DisplayOnTime = GetTickCount64();
+        if (NT_SUCCESS(NtPowerInformation(SystemPowerCapabilities, NULL, 0, &Capabilities, sizeof(Capabilities))) &&
+            Capabilities.AoAc)
+        {
+            BOOLEAN WasEnabled;
+
+            RtlAdjustPrivilege(SE_SHUTDOWN_PRIVILEGE, TRUE, FALSE, &WasEnabled);
+            NtInitiatePowerAction(PowerActionSleep, PowerSystemSleeping1, 0, TRUE);
+        }
+        else
+        {
+            DefWindowProcW(Window, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+        }
+    }
+
+    void DisplayChanged(const POWERBROADCAST_SETTING *Setting)
+    {
+        if (!IsEqualGUID(Setting->PowerSetting, ConsoleDisplayState) || Setting->DataLength != sizeof(DWORD))
+            return;
+        DisplayOff = *(const DWORD *)Setting->Data == 0;
+        if (DisplayOff)
+        {
+            KillTimer(Window, LOGONUI_TIMER_CLOCK);
+            return;
+        }
+        DisplayOnTime = GetTickCount64();
+        SetTimer(Window, LOGONUI_TIMER_CLOCK, LOGONUI_CLOCK_MS, NULL);
+        ClockTick();
+    }
+
     void ClockTick()
     {
         BOOL Caps = (GetKeyState(VK_CAPITAL) & 1) != 0;
 
+        CheckIdle();
         UpdateClock();
         if (NoteTime && GetTickCount64() - NoteTime >= LOGONUI_NOTE_MS)
         {
@@ -2688,6 +2745,13 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
             if (IsWindow(Screen->KeyboardWindow))
                 ((WINDOWPOS *)lParam)->hwndInsertAfter = Screen->KeyboardWindow;
             return FALSE;
+
+        case WM_POWERBROADCAST:
+            if (wParam != PBT_POWERSETTINGCHANGE)
+                return FALSE;
+            Screen->DisplayChanged((const POWERBROADCAST_SETTING *)lParam);
+            SetWindowLongPtrW(Dialog, DWLP_MSGRESULT, TRUE);
+            return TRUE;
 
         case WM_DISPLAYCHANGE:
             if (!Screen->Resize() && !Screen->Wall)
