@@ -69,6 +69,159 @@ ActivateThread(PVOID Parameter)
     return 0;
 }
 
+typedef struct _SECURE_THREAD
+{
+    HDESK Desktop;
+    HDESK Previous;
+    HANDLE Request;
+    HANDLE Done;
+    BOOL ReleaseKeys;
+    BOOL Hide;
+    BOOL Stop;
+    HWND Foreground;
+    HWND Window;
+} SECURE_THREAD, *PSECURE_THREAD;
+
+/* As Winlogon shows its dialog for Ctrl+Alt+Del and goes back */
+static DWORD WINAPI
+SecureThread(PVOID Parameter)
+{
+    PSECURE_THREAD Context = Parameter;
+
+    if (!SetThreadDesktop(Context->Desktop))
+        return 1;
+    while (WaitForSingleObject(Context->Request, 30000) == WAIT_OBJECT_0 && !Context->Stop)
+    {
+        SwitchDesktop(Context->Desktop);
+        Context->Window = CreateWindowExW(WS_EX_TOPMOST, L"STATIC", L"SwitchDesktopActivate secure", WS_POPUP | WS_VISIBLE,
+                                          0, 0, 300, 200, NULL, NULL, NULL, NULL);
+        SetForegroundWindow(Context->Window);
+        SetFocus(Context->Window);
+        Pump(200);
+        Context->Foreground = GetForegroundWindow();
+        if (Context->ReleaseKeys)
+        {
+            keybd_event(VK_MENU, 0x38, KEYEVENTF_KEYUP, 0);
+            keybd_event(VK_CONTROL, 0x1D, KEYEVENTF_KEYUP, 0);
+            Pump(50);
+        }
+        if (Context->Hide)
+            ShowWindow(Context->Window, SW_HIDE);
+        DestroyWindow(Context->Window);
+        SwitchDesktop(Context->Previous);
+        SetEvent(Context->Done);
+    }
+    return 0;
+}
+
+static UINT s_KeyMessage;
+static WPARAM s_Char;
+
+static LRESULT CALLBACK
+KeyProc(HWND Window, UINT Message, WPARAM wParam, LPARAM lParam)
+{
+    if ((Message == WM_KEYDOWN || Message == WM_SYSKEYDOWN) && wParam == 'A')
+        s_KeyMessage = Message;
+    if (Message == WM_CHAR)
+        s_Char = wParam;
+    return DefWindowProcW(Window, Message, wParam, lParam);
+}
+
+static VOID
+PumpTranslated(DWORD Milliseconds)
+{
+    DWORD Start = GetTickCount();
+    MSG Message;
+
+    do
+    {
+        while (PeekMessageW(&Message, NULL, 0, 0, PM_REMOVE))
+        {
+            TranslateMessage(&Message);
+            DispatchMessageW(&Message);
+        }
+        Sleep(10);
+    } while (GetTickCount() - Start < Milliseconds);
+}
+
+static VOID
+TestSecureDesktop(HDESK InputDesktop, HDESK Desktop)
+{
+    SECURE_THREAD Context = { Desktop, InputDesktop };
+    WNDCLASSW Class = { 0 };
+    HWND Window, Child;
+    BYTE Keys[256];
+    HANDLE Thread;
+    int Index;
+
+    Class.lpfnWndProc = KeyProc;
+    Class.hInstance = GetModuleHandleW(NULL);
+    Class.lpszClassName = L"SwitchDesktopActivateKeys";
+    ok(RegisterClassW(&Class) != 0, "RegisterClassW failed with %lu\n", GetLastError());
+    Window = CreateWindowW(Class.lpszClassName, L"SwitchDesktopActivate C", WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                           10, 10, 300, 200, NULL, NULL, Class.hInstance, NULL);
+    Child = CreateWindowW(Class.lpszClassName, L"", WS_CHILD | WS_VISIBLE, 0, 0, 100, 50, Window, NULL, Class.hInstance, NULL);
+    ok(Window && Child, "CreateWindowW failed with %lu\n", GetLastError());
+    Context.Request = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Context.Done = CreateEventW(NULL, FALSE, FALSE, NULL);
+    Thread = CreateThread(NULL, 0, SecureThread, &Context, 0, NULL);
+
+    for (Index = 0; Index < 6; ++Index)
+    {
+        SetForegroundWindow(Window);
+        SetFocus(Child);
+        Pump(200);
+        ok(GetForegroundWindow() == Window, "%d: before: foreground %p, expected %p\n", Index, GetForegroundWindow(), Window);
+        ok(GetFocus() == Child, "%d: before: focus %p, expected %p\n", Index, GetFocus(), Child);
+
+        Context.ReleaseKeys = (Index & 1) != 0;
+        Context.Hide = (Index & 2) != 0;
+        if (Context.ReleaseKeys)
+        {
+            keybd_event(VK_CONTROL, 0x1D, 0, 0);
+            keybd_event(VK_MENU, 0x38, 0, 0);
+            if (Index < 4)
+                Pump(50);
+        }
+        SetEvent(Context.Request);
+        /* The program is busy meanwhile and gets the keys only when its desktop is back */
+        if (Index >= 4)
+            Sleep(1000);
+        while (MsgWaitForMultipleObjects(1, &Context.Done, FALSE, 10000, QS_ALLINPUT) == WAIT_OBJECT_0 + 1)
+            Pump(0);
+        ok(Context.Foreground == Context.Window, "%d: other desktop: foreground %p, expected %p\n", Index,
+           Context.Foreground, Context.Window);
+        PumpTranslated(300);
+
+        ok(GetForegroundWindow() == Window, "%d: after: foreground %p, expected %p\n", Index, GetForegroundWindow(), Window);
+        ok(GetActiveWindow() == Window, "%d: after: active %p, expected %p\n", Index, GetActiveWindow(), Window);
+        ok(GetFocus() == Child, "%d: after: focus %p, expected %p\n", Index, GetFocus(), Child);
+        /* GetKeyState refreshes the state of the keys, therefore it comes last */
+        ok(GetKeyboardState(Keys), "%d: GetKeyboardState failed with %lu\n", Index, GetLastError());
+        ok(!(Keys[VK_CONTROL] & 0x80), "%d: Ctrl is still down\n", Index);
+        ok(!(Keys[VK_MENU] & 0x80), "%d: Alt is still down\n", Index);
+
+        s_KeyMessage = 0;
+        s_Char = 0;
+        keybd_event('A', 0x1E, 0, 0);
+        keybd_event('A', 0x1E, KEYEVENTF_KEYUP, 0);
+        PumpTranslated(200);
+        ok(s_KeyMessage == WM_KEYDOWN, "%d: the key came as message %#x\n", Index, s_KeyMessage);
+        ok(s_Char == 'a' || s_Char == 'A', "%d: the key came as character %#x\n", Index, (UINT)s_Char);
+        ok(GetKeyState(VK_CONTROL) >= 0, "%d: Ctrl is down for GetKeyState\n", Index);
+        ok(GetKeyState(VK_MENU) >= 0, "%d: Alt is down for GetKeyState\n", Index);
+    }
+
+    Context.Stop = TRUE;
+    SetEvent(Context.Request);
+    WaitForSingleObject(Thread, 5000);
+    CloseHandle(Thread);
+    CloseHandle(Context.Request);
+    CloseHandle(Context.Done);
+    DestroyWindow(Window);
+    UnregisterClassW(Class.lpszClassName, Class.hInstance);
+}
+
 START_TEST(SwitchDesktopActivate)
 {
     ACTIVATE_THREAD Context = { 0 };
@@ -119,6 +272,7 @@ START_TEST(SwitchDesktopActivate)
     CloseHandle(Context.Request);
     CloseHandle(Context.Done);
     DestroyWindow(Window);
+    TestSecureDesktop(InputDesktop, Context.Desktop);
     SwitchDesktop(InputDesktop);
     CloseDesktop(Context.Desktop);
     CloseDesktop(InputDesktop);

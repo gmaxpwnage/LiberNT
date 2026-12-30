@@ -290,6 +290,14 @@ MsqSyncKeyState(PUSER_MESSAGE_QUEUE MessageQueue)
          return;
    }
 
+   if (MessageQueue->QF_flags & QF_UPDATEKEYSTATE)
+   {
+      RtlCopyMemory(MessageQueue->afKeyState, gafAsyncKeyState, sizeof(gafAsyncKeyState));
+      RtlCopyMemory(MessageQueue->afKeyStateSync, gafAsyncKeyState, sizeof(gafAsyncKeyState));
+      MessageQueue->QF_flags &= ~QF_UPDATEKEYSTATE;
+      return;
+   }
+
    for (i = 0; i < 256; i++)
    {
       bDown = IS_KEY_DOWN(gafAsyncKeyState, i);
@@ -304,6 +312,22 @@ MsqSyncKeyState(PUSER_MESSAGE_QUEUE MessageQueue)
       SET_KEY_DOWN(MessageQueue->afKeyStateSync, i, bDown);
       SET_KEY_LOCKED(MessageQueue->afKeyStateSync, i, bLocked);
    }
+}
+
+/* Takes over the keys that changed while another desktop got the input. Queued input is handled first, because it is older */
+static VOID FASTCALL
+MsqUpdateStaleKeyState(PUSER_MESSAGE_QUEUE MessageQueue)
+{
+   if (MessageQueue->QF_flags & QF_UPDATEKEYSTATE)
+      MsqSyncKeyState(MessageQueue);
+}
+
+VOID FASTCALL
+MsqInvalidateKeyState(PUSER_MESSAGE_QUEUE MessageQueue)
+{
+   ASSERT(UserIsEnteredExclusive());
+   MessageQueue->QF_flags |= QF_UPDATEKEYSTATE;
+   MsqUpdateStaleKeyState(MessageQueue);
 }
 
 DWORD FASTCALL
@@ -2538,6 +2562,7 @@ co_MsqPeekHardwareMessage(IN PTHREADINFO pti,
              {
                 MsqDestroyMessage(CurrentMessage);
                 ClearMsgBitsMask(pti, QS_Flags);
+                MsqUpdateStaleKeyState(MessageQueue);
                 if (ptiTransfer && dwQEvent != HWMSG_TRANSFERRED)
                    MsqPostMessageEx(ptiTransfer, &msgOrig, TRUE, QS_Flags, HWMSG_TRANSFERRED, ExtraInfo, &Source);
              }
@@ -3310,6 +3335,7 @@ NtUserSetKeyboardState(LPBYTE pKeyState)
             SET_KEY_LOCKED(MessageQueue->afKeyState, i, pKeyState[i] & KS_LOCK_BIT);
        }
        RtlCopyMemory(MessageQueue->afKeyStateSync, gafAsyncKeyState, sizeof(gafAsyncKeyState));
+       MessageQueue->QF_flags &= ~QF_UPDATEKEYSTATE;
    }
    _SEH2_EXCEPT(EXCEPTION_EXECUTE_HANDLER)
    {

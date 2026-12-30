@@ -343,4 +343,7 @@ co_IntWaitMessage( PWND Window,
 VOID FASTCALL
 MsqReleaseModifierKeys(PUSER_MESSAGE_QUEUE MessageQueue);
 
+VOID FASTCALL
+MsqInvalidateKeyState(PUSER_MESSAGE_QUEUE MessageQueue);
+
 /* EOF */

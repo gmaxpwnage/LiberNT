@@ -91,6 +91,7 @@ IntSetInputDesktopForeground(
    gpqForeground = Queue;
    if (Queue)
    {
+      MsqInvalidateKeyState(Queue);
       Wnd = Queue->spwndActive ? Queue->spwndActive : VerifyWnd(Queue->spwndActivePrev);
       if (Wnd && (Wnd->head.rpdesk != pdesk || (Wnd->style & (WS_VISIBLE | WS_DISABLED)) != WS_VISIBLE))
          Wnd = NULL;
