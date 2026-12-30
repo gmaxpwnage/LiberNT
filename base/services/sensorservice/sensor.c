@@ -5,7 +5,13 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include "sensorservice.h"
+#define WIN32_NO_STATUS
+#include <windef.h>
+#include <winbase.h>
+#include <winreg.h>
+#include <cfgmgr32.h>
+#include <ndk/rtlfuncs.h>
+#include "sensor.h"
 
 static
 VOID
@@ -100,7 +106,9 @@ DWORD
 SensorOpen(
     _Out_ PSENSOR Sensor,
     _In_ USAGE Usage,
-    _In_ ULONG Interval)
+    _In_ ULONG Interval,
+    _In_opt_ HANDLE DisplayOn,
+    _In_opt_ HANDLE DisplayOff)
 {
     GUID Class;
     PWSTR List = NULL, Path;
@@ -109,6 +117,8 @@ SensorOpen(
 
     ZeroMemory(Sensor, sizeof(*Sensor));
     Sensor->Interval = Interval;
+    Sensor->DisplayOn = DisplayOn;
+    Sensor->DisplayOff = DisplayOff;
     Sensor->File = INVALID_HANDLE_VALUE;
     HidD_GetHidGuid(&Class);
     do
@@ -194,7 +204,7 @@ SensorRest(
     _In_ PSENSOR Sensor,
     _In_ HANDLE Cancel)
 {
-    HANDLE Events[2] = { Cancel, DisplayOnEvent };
+    HANDLE Events[2] = { Cancel, Sensor->DisplayOn };
 
     SensorSwitch(Sensor, FALSE);
     if (WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE) == WAIT_OBJECT_0)
@@ -207,17 +217,18 @@ DWORD
 SensorRead(
     _In_ PSENSOR Sensor,
     _In_ HANDLE Cancel,
+    _In_ DWORD Milliseconds,
     _In_ ULONG Count,
     _In_reads_(Count) const USAGE *Fields,
     _Out_writes_(Count) PLONG Values)
 {
-    HANDLE Events[3] = { Cancel, DisplayOffEvent, Sensor->Event };
+    HANDLE Events[3] = { Sensor->Event, Cancel, Sensor->DisplayOff };
     OVERLAPPED Overlapped;
     DWORD Error, Length, Wait;
 
-    do
+    for (;;)
     {
-        if (WaitForSingleObject(DisplayOffEvent, 0) == WAIT_OBJECT_0 && !SensorRest(Sensor, Cancel))
+        if (Sensor->DisplayOff && WaitForSingleObject(Sensor->DisplayOff, 0) == WAIT_OBJECT_0 && !SensorRest(Sensor, Cancel))
             return ERROR_CANCELLED;
         ZeroMemory(&Overlapped, sizeof(Overlapped));
         Overlapped.hEvent = Sensor->Event;
@@ -227,19 +238,26 @@ SensorRead(
             if (Error != ERROR_IO_PENDING)
                 return Error;
         }
-        Wait = WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE);
-        if (Wait != WAIT_OBJECT_0 + 2)
-        {
+        Wait = WaitForMultipleObjects(Sensor->DisplayOff ? 3 : 2, Events, FALSE, Milliseconds);
+        if (Wait != WAIT_OBJECT_0)
             CancelIo(Sensor->File);
-            GetOverlappedResult(Sensor->File, &Overlapped, &Length, TRUE);
+        if (GetOverlappedResult(Sensor->File, &Overlapped, &Length, TRUE))
+        {
+            /* A sensor that only tells changes does not repeat the sample */
             if (Wait == WAIT_OBJECT_0 + 1)
-                continue;
-            return ERROR_CANCELLED;
+                SetEvent(Cancel);
+            if (SensorParse(Sensor, Count, Fields, Values))
+                return ERROR_SUCCESS;
+            continue;
         }
-        if (!GetOverlappedResult(Sensor->File, &Overlapped, &Length, TRUE))
-            return GetLastError();
-    } while (!SensorParse(Sensor, Count, Fields, Values));
-    return ERROR_SUCCESS;
+        Error = GetLastError();
+        if (Wait == WAIT_OBJECT_0 || Error != ERROR_OPERATION_ABORTED)
+            return Error;
+        if (Wait == WAIT_TIMEOUT)
+            return WAIT_TIMEOUT;
+        if (Wait != WAIT_OBJECT_0 + 2)
+            return ERROR_CANCELLED;
+    }
 }
 
 VOID

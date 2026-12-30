@@ -95,7 +95,7 @@ LightFollowSensor(
     BrightnessReset(&State);
     for (;;)
     {
-        Error = SensorRead(Sensor, Wake, 1, &Field, &Value);
+        Error = SensorRead(Sensor, Wake, INFINITE, 1, &Field, &Value);
         if (Error == ERROR_CANCELLED && *Enabled && WaitForSingleObject(Stop, 0) != WAIT_OBJECT_0)
             continue;
         if (Error != ERROR_SUCCESS)
@@ -155,7 +155,8 @@ LightFollow(
 
     do
     {
-        if (SensorOpen(&Sensor, HID_USAGE_SENSORS_LIGHT_AMBIENT_LIGHT, LIGHT_INTERVAL) != ERROR_SUCCESS)
+        if (SensorOpen(&Sensor, HID_USAGE_SENSORS_LIGHT_AMBIENT_LIGHT, LIGHT_INTERVAL, DisplayOnEvent, DisplayOffEvent) !=
+            ERROR_SUCCESS)
             continue;
         if (!Moving)
             Moving = LightCreateEvent();

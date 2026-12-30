@@ -121,7 +121,7 @@ FollowDevice(
 
     /* All axes have the same unit, and only their proportions matter */
     OrientationReset(&Orientation);
-    while ((Error = SensorRead(Accelerometer, StopEvent, ARRAYSIZE(Axes), Axes, Gravity)) == ERROR_SUCCESS)
+    while ((Error = SensorRead(Accelerometer, StopEvent, INFINITE, ARRAYSIZE(Axes), Axes, Gravity)) == ERROR_SUCCESS)
     {
         /* A sensor that never says anything cannot turn the screen */
         if (!Present)
@@ -194,7 +194,8 @@ ServiceMain(
         Events[1] = ArrivalEvent;
         do
         {
-            Error = SensorOpen(&Accelerometer, HID_USAGE_SENSORS_MOTION_ACCELEROMETER_3D, ACCELEROMETER_INTERVAL);
+            Error = SensorOpen(&Accelerometer, HID_USAGE_SENSORS_MOTION_ACCELEROMETER_3D, ACCELEROMETER_INTERVAL,
+                               DisplayOnEvent, DisplayOffEvent);
             if (Error == ERROR_SUCCESS)
             {
                 Error = FollowDevice(&Accelerometer);
