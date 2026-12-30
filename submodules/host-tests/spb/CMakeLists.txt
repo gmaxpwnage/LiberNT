@@ -26,7 +26,7 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_types.h SOURCE ${QCOMTOUCH_SO
     BLOCKS "typedef struct _RMI_REGISTER_MAP" "} TOUCH_DEVICE, *PTOUCH_DEVICE;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_code.h SOURCE ${QCOMTOUCH_SOURCE}
     FUNCTIONS GeniRead GeniWrite GeniInitialize GeniAbort GeniTransfer RmiRead RmiWrite RmiReadMap RmiFindRegister
-              RmiFindFunctions RmiConfigure RmiInitialize TouchPoll)
+              RmiFindFunctions RmiConfigure RmiInitialize TouchPoll TouchSleepController)
 add_executable(spb_qcomtouch t_qcomtouch.c ${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_defines.h
     ${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_types.h ${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_code.h)
 target_compile_options(spb_qcomtouch PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -fsanitize=address,undefined)

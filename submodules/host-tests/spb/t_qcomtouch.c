@@ -219,6 +219,7 @@ static void CheckContact(ULONG Report, ULONG Count, ULONG Place, UCHAR Id, UCHAR
 int main(void)
 {
     TOUCH_DEVICE Device;
+    ULONG Before;
 
     memset(&Device, 0, sizeof(Device));
     Device.Engine = Engine;
@@ -253,6 +254,17 @@ int main(void)
     CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 5);
     CheckContact(4, 1, 0, 0, 0, 5, 5);
     CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 5);
+
+    /* The display goes off with a finger on it: the finger is lifted, the sensor sleeps, and waking restores the settings */
+    SetFinger(1, 1, 540, 1110);
+    CHECK(NT_SUCCESS(TouchPoll(&Device)));
+    Before = ReportCount;
+    TouchSleepController(&Device);
+    CHECK(ReportCount == Before + 1 && !Device.Contacts.Held && Reports[Before].Count == 1 && !Reports[Before].Contacts[0].Tip);
+    CHECK(Chip[0x0D][0] == 0x81 && Chip[0x0E][0] == 0x04);
+    CHECK(NT_SUCCESS(RmiConfigure(&Device)) && Chip[0x0D][0] == 0x84);
+    SetFinger(1, 0, 0, 0);
+    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == Before + 1);
 
     Chip[0x06][0] = 0x81;
     Chip[0x0D][0] = Chip[0x0E][0] = 0;

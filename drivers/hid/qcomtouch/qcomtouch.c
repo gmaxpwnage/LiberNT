@@ -80,6 +80,7 @@
 #define RMI_PDT_LAST                0x05
 #define RMI_F01_STATUS_UNCONFIGURED 0x80
 #define RMI_F01_CTRL_SLEEP_MASK     0x03
+#define RMI_F01_CTRL_SENSOR_SLEEP   0x01
 #define RMI_F01_CTRL_NO_SLEEP       0x04
 #define RMI_F01_CTRL_CONFIGURED     0x80
 #define RMI_F12_HAS_DESCRIPTORS     0x01
@@ -125,6 +126,10 @@ typedef struct _TOUCH_DEVICE
 
     PKTHREAD Thread;
     KEVENT StopEvent;
+    /* The controller sleeps while the display is off, so that a touch in a pocket wakes nothing */
+    PVOID DisplayWatch;
+    KEVENT DisplayEvent;
+    volatile LONG DisplayOff;
     BOOLEAN Started;
 
     KSPIN_LOCK QueueLock;
@@ -133,6 +138,9 @@ typedef struct _TOUCH_DEVICE
     ULONG QueueHead;
     ULONG QueueCount;
 } TOUCH_DEVICE, *PTOUCH_DEVICE;
+
+static const GUID TouchGuidConsoleDisplayState =
+    { 0x6FE69556, 0x704A, 0x47A0, { 0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47 } };
 
 DRIVER_INITIALIZE DriverEntry;
 
@@ -569,6 +577,53 @@ TouchPoll(
     return STATUS_SUCCESS;
 }
 
+/* The fingers on the screen are lifted first. The settings survive. */
+static
+VOID
+TouchSleepController(
+    _Inout_ PTOUCH_DEVICE Device)
+{
+    UCHAR Nothing[TOUCH_MAX_OBJECTS * RMI_F12_OBJECT_SIZE] = { 0 };
+    TOUCH_REPORT Report;
+    UCHAR Control;
+    NTSTATUS Status;
+
+    if (TouchBuildReport(&Device->Contacts, Nothing, Device->ObjectCount, Device->MaxX, Device->MaxY,
+                         KeQueryInterruptTime(), &Report))
+    {
+        TouchQueueReport(Device, &Report);
+    }
+    Status = RmiRead(Device, Device->F01Control, &Control, sizeof(Control));
+    if (NT_SUCCESS(Status))
+    {
+        Control = (Control & ~(RMI_F01_CTRL_SLEEP_MASK | RMI_F01_CTRL_NO_SLEEP)) | RMI_F01_CTRL_SENSOR_SLEEP;
+        Status = RmiWrite(Device, Device->F01Control, Control);
+    }
+    if (!NT_SUCCESS(Status))
+        DPRINT1("qcomtouch: the controller does not go to sleep: %lx\n", Status);
+}
+
+static
+NTSTATUS
+NTAPI
+TouchDisplayChanged(
+    _In_ LPCGUID Setting,
+    _In_reads_bytes_(Length) PVOID Value,
+    _In_ ULONG Length,
+    _Inout_opt_ PVOID Context)
+{
+    PTOUCH_DEVICE Device = Context;
+
+    UNREFERENCED_PARAMETER(Setting);
+    ASSERT(Device);
+    if (Length == sizeof(ULONG))
+    {
+        InterlockedExchange(&Device->DisplayOff, *(PULONG)Value == PowerMonitorOff);
+        KeSetEvent(&Device->DisplayEvent, IO_NO_INCREMENT, FALSE);
+    }
+    return STATUS_SUCCESS;
+}
+
 /* TODO: wait for the attention line instead of polling once a driver for the SDM670 pin controller exists */
 static
 VOID
@@ -577,12 +632,32 @@ TouchWorker(
     _In_ PVOID Context)
 {
     PTOUCH_DEVICE Device = Context;
+    PVOID Events[2] = { &Device->StopEvent, &Device->DisplayEvent };
     LARGE_INTEGER Interval;
+    BOOLEAN Asleep = FALSE;
     NTSTATUS Status;
 
     Interval.QuadPart = -(LONGLONG)TOUCH_POLL_MS * 10000;
-    while (KeWaitForSingleObject(&Device->StopEvent, Executive, KernelMode, FALSE, &Interval) == STATUS_TIMEOUT)
+    for (;;)
     {
+        Status = KeWaitForMultipleObjects(RTL_NUMBER_OF(Events), Events, WaitAny, Executive, KernelMode, FALSE,
+                                          Asleep ? NULL : &Interval, NULL);
+        if (Status == STATUS_WAIT_0)
+            break;
+        if (InterlockedOr(&Device->DisplayOff, 0) != 0)
+        {
+            if (!Asleep)
+                TouchSleepController(Device);
+            Asleep = TRUE;
+            continue;
+        }
+        if (Asleep)
+        {
+            Status = RmiConfigure(Device);
+            if (!NT_SUCCESS(Status))
+                DPRINT1("qcomtouch: the controller does not wake: %lx\n", Status);
+            Asleep = FALSE;
+        }
         Status = TouchPoll(Device);
         if (!NT_SUCCESS(Status) && Device->Errors++ < 5)
             DPRINT1("qcomtouch: reading the controller failed: %lx\n", Status);
@@ -673,6 +748,9 @@ TouchStop(
     PIRP Irp;
     KIRQL OldIrql;
 
+    if (Device->DisplayWatch)
+        PoUnregisterPowerSettingCallback(Device->DisplayWatch);
+    Device->DisplayWatch = NULL;
     if (Device->Thread)
     {
         KeSetEvent(&Device->StopEvent, IO_NO_INCREMENT, FALSE);
@@ -722,6 +800,8 @@ TouchStart(
         goto Failed;
 
     KeInitializeEvent(&Device->StopEvent, NotificationEvent, FALSE);
+    KeInitializeEvent(&Device->DisplayEvent, SynchronizationEvent, FALSE);
+    Device->DisplayOff = FALSE;
     Device->Errors = 0;
     Device->QueueHead = Device->QueueCount = 0;
     RtlZeroMemory(&Device->Contacts, sizeof(Device->Contacts));
@@ -732,6 +812,13 @@ TouchStart(
     ASSERT(NT_SUCCESS(Status));
     ZwClose(Thread);
     Device->Started = TRUE;
+    Status = PoRegisterPowerSettingCallback(NULL, &TouchGuidConsoleDisplayState, TouchDisplayChanged, Device,
+                                            &Device->DisplayWatch);
+    if (!NT_SUCCESS(Status))
+    {
+        Device->DisplayWatch = NULL;
+        DPRINT1("qcomtouch: touches go on while the display is off: %lx\n", Status);
+    }
     DPRINT1("qcomtouch: ready, %u x %u, %lu contacts\n", Device->MaxX, Device->MaxY, Device->ObjectCount);
     return STATUS_SUCCESS;
 
