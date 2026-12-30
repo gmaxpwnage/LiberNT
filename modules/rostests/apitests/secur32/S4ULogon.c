@@ -140,7 +140,11 @@ static void TestCaller(HANDLE Lsa, PCWSTR User, PCWSTR Computer, PSID Sid, BOOL 
     TestLogon(Lsa, Package, Network, User, Computer, STATUS_SUCCESS, Sid, Computer, TokenImpersonation, NetworkLevel);
     TestLogon(Lsa, Package, Batch, User, L".", STATUS_SUCCESS, Sid, Computer, BatchType, SecurityIdentification);
     TestLogon(Lsa, Package, Service, User, L".", STATUS_INVALID_PARAMETER, Sid, Computer, NO_TOKEN, 0);
-    TestLogon(Lsa, Package, Interactive, User, L".", STATUS_INVALID_PARAMETER, Sid, Computer, NO_TOKEN, 0);
+    /* The sign-in screen uses these after a finger; nobody else may */
+    TestLogon(Lsa, Package, Interactive, User, L".", Tcb ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER, Sid, Computer,
+              Tcb ? TokenPrimary : NO_TOKEN, 0);
+    TestLogon(Lsa, Package, Unlock, User, L".", Tcb ? STATUS_SUCCESS : STATUS_INVALID_PARAMETER, Sid, Computer,
+              Tcb ? TokenPrimary : NO_TOKEN, 0);
     TestLogon(Lsa, Package, NetworkCleartext, User, L".", STATUS_INVALID_PARAMETER, Sid, Computer, NO_TOKEN, 0);
     TestLogon(Lsa, Package, RemoteInteractive, User, L".", STATUS_INVALID_PARAMETER, Sid, Computer, NO_TOKEN, 0);
     TestLogon(Lsa, Package, Network, Upn, L"", STATUS_NOT_SUPPORTED, Sid, Computer, NO_TOKEN, 0);

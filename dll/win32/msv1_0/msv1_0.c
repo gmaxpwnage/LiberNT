@@ -1537,7 +1537,13 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
     {
         PMSV1_0_S4U_LOGON S4uLogonInfo = (PMSV1_0_S4U_LOGON)ProtocolSubmitBuffer;
 
-        if (LogonType != Network && LogonType != Batch)
+        if ((LsaGetClientInfo != NULL) &&
+            NT_SUCCESS(LsaGetClientInfo(&ClientInfo)))
+            LogonPwdData.TrustedClient = ClientInfo.HasTcbPrivilege;
+
+        /* The sign-in screen has other proof of who the user is */
+        if (LogonType != Network && LogonType != Batch &&
+            (!LogonPwdData.TrustedClient || (LogonType != Interactive && LogonType != Unlock)))
             return STATUS_INVALID_PARAMETER;
 
         if (!NtlmFixupAndValidateUStr(&S4uLogonInfo->UserPrincipalName, ProtocolSubmitBuffer,
@@ -1560,10 +1566,6 @@ LsaApLogonUserEx2(IN PLSA_CLIENT_REQUEST ClientRequest,
         LogonUserName = &S4uLogonInfo->UserPrincipalName;
         LogonPwdData.IsNetwork = TRUE;
         LogonPwdData.ComputerName = &ComputerName;
-
-        if ((LsaGetClientInfo != NULL) &&
-            NT_SUCCESS(LsaGetClientInfo(&ClientInfo)))
-            LogonPwdData.TrustedClient = ClientInfo.HasTcbPrivilege;
 
         TRACE("S4U User: %wZ\n", LogonUserName);
     }
