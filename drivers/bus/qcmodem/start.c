@@ -9,11 +9,14 @@
 
 #include <libernt/drivers/sdm670power.h>
 
-/* Resources and their highest levels, from the command database of the chip */
+/* Resources and their highest levels, from the command database of the chip. The normal levels carry the highest clocks that this
+ * side runs from them: 384 MHz for the eMMC, 430 MHz for the display and 404 MHz for the cameras. */
 #define QCM_POWER_CX                0x30000
 #define QCM_POWER_CX_TOP            7
+#define QCM_POWER_CX_NORMAL         6
 #define QCM_POWER_MX                0x30010
 #define QCM_POWER_MX_TOP            4
+#define QCM_POWER_MX_NORMAL         3
 #define QCM_POWER_MODEM             0x30060
 #define QCM_POWER_MODEM_TOP         8
 #define QCM_POWER_CRYSTAL           0x30080
@@ -455,4 +458,23 @@ QcmModemStart(
         Status = QcmSetOwners(Link, Link->AreaPhysical, Link->AreaSize, QCM_OWNER_LOCAL, QCM_OWNER_LOCAL | QCM_OWNER_MODEM);
     DPRINT1("qcmodem: modem start: 0x%08lx\n", Status);
     return Status;
+}
+
+VOID
+QcmModemPowersItself(
+    _Inout_ PQCM_LINK Link)
+{
+    /* TODO: lower levels while the display and the eMMC rest. Each driver would have to ask for the level of its clocks. */
+    static const ULONG Levels[][2] =
+    {
+        { QCM_POWER_MODEM, 0 },
+        { QCM_POWER_CX, QCM_POWER_CX_NORMAL },
+        { QCM_POWER_MX, QCM_POWER_MX_NORMAL },
+    };
+    NTSTATUS Status = STATUS_SUCCESS;
+    ULONG Index;
+
+    for (Index = 0; NT_SUCCESS(Status) && Index < RTL_NUMBER_OF(Levels); ++Index)
+        Status = QcmRequestPower(Link, Levels[Index][0], Levels[Index][1]);
+    DPRINT1("qcmodem: the modem powers itself, the start levels are back to normal: 0x%08lx\n", Status);
 }

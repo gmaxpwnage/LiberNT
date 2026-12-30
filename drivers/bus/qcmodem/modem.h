@@ -465,6 +465,8 @@ typedef struct _QCM_PEER
     VOID (*ServiceArrived)(_Inout_ PQCM_LINK Link, _In_ ULONG Service, _In_ ULONG Instance, _In_ ULONG Port);
     VOID (*SignalsChanged)(_Inout_ PQCM_LINK Link, _In_ ULONG Signals);
     VOID (*Failed)(_Inout_ PQCM_LINK Link, _In_z_ PCSTR Reason);
+    /* It has requested its own power now. May be NULL. */
+    VOID (*PowersItself)(_Inout_ PQCM_LINK Link);
 } QCM_PEER;
 
 struct _QCM_LINK
@@ -828,6 +830,11 @@ QcmNotifierArrived(
 
 NTSTATUS
 QcmModemStart(
+    _Inout_ PQCM_LINK Link);
+
+/* Gives back the power that was only requested to start the modem */
+VOID
+QcmModemPowersItself(
     _Inout_ PQCM_LINK Link);
 
 NTSTATUS

@@ -63,6 +63,7 @@
 #define QCM_SIGNALS_SIZE            0x154
 #define QCM_SIGNALS_ENTRIES         16
 #define QCM_SIGNAL_FAILED           0x1
+#define QCM_SIGNAL_POWERS_ITSELF    0x4
 
 typedef struct _QCM_TABLE_ENTRY
 {
@@ -115,7 +116,7 @@ C_ASSERT(sizeof(QCM_ITEM) == 16);
 const QCM_PEER QcmModemPeer =
 {
     1, QCM_NODE_MODEM, 421, 428, 435, 1UL << 12, 1UL << 14, "ipa", { { QCM_ROUTER_NAME, QcmRouterReceive } },
-    QcmServicesStart, QcmModemServiceArrived, QcmEngineSignals, QcmModemFailed
+    QcmServicesStart, QcmModemServiceArrived, QcmEngineSignals, QcmModemFailed, QcmModemPowersItself
 };
 
 VOID
@@ -671,6 +672,8 @@ QcmReadSignals(
         DPRINT("qcmodem: signals %lx -> %lx\n", Link->LastSignals, Value);
         if (Value & ~Link->LastSignals & QCM_SIGNAL_FAILED)
             QcmReportCrash(Link);
+        else if ((Value & ~Link->LastSignals & QCM_SIGNAL_POWERS_ITSELF) && Link->Peer->PowersItself)
+            Link->Peer->PowersItself(Link);
         Link->LastSignals = Value;
     }
     Entry = QcmFindSignals(Link->SignalsIn, Link->Peer->Signals);
