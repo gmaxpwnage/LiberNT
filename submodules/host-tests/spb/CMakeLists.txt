@@ -23,15 +23,15 @@ set(QCOMTOUCH_SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/hid/qcomtouch/qcomtouch
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_defines.h SOURCE ${QCOMTOUCH_SOURCE}
     BLOCKS "#define GCC_APCS_CLOCK_VOTE" "#define TOUCH_QUEUED_REPORTS")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_types.h SOURCE ${QCOMTOUCH_SOURCE}
-    BLOCKS "#pragma pack(push, 1)" "} TOUCH_DEVICE, *PTOUCH_DEVICE;")
+    BLOCKS "typedef struct _RMI_REGISTER_MAP" "} TOUCH_DEVICE, *PTOUCH_DEVICE;")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_code.h SOURCE ${QCOMTOUCH_SOURCE}
     FUNCTIONS GeniRead GeniWrite GeniInitialize GeniAbort GeniTransfer RmiRead RmiWrite RmiReadMap RmiFindRegister
-              RmiFindFunctions RmiConfigure RmiInitialize TouchHandleObjects TouchPoll)
+              RmiFindFunctions RmiConfigure RmiInitialize TouchPoll)
 add_executable(spb_qcomtouch t_qcomtouch.c ${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_defines.h
     ${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_types.h ${CMAKE_CURRENT_BINARY_DIR}/qcomtouch_code.h)
 target_compile_options(spb_qcomtouch PRIVATE -std=gnu11 -g -Wall -Wno-unused-function -fsanitize=address,undefined)
 target_link_options(spb_qcomtouch PRIVATE -fsanitize=address,undefined)
-target_include_directories(spb_qcomtouch PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_include_directories(spb_qcomtouch PRIVATE ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/drivers/hid/qcomtouch)
 add_test(NAME spb.qcomtouch COMMAND spb_qcomtouch)
 
 host_c_test(NAME spb.acpi_gsb_region SOURCE t_acpi_gsb_region.c COMPONENT acpi DEFINES ACPI_USE_SYSTEM_INTTYPES)

@@ -10,8 +10,10 @@
 #define VOID void
 #define _In_
 #define _In_reads_bytes_(x)
+#define _In_reads_bytes_opt_(x)
 #define _Out_
 #define _Out_writes_bytes_(x)
+#define _Out_writes_bytes_all_(x)
 #define _Inout_
 #define _Inout_updates_bytes_(x)
 #define CHECK(x) do { if (!(x)) { printf("line %d: %s failed\n", __LINE__, #x); exit(1); } } while (0)
@@ -30,15 +32,19 @@
 #define min(a, b) ((a) < (b) ? (a) : (b))
 #define RtlZeroMemory(p, n) memset(p, 0, n)
 #define RtlEqualMemory(a, b, n) (memcmp(a, b, n) == 0)
+#define RtlCopyMemory memcpy
 #define DPRINT1(...) ((void)0)
 typedef unsigned char UCHAR, *PUCHAR, BOOLEAN;
 typedef unsigned short USHORT;
 typedef unsigned int ULONG, *PULONG;
+typedef unsigned long long ULONG64;
+typedef int LONG;
 typedef int NTSTATUS;
-typedef void *PDEVICE_OBJECT, *PKTHREAD;
+typedef void *PVOID, *PDEVICE_OBJECT, *PKTHREAD;
 typedef unsigned long KSPIN_LOCK;
 typedef struct { int Unused; } KEVENT, LIST_ENTRY;
 
+#include "report.h"
 #include "qcomtouch_defines.h"
 #include "qcomtouch_types.h"
 
@@ -140,6 +146,9 @@ static void WRITE_REGISTER_ULONG(PULONG Address, ULONG Value)
 
 static void KeStallExecutionProcessor(ULONG Microseconds) { (void)Microseconds; }
 
+/* No time passes, so a finger that rests is not reported again */
+static ULONG64 KeQueryInterruptTime(void) { return 1; }
+
 static VOID TouchQueueReport(PTOUCH_DEVICE Device, const TOUCH_REPORT *Report)
 {
     (void)Device;
@@ -198,6 +207,15 @@ static void SetFinger(ULONG Finger, UCHAR Type, USHORT X, USHORT Y)
     Chip[0x07][0] = 0x04;
 }
 
+/* The finger in one place of a report */
+static void CheckContact(ULONG Report, ULONG Count, ULONG Place, UCHAR Id, UCHAR Tip, USHORT X, USHORT Y)
+{
+    const TOUCH_REPORT_CONTACT *Contact = &Reports[Report].Contacts[Place];
+
+    CHECK(Reports[Report].Count == Count && Place < Count);
+    CHECK(Contact->Id == Id && Contact->Tip == Tip && Contact->X == X && Contact->Y == Y);
+}
+
 int main(void)
 {
     TOUCH_DEVICE Device;
@@ -219,18 +237,22 @@ int main(void)
     CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 0);
     SetFinger(1, 1, 540, 1110);
     CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 1);
-    CHECK(Reports[0].Buttons == 1 && Reports[0].X == 540 && Reports[0].Y == 1110);
+    CheckContact(0, 1, 0, 1, 1, 540, 1110);
     CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 1);
     SetFinger(0, 1, 5, 5);
-    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 1);
-    SetFinger(1, 1, 5000, 1111);
     CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 2);
-    CHECK(Reports[1].X == 1079 && Reports[1].Y == 1111);
+    CheckContact(1, 2, 0, 0, 1, 5, 5);
+    CheckContact(1, 2, 1, 1, 1, 540, 1110);
+    SetFinger(1, 1, 5000, 1111);
+    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 3);
+    CheckContact(2, 2, 1, 1, 1, 1079, 1111);
     SetFinger(1, 0, 0, 0);
-    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 3);
-    CHECK(Reports[2].Buttons == 0 && Reports[2].X == 1079 && Reports[2].Y == 1111);
+    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 4);
+    CheckContact(3, 2, 1, 1, 0, 1079, 1111);
     SetFinger(0, 0, 0, 0);
-    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 3);
+    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 5);
+    CheckContact(4, 1, 0, 0, 0, 5, 5);
+    CHECK(NT_SUCCESS(TouchPoll(&Device)) && ReportCount == 5);
 
     Chip[0x06][0] = 0x81;
     Chip[0x0D][0] = Chip[0x0E][0] = 0;
