@@ -142,5 +142,5 @@ int main(void)
     HOST_CHECK(Send(0, 1, KernelMode, 0) == STATUS_INVALID_PARAMETER && !Commands);
     Fdo.WriteFence = FALSE;
     HOST_CHECK(Send(1, 1, KernelMode, 0) == STATUS_ACCESS_DENIED && !Commands);
-    return 0;
+    return HOST_CHECK_DONE();
 }
