@@ -12,6 +12,9 @@
 
 #define POP_FADT_LOW_POWER_S0_IDLE  (1UL << 21)
 #define POP_STANDBY_TAG             'bSoP'
+#define POP_DISPLAY_CHECK_PERIOD    1000
+/* On battery a power request holds off the pause of the desktop applications for five minutes, on AC as long as it lasts */
+#define POP_STANDBY_REQUEST_LIMIT   (5 * 60 * 1000)
 
 typedef struct _POP_STANDBY_PROCESS
 {
@@ -30,6 +33,8 @@ static MONITOR_DISPLAY_STATE PopDisplayState = PowerMonitorOn;
 static LIST_ENTRY PopStandbyPausedList;
 static volatile LONG PopStandbyRequested;
 static BOOLEAN PopStandbyActive;
+static BOOLEAN PopStandbyPaused;
+static ULONG PopStandbyStart;
 static KTIMER PopDisplayIdleTimer;
 static KDPC PopDisplayIdleDpc;
 static WORK_QUEUE_ITEM PopDisplayIdleWorkItem;
@@ -156,6 +161,39 @@ PopStandbyResumeDesktopApplications(VOID)
 
 static
 VOID
+PopStartDisplayIdleTimer(VOID)
+{
+    LARGE_INTEGER DueTime;
+
+    DueTime.QuadPart = -10000LL * POP_DISPLAY_CHECK_PERIOD;
+    KeSetTimerEx(&PopDisplayIdleTimer, DueTime, POP_DISPLAY_CHECK_PERIOD, &PopDisplayIdleDpc);
+}
+
+/* Work that asked the system to stay awake goes on for a while; the periodic check comes back here until the pause */
+static
+VOID
+PopStandbyTryPause(VOID)
+{
+    ASSERT(PopDisplayLock.OwnerThread == KeGetCurrentThread());
+
+    if (!PopStandbyActive || PopStandbyPaused)
+        return;
+
+    if ((PopQueryKeptOnState() & (ES_SYSTEM_REQUIRED | ES_AWAYMODE_REQUIRED)) != 0 &&
+        (!PopIsOnBattery() || PopTickMilliseconds() - PopStandbyStart < POP_STANDBY_REQUEST_LIMIT))
+    {
+        return;
+    }
+
+    PopStandbyPaused = TRUE;
+    PopStandbyPauseDesktopApplications();
+
+    /* Nothing idles out while the display is off, so the processors are not woken for it */
+    KeCancelTimer(&PopDisplayIdleTimer);
+}
+
+static
+VOID
 PopPublishDisplayState(
     _In_ MONITOR_DISPLAY_STATE State)
 {
@@ -198,7 +236,8 @@ PopApplyDisplayState(
     ASSERT(PopDisplayLock.OwnerThread == KeGetCurrentThread());
     ASSERT(!PopStandbyActive || PopAoAc);
     ASSERT(!PopStandbyActive || Previous == PowerMonitorOff);
-    ASSERT(PopStandbyActive || IsListEmpty(&PopStandbyPausedList));
+    ASSERT(PopStandbyActive || !PopStandbyPaused);
+    ASSERT(PopStandbyPaused || IsListEmpty(&PopStandbyPausedList));
 
     if (State != Previous)
     {
@@ -209,7 +248,12 @@ PopApplyDisplayState(
         if (PopStandbyActive)
         {
             PopStandbyActive = FALSE;
-            PopStandbyResumeDesktopApplications();
+            if (PopStandbyPaused)
+            {
+                PopStandbyPaused = FALSE;
+                PopStandbyResumeDesktopApplications();
+                PopStartDisplayIdleTimer();
+            }
             DPRINT1("Modern standby exited\n");
         }
 
@@ -226,7 +270,8 @@ PopApplyDisplayState(
 
         DPRINT1("Modern standby entered\n");
         PopStandbyActive = TRUE;
-        PopStandbyPauseDesktopApplications();
+        PopStandbyStart = PopTickMilliseconds();
+        PopStandbyTryPause();
     }
 }
 
@@ -262,6 +307,24 @@ PopRequestModernStandby(VOID)
 
     InterlockedExchange(&PopStandbyRequested, TRUE);
     PopRequestDisplayState(PowerMonitorOff);
+}
+
+/* The display comes back on and the paused applications run again before this returns */
+VOID
+NTAPI
+PopWakeForPowerAction(VOID)
+{
+    PAGED_CODE();
+
+    if (!PopAoAc || PopGetDisplayState() != PowerMonitorOff)
+        return;
+
+    InterlockedExchange(&PopStandbyRequested, FALSE);
+    InterlockedExchange(&PopDisplayTarget, PowerMonitorOn);
+    InterlockedExchange(&PopDisplayActivityTick, (LONG)PopTickMilliseconds());
+    KeWaitForSingleObject(&PopDisplayLock, Executive, KernelMode, FALSE, NULL);
+    PopApplyDisplayState((MONITOR_DISPLAY_STATE)InterlockedCompareExchange(&PopDisplayTarget, 0, 0));
+    KeReleaseMutex(&PopDisplayLock, FALSE);
 }
 
 MONITOR_DISPLAY_STATE
@@ -326,26 +389,60 @@ PopNoteDisplayActivity(VOID)
 }
 
 static
+ULONG
+PopIdleSeconds(VOID)
+{
+    ULONG Now = PopTickMilliseconds();
+
+    return min(Now - SharedUserData->LastSystemRITEventTickCount,
+               Now - (ULONG)InterlockedCompareExchange(&PopDisplayActivityTick, 0, 0)) / 1000;
+}
+
+static
 VOID
 PopCheckDisplayIdle(VOID)
 {
     ULONG Timeout;
-    ULONG Now;
-    ULONG Idle;
 
-    Timeout = PopGetVideoTimeout();
+    Timeout = PopGetIdleTimeout(&GUID_VIDEO_POWERDOWN_TIMEOUT);
     if (Timeout == 0 || PopGetDisplayState() != PowerMonitorOn || PopIsDisplayRequired())
         return;
 
-    Now = PopTickMilliseconds();
-    Idle = min(Now - SharedUserData->LastSystemRITEventTickCount,
-               Now - (ULONG)InterlockedCompareExchange(&PopDisplayActivityTick, 0, 0));
-    if (Idle / 1000 < Timeout)
+    if (PopIdleSeconds() < Timeout)
         return;
 
     DPRINT1("The display idled out after %lu seconds\n", Timeout);
-    /* TODO: the sleep idle timeout (GUID_STANDBY_TIMEOUT), which enters modern standby on AoAc systems */
     PopRequestDisplayState(PowerMonitorOff);
+}
+
+/* Takes the display lock, so it is only called from the worker and never from a power setting callback */
+static
+VOID
+PopCheckStandby(VOID)
+{
+    ULONG Timeout;
+
+    if (!PopAoAc)
+    {
+        /* TODO: the sleep timeout (GUID_STANDBY_TIMEOUT) of systems without modern standby */
+        return;
+    }
+
+    KeWaitForSingleObject(&PopDisplayLock, Executive, KernelMode, FALSE, NULL);
+    if (PopStandbyActive)
+    {
+        PopStandbyTryPause();
+    }
+    else if (PopQueryKeptOnState() == 0)
+    {
+        Timeout = PopGetIdleTimeout(&GUID_STANDBY_TIMEOUT);
+        if (Timeout != 0 && PopIdleSeconds() >= Timeout)
+        {
+            DPRINT1("The system idled out after %lu seconds\n", Timeout);
+            PopRequestModernStandby();
+        }
+    }
+    KeReleaseMutex(&PopDisplayLock, FALSE);
 }
 
 static
@@ -358,6 +455,7 @@ PopDisplayIdleWorker(
 
     InterlockedExchange(&PopDisplayIdleQueued, 0);
     PopCheckDisplayIdle();
+    PopCheckStandby();
 }
 
 /* A new timeout applies to the time already spent idle, not only from the next periodic check */
@@ -403,8 +501,6 @@ VOID
 NTAPI
 PopInitializeStandby(VOID)
 {
-    LARGE_INTEGER DueTime;
-
     KeInitializeMutex(&PopDisplayLock, 0);
     ExInitializeWorkItem(&PopDisplayWorkItem, PopDisplayWorker, NULL);
     InitializeListHead(&PopStandbyPausedList);
@@ -414,8 +510,7 @@ PopInitializeStandby(VOID)
     ExInitializeWorkItem(&PopDisplayIdleWorkItem, PopDisplayIdleWorker, NULL);
     KeInitializeDpc(&PopDisplayIdleDpc, PopDisplayIdleDpcRoutine, NULL);
     KeInitializeTimerEx(&PopDisplayIdleTimer, SynchronizationTimer);
-    DueTime.QuadPart = -10000000LL;
-    KeSetTimerEx(&PopDisplayIdleTimer, DueTime, 1000, &PopDisplayIdleDpc);
+    PopStartDisplayIdleTimer();
 
     if (!NT_SUCCESS(PoRegisterPowerSettingCallback(NULL,
                                                    &GUID_VIDEO_POWERDOWN_TIMEOUT,

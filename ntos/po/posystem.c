@@ -726,7 +726,8 @@ PopReadPowerSetting(
 
 ULONG
 NTAPI
-PopGetVideoTimeout(VOID)
+PopGetIdleTimeout(
+    _In_ LPCGUID Setting)
 {
     PPOP_CACHED_SETTING Cached;
     ULONG Timeout = 0;
@@ -735,12 +736,19 @@ PopGetVideoTimeout(VOID)
 
     KeAcquireGuardedMutex(&PopSettingLock);
 
-    Cached = PopFindCachedSetting(&GUID_VIDEO_POWERDOWN_TIMEOUT);
+    Cached = PopFindCachedSetting(Setting);
     if (Cached != NULL && Cached->Length[PopPowerSource] == sizeof(ULONG))
         Timeout = *(PULONG)Cached->Value[PopPowerSource];
 
     KeReleaseGuardedMutex(&PopSettingLock);
     return Timeout;
+}
+
+BOOLEAN
+NTAPI
+PopIsOnBattery(VOID)
+{
+    return PopPowerSource != PoAc;
 }
 
 BOOLEAN
@@ -1027,6 +1035,13 @@ NtSetSystemPowerState(
         return PopShutdownSystem(SystemAction);
     }
 
+    /* A machine with modern standby has no other sleep state */
+    if (SystemAction == PowerActionSleep && PopAoAc)
+    {
+        PopRequestModernStandby();
+        return STATUS_SUCCESS;
+    }
+
     return PopSleepSystem(SystemAction, MinSystemState, Flags);
 }
 
@@ -1049,10 +1064,12 @@ NtInitiatePowerAction(
     if ((SystemAction == PowerActionShutdown ||
          SystemAction == PowerActionShutdownReset ||
          SystemAction == PowerActionShutdownOff) &&
-        (Flags & POWER_ACTION_QUERY_ALLOWED) &&
-        PopRequestUserShutdown(SystemAction, Flags))
+        (Flags & POWER_ACTION_QUERY_ALLOWED))
     {
-        return STATUS_SUCCESS;
+        /* Applications that are paused cannot answer */
+        PopWakeForPowerAction();
+        if (PopRequestUserShutdown(SystemAction, Flags))
+            return STATUS_SUCCESS;
     }
 
     if (!Asynchronous)

@@ -78,7 +78,10 @@ static
 VOID
 PopToggleDisplay(VOID)
 {
-    PopRequestDisplayState(PopGetDisplayState() == PowerMonitorOff ? PowerMonitorOn : PowerMonitorOff);
+    if (PopGetDisplayState() == PowerMonitorOff)
+        PopNoteDisplayActivity();
+    else
+        PopRequestDisplayState(PowerMonitorOff);
 }
 
 static
@@ -103,10 +106,7 @@ PopTakeButtonAction(
         case PowerActionSleep:
             if (PopAoAc)
             {
-                if (PopGetDisplayState() == PowerMonitorOff)
-                    PopRequestDisplayState(PowerMonitorOn);
-                else
-                    PopRequestModernStandby();
+                PopRequestModernStandby();
                 break;
             }
             Status = ZwInitiatePowerAction(PowerActionSleep, PowerSystemSleeping1, 0, TRUE);
@@ -177,8 +177,15 @@ PopHandleButtonEvent(
     if (Event & SYS_BUTTON_WAKE)
         return;
 
+    /* A press on a sleeping machine wakes it, whatever the button does otherwise */
+    if ((Event & (SYS_BUTTON_POWER | SYS_BUTTON_SLEEP)) && PopAoAc && PopGetDisplayState() == PowerMonitorOff)
+    {
+        PopNoteDisplayActivity();
+        return;
+    }
+
     if (Event & SYS_BUTTON_POWER)
-        PopTakeButtonAction(&GUID_POWERBUTTON_ACTION, PowerActionShutdownOff);
+        PopTakeButtonAction(&GUID_POWERBUTTON_ACTION, PopAoAc ? PowerActionSleep : PowerActionShutdownOff);
 
     /* TODO: Windows 11's sleep button action without a GUID_SLEEPBUTTON_ACTION value is not sourced; nothing is done then */
     if (Event & SYS_BUTTON_SLEEP)

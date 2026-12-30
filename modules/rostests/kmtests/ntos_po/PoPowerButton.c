@@ -144,6 +144,18 @@ START_TEST(PoPowerButton)
     ok(PressAndWait(PowerMonitorOff), "the power button did not turn the display off, state %ld\n", DisplayWatch.Value);
     ok(PressAndWait(PowerMonitorOn), "the power button did not turn the display on, state %ld\n", DisplayWatch.Value);
 
+    if (Capabilities.AoAc)
+    {
+        Policy.Action = PowerActionSleep;
+        ok_eq_hex(SetButtonPolicy(Condition, &Policy), STATUS_SUCCESS);
+        ok(PressAndWait(PowerMonitorOff), "the power button did not start standby, state %ld\n", DisplayWatch.Value);
+
+        /* A press in standby only wakes: the action is not taken */
+        Policy.Action = PowerActionShutdownOff;
+        ok_eq_hex(SetButtonPolicy(Condition, &Policy), STATUS_SUCCESS);
+        ok(PressAndWait(PowerMonitorOn), "the power button did not end standby, state %ld\n", DisplayWatch.Value);
+    }
+
     if (DisplayWatch.Value != PowerMonitorOn)
         ZwPowerInformation(SessionDisplayState, &State, sizeof(State), NULL, 0);
 

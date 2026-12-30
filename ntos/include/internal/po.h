@@ -269,10 +269,6 @@ PopPpmQueryProcessorInformation(
     _Out_ PULONG CurrentIdleState,
     _Out_ PULONG LimitPercent);
 
-ULONG
-NTAPI
-PopGetVideoTimeout(VOID);
-
 VOID
 NTAPI
 PopInitializeEventSupport(VOID);
@@ -383,6 +379,19 @@ PopRequestDisplayState(
 VOID
 NTAPI
 PopRequestModernStandby(VOID);
+
+VOID
+NTAPI
+PopWakeForPowerAction(VOID);
+
+ULONG
+NTAPI
+PopGetIdleTimeout(
+    _In_ LPCGUID Setting);
+
+BOOLEAN
+NTAPI
+PopIsOnBattery(VOID);
 
 NTSTATUS
 NTAPI
