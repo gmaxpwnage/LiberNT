@@ -67,7 +67,7 @@ WithLocalUser(const std::wstring &user, ACCESS_MASK access, const Action &action
     return result;
 }
 
-static bool
+bool
 IsPasswordBlank(const std::wstring &user)
 {
     bool blank = false;
@@ -102,7 +102,7 @@ SetPasswordHint(const std::wstring &user, const std::wstring &hint)
                          });
 }
 
-static void
+void
 ShowPasswordProblem(HWND owner, UINT id)
 {
     TASKDIALOGCONFIG config = { sizeof(config) };
@@ -276,6 +276,7 @@ BuildSignIn(PageBuilder &page)
     DWORD timeout = 0;
     BOOL secure = FALSE;
 
+    AddFingerRows(page, page.Indexing ? std::wstring() : CurrentUser());
     page.Group(Str(IDS_PASSWORD));
     page.Button(Str(IDS_CHANGE_PASSWORD), Str(IDS_CHANGE_PASSWORD_DESC), L"key_20_regular", Str(IDS_CHANGE),
                 [host](int)

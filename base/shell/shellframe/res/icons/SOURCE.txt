@@ -158,6 +158,7 @@ Files used, copied unmodified and drawn from their path data at run time:
 - assets/Eye Off/SVG/ic_fluent_eye_off_16_regular.svg
 - assets/Fast Forward/SVG/ic_fluent_fast_forward_16_regular.svg
 - assets/Filter/SVG/ic_fluent_filter_20_regular.svg
+- assets/Fingerprint/SVG/ic_fluent_fingerprint_20_regular.svg
 - assets/Flash/SVG/ic_fluent_flash_16_regular.svg
 - assets/Flash/SVG/ic_fluent_flash_20_regular.svg
 - assets/Flash Auto/SVG/ic_fluent_flash_auto_20_regular.svg
