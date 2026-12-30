@@ -73,7 +73,9 @@ typedef struct _TOUCHINPUT_DEVICE
     ULONG FrameCount;
     PTOUCH_CONTACT Frame;
     struct _POINTER_TOUCH_SOURCE *Source;
-    BOOLEAN InContact;
+    /* Fingers on the screen, and whether one has come down since TouchInputProcess looked */
+    ULONG InContact;
+    BOOLEAN Pressed;
     ULONGLONG ReportTime;
     ULONGLONG LastFrameTime;
 } TOUCHINPUT_DEVICE, *PTOUCHINPUT_DEVICE;
@@ -571,7 +573,7 @@ TouchInputDispatchReport(
     _In_ ULONG Length)
 {
     ULONG Count = Device->FingerCount;
-    ULONG Take, Index;
+    ULONG Take, Index, InContact = 0;
     ULONGLONG Age;
 
     if (!Length)
@@ -607,12 +609,14 @@ TouchInputDispatchReport(
     UserLeave();
 
     Device->LastFrameTime = Device->ReportTime;
-    Device->InContact = FALSE;
     for (Index = 0; Index < Device->FrameCount; Index++)
     {
         if (Device->Frame[Index].InContact)
-            Device->InContact = TRUE;
+            InContact++;
     }
+    if (InContact > Device->InContact)
+        Device->Pressed = TRUE;
+    Device->InContact = InContact;
     if (Device->InContact)
     {
         Age = KeQueryInterruptTime() - Device->LastFrameTime;
@@ -645,7 +649,7 @@ TouchInputEndStaleContacts(
             continue;
         }
 
-        Device->InContact = FALSE;
+        Device->InContact = 0;
         Device->FrameExpected = 0;
         UserEnterExclusive();
         PointerProcessTouchFrame(Device->Source, NULL, 0);
@@ -1041,9 +1045,12 @@ TouchInputClearRawTarget(
     ExReleaseFastMutex(&State->DeviceLock);
 }
 
+/* A finger that rests or leaves is input, but only one that comes down has been put there to turn the display on: the touch screen
+ * lifts all fingers when the display goes off */
 BOOLEAN
 NTAPI
-TouchInputProcess(VOID)
+TouchInputProcess(
+    _Out_ PBOOLEAN Pressed)
 {
     PTOUCHINPUT_STATE State = gTouchInput;
     PTOUCHINPUT_DEVICE Device;
@@ -1052,6 +1059,7 @@ TouchInputProcess(VOID)
     BOOLEAN Dispatched = FALSE;
     ULONG Index;
 
+    *Pressed = FALSE;
     if (!State)
         return FALSE;
 
@@ -1080,6 +1088,9 @@ TouchInputProcess(VOID)
         {
             if (TouchInputDrainReports(State, Device))
                 Dispatched = TRUE;
+            if (Device->Pressed)
+                *Pressed = TRUE;
+            Device->Pressed = FALSE;
         }
         if (Device->File.Handle && !NT_SUCCESS(Device->Status))
         {

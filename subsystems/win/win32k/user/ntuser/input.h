@@ -196,7 +196,7 @@ VOID NTAPI TouchInputStart(VOID);
 VOID NTAPI TouchInputStop(VOID);
 ULONG NTAPI TouchInputPrepareWait(PVOID *WaitObjects, PULONG WaitCount);
 BOOLEAN NTAPI TouchInputSignaled(PVOID Object);
-BOOLEAN NTAPI TouchInputProcess(VOID);
+BOOLEAN NTAPI TouchInputProcess(_Out_ PBOOLEAN Pressed);
 NTSTATUS NTAPI TouchInputQueryCollection(PCUNICODE_STRING Path, struct _HID_COLLECTION_INFORMATION *Information,
                                          struct _HIDP_PREPARSED_DATA **PreparsedData, struct _HIDP_CAPS *Caps);
 BOOLEAN NTAPI TouchInputSetRawTarget(PCUNICODE_STRING Path, HANDLE hDevice);

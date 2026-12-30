@@ -1103,6 +1103,7 @@ RawInputThreadMain(VOID)
     PKEVENT AutoRotation;
     HWINSTA hWinSta;
     BOOL SyncDisplay;
+    BOOLEAN TouchPressed;
     PUSER_SESSION Session;
 
     ptiRawInput = GetW32ThreadInfo();
@@ -1237,8 +1238,8 @@ RawInputThreadMain(VOID)
 
         if (HidInputProcess())
             IntLastInputTick(TRUE, TRUE);
-        if (TouchInputProcess())
-            IntLastInputTick(TRUE, TRUE);
+        if (TouchInputProcess(&TouchPressed))
+            IntLastInputTick(TRUE, TouchPressed);
 
         /* A display-only synchronization can copy a whole frame. Do not
          * hold USER across it or delay input already in this batch. */

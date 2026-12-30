@@ -23,6 +23,12 @@ host_c_test(NAME win32k.printscreen_snap SOURCE t_printscreen_snap.c COMPONENT w
 host_c_test(NAME win32k.auto_rotation SOURCE t_auto_rotation.c COMPONENT win32k)
 host_c_test(NAME win32k.video_callout SOURCE t_video_callout.c COMPONENT win32k)
 
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/touch_pressed_code.h
+    SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/touchinput.c FUNCTIONS TouchInputDispatchReport)
+add_executable(win32k_touch_pressed t_touch_pressed.c ${CMAKE_CURRENT_BINARY_DIR}/touch_pressed_code.h)
+target_include_directories(win32k_touch_pressed PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME win32k.touch_pressed COMMAND win32k_touch_pressed)
+
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/mouse_accel_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/subsystems/win/win32k/user/ntuser/mouse.c
     BLOCKS "#define MOUSE_CURVE_POINTS" "static LONGLONG gMouseAccelRemainder"
     FUNCTIONS IntMouseAccelApplyGain IntApplyMouseAcceleration)
