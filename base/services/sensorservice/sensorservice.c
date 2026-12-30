@@ -18,6 +18,12 @@ static const GUID AdaptiveBrightnessGuid =
 BOOL WINAPI NtUserAutoRotateScreen(ULONG Direction);
 BOOL WINAPI NtUserSetSensorPresence(BOOL Present);
 
+static const GUID ConsoleDisplayStateGuid =
+    { 0x6FE69556, 0x704A, 0x47A0, { 0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47 } };
+
+HANDLE DisplayOnEvent;
+HANDLE DisplayOffEvent;
+
 static SERVICE_STATUS_HANDLE StatusHandle;
 static HANDLE StopEvent;
 static HANDLE ArrivalEvent;
@@ -38,6 +44,15 @@ Report(
         Status.dwWaitHint = 5000;
     Status.dwWin32ExitCode = Error;
     SetServiceStatus(StatusHandle, &Status);
+}
+
+static
+VOID
+NoteDisplay(
+    _In_ BOOL On)
+{
+    ResetEvent(On ? DisplayOffEvent : DisplayOnEvent);
+    SetEvent(On ? DisplayOnEvent : DisplayOffEvent);
 }
 
 static
@@ -75,6 +90,11 @@ Handler(
             {
                 InterlockedExchange(&LightEnabled, *(const UNALIGNED DWORD *)Setting->Data != 0);
                 SetEvent(LightEvent);
+            }
+            else if (EventType == PBT_POWERSETTINGCHANGE && Setting &&
+                     IsEqualGUID(&Setting->PowerSetting, &ConsoleDisplayStateGuid) && Setting->DataLength >= sizeof(DWORD))
+            {
+                NoteDisplay(*(const UNALIGNED DWORD *)Setting->Data != 0);
             }
             return ERROR_SUCCESS;
 
@@ -141,7 +161,7 @@ ServiceMain(
     DEV_BROADCAST_DEVICEINTERFACE_W Filter = { sizeof(Filter), DBT_DEVTYP_DEVICEINTERFACE };
     SENSOR Accelerometer;
     HDEVNOTIFY Notification = NULL;
-    HPOWERNOTIFY PowerNotification = NULL;
+    HPOWERNOTIFY PowerNotification = NULL, DisplayNotification = NULL;
     HANDLE Events[2], Light;
     DWORD Error;
 
@@ -150,9 +170,11 @@ ServiceMain(
     StopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     ArrivalEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
     LightEvent = CreateEventW(NULL, FALSE, FALSE, NULL);
+    DisplayOnEvent = CreateEventW(NULL, TRUE, TRUE, NULL);
+    DisplayOffEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
     InterlockedExchange(&LightEnabled, TRUE);
     StatusHandle = RegisterServiceCtrlHandlerExW(SERVICE_NAME, Handler, NULL);
-    if (StatusHandle && StopEvent && ArrivalEvent && LightEvent)
+    if (StatusHandle && StopEvent && ArrivalEvent && LightEvent && DisplayOnEvent && DisplayOffEvent)
     {
         HidD_GetHidGuid(&Filter.dbcc_classguid);
         Notification = RegisterDeviceNotificationW(StatusHandle, &Filter, DEVICE_NOTIFY_SERVICE_HANDLE);
@@ -162,6 +184,9 @@ ServiceMain(
         PowerNotification = RegisterPowerSettingNotification(StatusHandle, &AdaptiveBrightnessGuid, DEVICE_NOTIFY_SERVICE_HANDLE);
         if (!PowerNotification)
             DbgPrint("sensorservice: adaptive brightness cannot be switched off: %lu\n", GetLastError());
+        DisplayNotification = RegisterPowerSettingNotification(StatusHandle, &ConsoleDisplayStateGuid, DEVICE_NOTIFY_SERVICE_HANDLE);
+        if (!DisplayNotification)
+            DbgPrint("sensorservice: the sensors go on while the display is off: %lu\n", GetLastError());
         Light = CreateThread(NULL, 0, LightThread, NULL, 0, NULL);
         if (!Light)
             DbgPrint("sensorservice: the brightness does not follow the light: %lu\n", GetLastError());
@@ -181,6 +206,8 @@ ServiceMain(
             WaitForSingleObject(Light, INFINITE);
             CloseHandle(Light);
         }
+        if (DisplayNotification)
+            UnregisterPowerSettingNotification(DisplayNotification);
         if (PowerNotification)
             UnregisterPowerSettingNotification(PowerNotification);
         if (Notification)
@@ -194,4 +221,8 @@ ServiceMain(
         CloseHandle(ArrivalEvent);
     if (LightEvent)
         CloseHandle(LightEvent);
+    if (DisplayOnEvent)
+        CloseHandle(DisplayOnEvent);
+    if (DisplayOffEvent)
+        CloseHandle(DisplayOffEvent);
 }

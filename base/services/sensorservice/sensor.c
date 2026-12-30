@@ -187,6 +187,22 @@ SensorExponent(
     return (LONG)(Caps.UnitsExp << 28) >> 28;
 }
 
+/* Nobody looks at the screen: the sensor rests until the display is back on. FALSE if Cancel was set. */
+static
+BOOL
+SensorRest(
+    _In_ PSENSOR Sensor,
+    _In_ HANDLE Cancel)
+{
+    HANDLE Events[2] = { Cancel, DisplayOnEvent };
+
+    SensorSwitch(Sensor, FALSE);
+    if (WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE) == WAIT_OBJECT_0)
+        return FALSE;
+    SensorSwitch(Sensor, TRUE);
+    return TRUE;
+}
+
 DWORD
 SensorRead(
     _In_ PSENSOR Sensor,
@@ -195,12 +211,14 @@ SensorRead(
     _In_reads_(Count) const USAGE *Fields,
     _Out_writes_(Count) PLONG Values)
 {
-    HANDLE Events[2] = { Cancel, Sensor->Event };
+    HANDLE Events[3] = { Cancel, DisplayOffEvent, Sensor->Event };
     OVERLAPPED Overlapped;
-    DWORD Error, Length;
+    DWORD Error, Length, Wait;
 
     do
     {
+        if (WaitForSingleObject(DisplayOffEvent, 0) == WAIT_OBJECT_0 && !SensorRest(Sensor, Cancel))
+            return ERROR_CANCELLED;
         ZeroMemory(&Overlapped, sizeof(Overlapped));
         Overlapped.hEvent = Sensor->Event;
         if (!ReadFile(Sensor->File, Sensor->Input, Sensor->Caps.InputReportByteLength, NULL, &Overlapped))
@@ -209,10 +227,13 @@ SensorRead(
             if (Error != ERROR_IO_PENDING)
                 return Error;
         }
-        if (WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE) == WAIT_OBJECT_0)
+        Wait = WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE);
+        if (Wait != WAIT_OBJECT_0 + 2)
         {
             CancelIo(Sensor->File);
             GetOverlappedResult(Sensor->File, &Overlapped, &Length, TRUE);
+            if (Wait == WAIT_OBJECT_0 + 1)
+                continue;
             return ERROR_CANCELLED;
         }
         if (!GetOverlappedResult(Sensor->File, &Overlapped, &Length, TRUE))

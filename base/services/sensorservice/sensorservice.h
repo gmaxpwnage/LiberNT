@@ -31,6 +31,10 @@ typedef struct _SENSOR
     ULONG Interval;
 } SENSOR, *PSENSOR;
 
+/* Exactly one of the two is set, for as long as the display is on or off */
+extern HANDLE DisplayOnEvent;
+extern HANDLE DisplayOffEvent;
+
 /* Finds the first sensor of a kind and switches it on. It reports every Interval milliseconds. */
 DWORD
 SensorOpen(
@@ -38,7 +42,7 @@ SensorOpen(
     _In_ USAGE Usage,
     _In_ ULONG Interval);
 
-/* Waits for a sample. ERROR_CANCELLED if Cancel was set, any other error if the sensor is gone. */
+/* Waits for a sample, with the sensor switched off while the display is off. ERROR_CANCELLED if Cancel was set, any other error if the sensor is gone. */
 DWORD
 SensorRead(
     _In_ PSENSOR Sensor,
