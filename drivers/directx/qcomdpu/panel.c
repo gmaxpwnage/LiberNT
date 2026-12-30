@@ -12,6 +12,8 @@
 #define QCOM_PANEL_TAG              'aPcQ'
 #define QCOM_PANEL_LEVELS           101
 #define QCOM_PANEL_WAITS            100
+/* The panel changes its supplies for this long after it was told to sleep or to wake */
+#define QCOM_PANEL_SETTLE_MS        120
 
 #define DSI_VERSION                 0x000
 #define DSI_VERSION_MAJOR(Version)  ((Version) >> 28)
@@ -42,10 +44,17 @@
 #define DSI_COMMAND_LAST            0x80
 #define DSI_COMMAND_LONG            0x40
 #define DSI_COMMAND_ANSWER          0x20
+#define DSI_TYPE_SHORT_WRITE        0x05
 #define DSI_TYPE_READ               0x06
+#define DSI_TYPE_SHORT_WRITE_1      0x15
 #define DSI_TYPE_ANSWER_SIZE        0x37
 #define DSI_TYPE_LONG_WRITE         0x39
 #define DSI_ANSWER_TWO_BYTES        0x22
+#define DCS_SLEEP_IN                0x10
+#define DCS_SLEEP_OUT               0x11
+#define DCS_DISPLAY_OFF             0x28
+#define DCS_DISPLAY_ON              0x29
+#define DCS_TEAR_ON                 0x35
 #define DCS_SET_BRIGHTNESS          0x51
 #define DCS_GET_BRIGHTNESS          0x52
 
@@ -58,7 +67,9 @@ struct _QCOM_PANEL
     FAST_MUTEX Lock;
     LONG References;
     BOOLEAN Stopped;
+    BOOLEAN Asleep;
     UCHAR Level;
+    ULONG64 SettledTime;
 };
 
 static const GUID QcomPanelGuidBrightness =
@@ -119,7 +130,7 @@ QcomPanelWait(
     return TRUE;
 }
 
-/* The interface sends the command between two frames. */
+/* While frames are sent, the interface sends the command between two of them; see QcomPanelHoldForFrames. */
 static
 NTSTATUS
 QcomPanelSend(
@@ -156,6 +167,42 @@ QcomPanelSetValue(
     return QcomPanelSend(Panel,
                          DSI_COMMAND(DSI_TYPE_LONG_WRITE, 3, 0, DSI_COMMAND_LAST | DSI_COMMAND_LONG),
                          DCS_SET_BRIGHTNESS | (Value >> 8) << 8 | (Value & 0xFF) << 16 | 0xFF000000);
+}
+
+static
+NTSTATUS
+QcomPanelTell(
+    _In_ PQCOM_PANEL Panel,
+    _In_ UCHAR Command)
+{
+    return QcomPanelSend(Panel, DSI_COMMAND(DSI_TYPE_SHORT_WRITE, Command, 0, DSI_COMMAND_LAST), 0);
+}
+
+/* A command that waits for the end of a frame is never sent if there are no frames. */
+static
+VOID
+QcomPanelHoldForFrames(
+    _In_ PQCOM_PANEL Panel,
+    _In_ BOOLEAN Hold)
+{
+    ULONG Control = QcomPanelRead(Panel, DSI_TRIGGER_CONTROL);
+
+    QcomPanelWrite(Panel, DSI_TRIGGER_CONTROL,
+                   Hold ? Control | DSI_TRIGGER_DMA_AFTER_FRAME : Control & ~DSI_TRIGGER_DMA_AFTER_FRAME);
+}
+
+static
+VOID
+QcomPanelSettle(
+    _In_ PQCOM_PANEL Panel)
+{
+    LARGE_INTEGER Delay;
+    ULONG64 Now = KeQueryInterruptTime();
+
+    if (Now >= Panel->SettledTime)
+        return;
+    Delay.QuadPart = -(LONGLONG)(Panel->SettledTime - Now);
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
 }
 
 static
@@ -260,7 +307,12 @@ QcomPanelSetBrightness(
     if (Brightness >= QCOM_PANEL_LEVELS)
         return STATUS_INVALID_PARAMETER;
     ExAcquireFastMutex(&Panel->Lock);
-    Status = Panel->Stopped ? STATUS_DEVICE_NOT_READY : QcomPanelSetValue(Panel, QcomPanelValues[Brightness]);
+    if (Panel->Stopped)
+        Status = STATUS_DEVICE_NOT_READY;
+    else if (Panel->Asleep)
+        Status = STATUS_SUCCESS; /* Sent when the panel wakes */
+    else
+        Status = QcomPanelSetValue(Panel, QcomPanelValues[Brightness]);
     if (NT_SUCCESS(Status))
         Panel->Level = Brightness;
     ExReleaseFastMutex(&Panel->Lock);
@@ -367,6 +419,73 @@ QcomPanelQueryInterface(
     QcomPanelReference(Panel);
     RtlCopyMemory(QueryInterface->Interface, &Interface, Size);
     return STATUS_SUCCESS;
+}
+
+NTSTATUS
+QcomPanelBlank(
+    _In_ PQCOM_PANEL Panel)
+{
+    NTSTATUS Status;
+
+    ExAcquireFastMutex(&Panel->Lock);
+    ASSERT(!Panel->Stopped && !Panel->Asleep);
+    Status = QcomPanelTell(Panel, DCS_DISPLAY_OFF);
+    ExReleaseFastMutex(&Panel->Lock);
+    return Status;
+}
+
+NTSTATUS
+QcomPanelSleep(
+    _In_ PQCOM_PANEL Panel)
+{
+    NTSTATUS Status;
+
+    ExAcquireFastMutex(&Panel->Lock);
+    ASSERT(!Panel->Stopped && !Panel->Asleep);
+    QcomPanelSettle(Panel);
+    QcomPanelHoldForFrames(Panel, FALSE);
+    Panel->Asleep = TRUE;
+    Status = QcomPanelTell(Panel, DCS_SLEEP_IN);
+    Panel->SettledTime = KeQueryInterruptTime() + QCOM_PANEL_SETTLE_MS * 10000ULL;
+    ExReleaseFastMutex(&Panel->Lock);
+    return Status;
+}
+
+NTSTATUS
+QcomPanelWake(
+    _In_ PQCOM_PANEL Panel)
+{
+    NTSTATUS Status;
+
+    ExAcquireFastMutex(&Panel->Lock);
+    ASSERT(!Panel->Stopped && Panel->Asleep);
+    QcomPanelSettle(Panel);
+    Status = QcomPanelTell(Panel, DCS_SLEEP_OUT);
+    Panel->SettledTime = KeQueryInterruptTime() + QCOM_PANEL_SETTLE_MS * 10000ULL;
+    ExReleaseFastMutex(&Panel->Lock);
+    return Status;
+}
+
+NTSTATUS
+QcomPanelUnblank(
+    _In_ PQCOM_PANEL Panel)
+{
+    NTSTATUS Status, BrightnessStatus;
+
+    ExAcquireFastMutex(&Panel->Lock);
+    ASSERT(!Panel->Stopped && Panel->Asleep);
+    QcomPanelSettle(Panel);
+    Status = QcomPanelSend(Panel, DSI_COMMAND(DSI_TYPE_SHORT_WRITE_1, DCS_TEAR_ON, 0, DSI_COMMAND_LAST), 0);
+    BrightnessStatus = QcomPanelSetValue(Panel, QcomPanelValues[Panel->Level]);
+    if (NT_SUCCESS(Status))
+        Status = BrightnessStatus;
+    /* A panel that shows a picture at the wrong brightness is better than one that shows none */
+    if (!NT_SUCCESS(QcomPanelTell(Panel, DCS_DISPLAY_ON)))
+        Status = STATUS_IO_DEVICE_ERROR;
+    QcomPanelHoldForFrames(Panel, TRUE);
+    Panel->Asleep = FALSE;
+    ExReleaseFastMutex(&Panel->Lock);
+    return Status;
 }
 
 static

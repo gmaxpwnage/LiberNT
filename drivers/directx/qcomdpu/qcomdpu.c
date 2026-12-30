@@ -16,6 +16,8 @@
 #define QCOM_DPU_COMPATIBLE     "qcom,sdm670-dpu"
 #define QCOM_DPU_HIGHEST        0xFFFFFFFFLL
 #define QCOM_DPU_FRAME_WAITS    50
+/* Longer than two frames */
+#define QCOM_DPU_LAST_FRAME_MS  40
 #define QCOM_DPU_POINTER_STRIDE (SOFTGPU_POINTER_MAX_WIDTH * sizeof(ULONG))
 #define QCOM_DPU_POINTER_SIZE   (QCOM_DPU_POINTER_STRIDE * SOFTGPU_POINTER_MAX_HEIGHT)
 #define QCOM_DPU_TURNED_FRAMES  2
@@ -36,6 +38,8 @@ typedef struct _QCOM_DPU
     BOOLEAN FrameShown;
     BOOLEAN PointerShown;
     BOOLEAN Dark;
+    BOOLEAN PanelAsleep;
+    ULONG Refresh;
 
     PUCHAR PointerImages;
     PHYSICAL_ADDRESS PointerPhysical;
@@ -559,6 +563,8 @@ SoftGpuPlatformStopScanout(
         return STATUS_SUCCESS;
     if (Dpu->Direct)
     {
+        if (Dpu->Dark)
+            (VOID)SoftGpuPlatformSetDisplayPower(Device, TRUE);
         (VOID)KeDeregisterBugCheckCallback(&Dpu->BugCheckRecord);
         QcomDpuControlVsync(Device, FALSE);
         Device->PlatformControlVsync = NULL;
@@ -750,21 +756,78 @@ SoftGpuPlatformSegmentCacheType(VOID)
     return MmWriteCombined;
 }
 
-/* TODO: the panel and its processor stay on; black pixels emit no light. */
+static
+VOID
+QcomDpuSetDark(
+    _Inout_ PQCOM_DPU Dpu,
+    _In_ BOOLEAN Dark)
+{
+    KIRQL OldIrql;
+
+    KeAcquireSpinLock(&Dpu->Lock, &OldIrql);
+    Dpu->Dark = Dark;
+    QcomDpuCommit(Dpu, 0);
+    KeReleaseSpinLock(&Dpu->Lock, OldIrql);
+}
+
+static
+VOID
+QcomDpuLastFrame(VOID)
+{
+    LARGE_INTEGER Delay;
+
+    Delay.QuadPart = -10000LL * QCOM_DPU_LAST_FRAME_MS;
+    KeDelayExecutionThread(KernelMode, FALSE, &Delay);
+}
+
+/* The panel sleeps and the processor sends no frames, so it does not read memory either.
+ * TODO: the clocks and supplies of both stay on. */
 NTSTATUS
 SoftGpuPlatformSetDisplayPower(
     _Inout_ PSOFTGPU_DEVICE Device,
     _In_ BOOLEAN On)
 {
     PQCOM_DPU Dpu = Device->PlatformContext;
-    KIRQL OldIrql;
+    NTSTATUS Status = STATUS_SUCCESS;
 
+    PAGED_CODE();
     if (!Dpu || !Dpu->Direct)
         return STATUS_NOT_SUPPORTED;
-    KeAcquireSpinLock(&Dpu->Lock, &OldIrql);
-    Dpu->Dark = !On;
-    QcomDpuCommit(Dpu, 0);
-    KeReleaseSpinLock(&Dpu->Lock, OldIrql);
+
+    if (!On)
+    {
+        if (Dpu->Panel)
+            Status = QcomPanelBlank(Dpu->Panel);
+        QcomDpuSetDark(Dpu, TRUE);
+        if (!Dpu->Panel || !NT_SUCCESS(Status))
+        {
+            /* Black pixels emit no light */
+            DPRINT1("qcomdpu: the panel stays on: 0x%08lx\n", Status);
+            return STATUS_SUCCESS;
+        }
+        Dpu->Refresh = QcomDpuRead(Dpu, DPU_PINGPONG0 + DPU_PINGPONG_REFRESH);
+        QcomDpuWrite(Dpu, DPU_PINGPONG0 + DPU_PINGPONG_REFRESH, Dpu->Refresh & ~DPU_PINGPONG_REFRESH_ENABLE);
+        QcomDpuLastFrame();
+        Dpu->PanelAsleep = TRUE;
+        Status = QcomPanelSleep(Dpu->Panel);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("qcomdpu: the panel does not go to sleep: 0x%08lx\n", Status);
+        return STATUS_SUCCESS;
+    }
+
+    if (Dpu->PanelAsleep)
+        Status = QcomPanelWake(Dpu->Panel);
+    QcomDpuSetDark(Dpu, FALSE);
+    if (Dpu->PanelAsleep)
+    {
+        QcomDpuWrite(Dpu, DPU_PINGPONG0 + DPU_PINGPONG_REFRESH, Dpu->Refresh);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("qcomdpu: the panel does not wake: 0x%08lx\n", Status);
+        Status = QcomPanelUnblank(Dpu->Panel);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("qcomdpu: the panel does not show its picture: 0x%08lx\n", Status);
+        Dpu->PanelAsleep = FALSE;
+    }
     return STATUS_SUCCESS;
 }
 

@@ -18,6 +18,24 @@ VOID
 QcomPanelClose(
     _In_ PQCOM_PANEL Panel);
 
+/* Off takes QcomPanelBlank, then QcomPanelSleep once no more frames are sent. On takes QcomPanelWake, then QcomPanelUnblank
+ * once a frame was sent. The panel keeps its settings meanwhile. */
+NTSTATUS
+QcomPanelBlank(
+    _In_ PQCOM_PANEL Panel);
+
+NTSTATUS
+QcomPanelSleep(
+    _In_ PQCOM_PANEL Panel);
+
+NTSTATUS
+QcomPanelWake(
+    _In_ PQCOM_PANEL Panel);
+
+NTSTATUS
+QcomPanelUnblank(
+    _In_ PQCOM_PANEL Panel);
+
 NTSTATUS
 QcomPanelQueryInterface(
     _In_ PQCOM_PANEL Panel,
