@@ -599,6 +599,20 @@ AddEndedCall(
 }
 
 ULONG
+HistoryPickCall(
+    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls)
+{
+    ULONG Index, Picked = QCCELL_CALL_COUNT;
+
+    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    {
+        if (CallIsThere(&Calls[Index]) && (Picked == QCCELL_CALL_COUNT || Calls[Index].State == QCCELL_CALL_INCOMING))
+            Picked = Index;
+    }
+    return Picked;
+}
+
+ULONG
 HistoryFollowCalls(
     _Inout_ PHISTORY History,
     _Inout_updates_(QCCELL_CALL_COUNT) PHISTORY_CALL Followed,

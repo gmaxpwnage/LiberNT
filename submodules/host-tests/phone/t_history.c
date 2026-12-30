@@ -210,6 +210,30 @@ static void Calls(void)
     HistoryFree(&History);
 }
 
+/* The one that the window and the lock screen show */
+static void Pick(void)
+{
+    ULONG Place;
+
+    ZeroMemory(Modem, sizeof(Modem));
+    HOST_CHECK(HistoryPickCall(Modem) == QCCELL_CALL_COUNT);
+    SetCall(1, 1, QCCELL_CALL_ENDED, 1, "");
+    HOST_CHECK(HistoryPickCall(Modem) == QCCELL_CALL_COUNT);
+    SetCall(2, 2, QCCELL_CALL_ACTIVE, 1, "");
+    HOST_CHECK(HistoryPickCall(Modem) == 2);
+    SetCall(4, 3, QCCELL_CALL_HELD, 1, "");
+    HOST_CHECK(HistoryPickCall(Modem) == 2);
+    for (Place = 0; Place < QCCELL_CALL_COUNT; ++Place)
+    {
+        QCCELL_CALL Old = Modem[Place];
+
+        SetCall(Place, 4, QCCELL_CALL_INCOMING, 1, "");
+        HOST_CHECK(HistoryPickCall(Modem) == Place);
+        Modem[Place] = Old;
+    }
+    ZeroMemory(Modem, sizeof(Modem));
+}
+
 int main(void)
 {
     Numbers();
@@ -218,5 +242,6 @@ int main(void)
     Lists();
     Unread();
     Calls();
+    Pick();
     return HOST_CHECK_DONE();
 }

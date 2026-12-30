@@ -305,3 +305,36 @@ LineRemoveItems(
     LeaveCriticalSection(&Lock);
     return ERROR_SUCCESS;
 }
+
+DWORD
+LineGetCall(
+    _Out_ PDWORD Call,
+    _Out_ PDWORD State,
+    _Out_ PDWORD Seconds,
+    _In_ DWORD Length,
+    _Out_writes_z_(Length) PWSTR Number)
+{
+    ULONG Picked, Index;
+
+    *Call = *Seconds = 0;
+    *State = QCCELL_CALL_NONE;
+    *Number = UNICODE_NULL;
+    EnterCriticalSection(&Lock);
+    Picked = HistoryPickCall(Status.Calls);
+    if (Picked < QCCELL_CALL_COUNT)
+    {
+        *Call = Status.Calls[Picked].Id;
+        *State = Status.Calls[Picked].State;
+        for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+        {
+            if (!Followed[Index].Used || Followed[Index].Id != *Call)
+                continue;
+            if (Followed[Index].Answered)
+                *Seconds = (GetTickCount() - Followed[Index].AnsweredTicks) / 1000;
+            wcsncpy(Number, Followed[Index].Number, Length - 1);
+            Number[Length - 1] = UNICODE_NULL;
+        }
+    }
+    LeaveCriticalSection(&Lock);
+    return Picked < QCCELL_CALL_COUNT ? ERROR_SUCCESS : ERROR_NOT_FOUND;
+}

@@ -59,4 +59,15 @@ interface phonesvc
     PhoneSvcRemoveItems(
         [in] handle_t Binding,
         [in] DWORD Number);
+
+    /* The call to show to the user: one that rings before the others. Seconds have passed since it was answered. ERROR_NOT_FOUND if there is none. */
+    DWORD
+    __stdcall
+    PhoneSvcGetCall(
+        [in] handle_t Binding,
+        [out] DWORD *Call,
+        [out] DWORD *State,
+        [out] DWORD *Seconds,
+        [in, range(1, 256)] DWORD Length,
+        [out, size_is(Length)] WCHAR *Number);
 }

@@ -25,7 +25,18 @@ midl_user_free(
     HeapFree(GetProcessHeap(), 0, Memory);
 }
 
-/* The telephone belongs to whoever sits in front of the screen */
+static
+BOOL
+IsSystem(
+    _In_ HANDLE Token)
+{
+    DWORD_PTR User[(sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE) / sizeof(DWORD_PTR) + 1];
+    DWORD Size;
+
+    return GetTokenInformation(Token, TokenUser, User, sizeof(User), &Size) && IsWellKnownSid(((PTOKEN_USER)User)->User.Sid, WinLocalSystemSid);
+}
+
+/* The telephone belongs to whoever sits in front of the screen. The system shows the calls on the lock screen. */
 static
 DWORD
 CheckCaller(
@@ -40,7 +51,8 @@ CheckCaller(
     RpcRevertToSelfEx(Binding);
     if (Error)
         return Error;
-    if (!GetTokenInformation(Token, TokenSessionId, &Session, sizeof(Session), &Size) || Session != WTSGetActiveConsoleSessionId())
+    if (!IsSystem(Token) &&
+        (!GetTokenInformation(Token, TokenSessionId, &Session, sizeof(Session), &Size) || Session != WTSGetActiveConsoleSessionId()))
         Error = ERROR_ACCESS_DENIED;
     CloseHandle(Token);
     return Error;
@@ -126,6 +138,23 @@ PhoneSvcRemoveItems(
     DWORD Error = CheckCaller(Binding);
 
     return Error ? Error : LineRemoveItems(Number);
+}
+
+DWORD
+__stdcall
+PhoneSvcGetCall(
+    handle_t Binding,
+    DWORD *Call,
+    DWORD *State,
+    DWORD *Seconds,
+    DWORD Length,
+    WCHAR *Number)
+{
+    DWORD Error = CheckCaller(Binding);
+
+    *Call = *State = *Seconds = 0;
+    ZeroMemory(Number, Length * sizeof(WCHAR));
+    return Error ? Error : LineGetCall(Call, State, Seconds, Length, Number);
 }
 
 RPC_STATUS

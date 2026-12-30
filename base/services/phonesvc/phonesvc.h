@@ -64,3 +64,11 @@ LineGetItem(
 DWORD
 LineRemoveItems(
     _In_ DWORD Number);
+
+DWORD
+LineGetCall(
+    _Out_ PDWORD Call,
+    _Out_ PDWORD State,
+    _Out_ PDWORD Seconds,
+    _In_ DWORD Length,
+    _Out_writes_z_(Length) PWSTR Number);

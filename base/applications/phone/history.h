@@ -144,6 +144,11 @@ HistoryFormatRead(
     _In_z_ PCWSTR Number,
     _Out_writes_z_(HISTORY_LINE_LENGTH) PWSTR Line);
 
+/* The call to show: one that rings before the others. Returns its place, QCCELL_CALL_COUNT if there is none. */
+ULONG
+HistoryPickCall(
+    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls);
+
 /* Follows the calls of the modem and adds those that have ended. Returns how many. */
 ULONG
 HistoryFollowCalls(
