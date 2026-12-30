@@ -503,6 +503,15 @@ POWRPROF_GetSettingDefaults(
     return Error;
 }
 
+static BOOL
+POWRPROF_HasModernStandby(void)
+{
+    SYSTEM_POWER_CAPABILITIES Capabilities;
+
+    return NT_SUCCESS(NtPowerInformation(SystemPowerCapabilities, NULL, 0, &Capabilities, sizeof(Capabilities))) &&
+           Capabilities.AoAc;
+}
+
 static DWORD
 POWRPROF_GetBuiltinSettingDefaults(
     const GUID *Scheme,
@@ -551,7 +560,8 @@ POWRPROF_GetBuiltinSettingDefaults(
     {
         if (!IsEqualGUID(Setting, &PowrProfPowerButtonAction))
             return ERROR_FILE_NOT_FOUND;
-        *Value = 3;
+        /* FIXME: Microsoft documents the values but no default. A machine with modern standby sleeps, others shut down. */
+        *Value = POWRPROF_HasModernStandby() ? 1 : 3;
         return ERROR_SUCCESS;
     }
     if (IsEqualGUID(Subgroup, &GUID_ENERGY_SAVER_SUBGROUP))
@@ -1028,12 +1038,17 @@ POWRPROF_ApplyScheme(
     }
     for (PowerCondition = PoAc; PowerCondition <= PoDc && Error == ERROR_SUCCESS; PowerCondition++)
     {
-        DWORD VideoTimeout, AdaptiveBrightness;
+        DWORD VideoTimeout, StandbyTimeout, AdaptiveBrightness;
 
         Error = POWRPROF_ReadValueIndex(Scheme, &PowrProfVideoSubgroup, &PowrProfVideoPowerdownTimeout,
                                         PowerCondition == PoAc, &VideoTimeout);
         if (Error == ERROR_SUCCESS)
             Error = POWRPROF_ApplyPowerSetting(&PowrProfVideoPowerdownTimeout, PowerCondition, VideoTimeout);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ReadValueIndex(Scheme, &PowrProfSleepSubgroup, &PowrProfStandbyTimeout,
+                                            PowerCondition == PoAc, &StandbyTimeout);
+        if (Error == ERROR_SUCCESS)
+            Error = POWRPROF_ApplyPowerSetting(&PowrProfStandbyTimeout, PowerCondition, StandbyTimeout);
         if (Error == ERROR_SUCCESS)
             Error = POWRPROF_ReadValueIndex(Scheme, &PowrProfVideoSubgroup, &PowrProfVideoAdaptiveBrightness,
                                             PowerCondition == PoAc, &AdaptiveBrightness);
