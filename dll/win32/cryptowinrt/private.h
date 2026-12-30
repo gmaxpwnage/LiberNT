@@ -34,6 +34,8 @@
 #include "windows.foundation.h"
 #define WIDL_using_Windows_Storage_Streams
 #include "windows.storage.streams.h"
+#define WIDL_using_Windows_Security_Cryptography_Core
+#include "windows.security.cryptography.core.h"
 #define WIDL_using_Windows_Security_Credentials
 #include "windows.security.credentials.h"
 
@@ -43,6 +45,20 @@ extern IActivationFactory *credentials_activation_factory;
 
 extern HRESULT async_operation_boolean_create( IUnknown *invoker, IUnknown *param, async_operation_callback callback,
                                                IAsyncOperation_boolean **out );
+extern HRESULT async_operation_inspectable_create( const GUID *iid, const WCHAR *name, IUnknown *invoker, IUnknown *param,
+                                                   async_operation_callback callback, IAsyncOperation_IInspectable **out );
+extern HRESULT async_action_create( IUnknown *invoker, IUnknown *param, async_operation_callback callback, IAsyncAction **out );
+
+extern HINSTANCE crypto_module;
+
+/* buffer.c */
+extern HRESULT buffer_create( const void *data, UINT32 size, IBuffer **out );
+extern HRESULT buffer_get_data( IBuffer *buffer, BYTE **data, UINT32 *size );
+
+/* keycredential.c */
+extern HRESULT key_retrieval_run( HSTRING name, const KeyCredentialCreationOption *option, PROPVARIANT *result );
+extern BOOL key_credentials_supported(void);
+extern HRESULT key_delete( HSTRING name );
 
 #define DEFINE_IINSPECTABLE_( pfx, iface_type, impl_type, impl_from, iface_mem, expr )             \
     static inline impl_type *impl_from( iface_type *iface )                                        \

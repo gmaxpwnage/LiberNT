@@ -20,6 +20,7 @@
 #include "private.h"
 
 #include <assert.h>
+#include <stdlib.h>
 
 #include "wine/debug.h"
 #include "objbase.h"
@@ -148,9 +149,24 @@ static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_Compare(
 static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_GenerateRandom(
         ICryptographicBufferStatics *iface, UINT32 length, IBuffer **buffer)
 {
-    FIXME("iface %p, length %u, buffer %p stub!\n", iface, length, buffer);
+    NTSTATUS status;
+    UINT32 size;
+    BYTE *data;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, length %u, buffer %p.\n", iface, length, buffer);
+
+    if (FAILED(hr = buffer_create(NULL, length, buffer)))
+        return hr;
+    if (SUCCEEDED(hr = buffer_get_data(*buffer, &data, &size)) && size &&
+        (status = BCryptGenRandom(NULL, data, size, BCRYPT_USE_SYSTEM_PREFERRED_RNG)))
+        hr = HRESULT_FROM_NT(status);
+    if (FAILED(hr))
+    {
+        IBuffer_Release(*buffer);
+        *buffer = NULL;
+    }
+    return hr;
 }
 
 static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_GenerateRandomNumber(
@@ -165,17 +181,31 @@ static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_GenerateRandomNumber(
 static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_CreateFromByteArray(
         ICryptographicBufferStatics *iface, UINT32 value_size, BYTE *value, IBuffer **buffer)
 {
-    FIXME("iface %p, value_size %u, value %p, buffer %p stub!\n", iface, value_size, value, buffer);
+    TRACE("iface %p, value_size %u, value %p, buffer %p.\n", iface, value_size, value, buffer);
 
-    return E_NOTIMPL;
+    if (value_size && !value)
+        return E_POINTER;
+    return buffer_create(value, value_size, buffer);
 }
 
 static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_CopyToByteArray(
         ICryptographicBufferStatics *iface, IBuffer *buffer, UINT32 *value_size, BYTE **value)
 {
-    FIXME("iface %p, buffer %p, value_size %p, value %p stub!\n", iface, buffer, value_size, value);
+    UINT32 size;
+    BYTE *data;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, buffer %p, value_size %p, value %p.\n", iface, buffer, value_size, value);
+
+    *value = NULL;
+    *value_size = 0;
+    if (FAILED(hr = buffer_get_data(buffer, &data, &size)) || !size)
+        return hr;
+    if (!(*value = CoTaskMemAlloc(size)))
+        return E_OUTOFMEMORY;
+    memcpy(*value, data, size);
+    *value_size = size;
+    return S_OK;
 }
 
 static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_DecodeFromHexString(
@@ -253,17 +283,74 @@ static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_ConvertStringToBinary(
         ICryptographicBufferStatics *iface, HSTRING value, BinaryStringEncoding encoding,
         IBuffer **buffer)
 {
-    FIXME("iface %p, value %p, encoding %d, buffer %p stub!\n", iface, value, encoding, buffer);
+    const WCHAR *str;
+    UINT32 length, i;
+    BYTE *data;
+    HRESULT hr;
+    int size;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, value %s, encoding %d, buffer %p.\n", iface, debugstr_hstring(value), encoding, buffer);
+
+    *buffer = NULL;
+    str = WindowsGetStringRawBuffer(value, &length);
+    switch (encoding)
+    {
+        case BinaryStringEncoding_Utf8:
+            size = length ? WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, str, length, NULL, 0, NULL, NULL) : 0;
+            if (length && !size)
+                return HRESULT_FROM_WIN32(GetLastError());
+            if (FAILED(hr = buffer_create(NULL, size, buffer)) || !size)
+                return hr;
+            if (SUCCEEDED(hr = buffer_get_data(*buffer, &data, &i)))
+                WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, str, length, (char *)data, size, NULL, NULL);
+            return hr;
+
+        case BinaryStringEncoding_Utf16LE:
+            return buffer_create(str, length * sizeof(WCHAR), buffer);
+
+        case BinaryStringEncoding_Utf16BE:
+            if (FAILED(hr = buffer_create(str, length * sizeof(WCHAR), buffer)))
+                return hr;
+            if (SUCCEEDED(hr = buffer_get_data(*buffer, &data, &i)))
+                for (i = 0; i < length; i++)
+                    ((WCHAR *)data)[i] = _byteswap_ushort(str[i]);
+            return hr;
+    }
+    return E_INVALIDARG;
 }
 
 static HRESULT STDMETHODCALLTYPE cryptobuffer_statics_ConvertBinaryToString(
         ICryptographicBufferStatics *iface, BinaryStringEncoding encoding, IBuffer *buffer, HSTRING *value)
 {
-    FIXME("iface %p, encoding %d, buffer %p, value %p stub!\n", iface, encoding, buffer, value);
+    HSTRING_BUFFER str_buffer;
+    UINT32 size, length, i;
+    BYTE *data;
+    WCHAR *str;
+    HRESULT hr;
 
-    return E_NOTIMPL;
+    TRACE("iface %p, encoding %d, buffer %p, value %p.\n", iface, encoding, buffer, value);
+
+    *value = NULL;
+    if (encoding != BinaryStringEncoding_Utf8 && encoding != BinaryStringEncoding_Utf16LE && encoding != BinaryStringEncoding_Utf16BE)
+        return E_INVALIDARG;
+    if (FAILED(hr = buffer_get_data(buffer, &data, &size)) || !size)
+        return hr;
+    if (encoding == BinaryStringEncoding_Utf8)
+        length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char *)data, size, NULL, 0);
+    else
+        length = size % sizeof(WCHAR) ? 0 : size / sizeof(WCHAR);
+    if (!length)
+        return HRESULT_FROM_WIN32(ERROR_NO_UNICODE_TRANSLATION);
+    if (FAILED(hr = WindowsPreallocateStringBuffer(length, &str, &str_buffer)))
+        return hr;
+    if (encoding == BinaryStringEncoding_Utf8)
+        MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, (char *)data, size, str, length);
+    else
+        memcpy(str, data, size);
+    if (encoding == BinaryStringEncoding_Utf16BE)
+        for (i = 0; i < length; i++)
+            str[i] = _byteswap_ushort(str[i]);
+    return WindowsPromoteStringBuffer(str_buffer, value);
 }
 
 static const struct ICryptographicBufferStaticsVtbl cryptobuffer_statics_vtbl =
@@ -297,6 +384,18 @@ static struct cryptobuffer_factory cryptobuffer_factory =
 };
 
 IActivationFactory *cryptobuffer_activation_factory = &cryptobuffer_factory.IActivationFactory_iface;
+
+HINSTANCE crypto_module;
+
+BOOL WINAPI DllMain( HINSTANCE instance, DWORD reason, void *reserved )
+{
+    if (reason == DLL_PROCESS_ATTACH)
+    {
+        crypto_module = instance;
+        DisableThreadLibraryCalls( instance );
+    }
+    return TRUE;
+}
 
 HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID riid, void **out)
 {

@@ -206,6 +206,55 @@ static IAsyncOperationCompletedHandler_booleanVtbl bool_async_handler_vtbl =
 
 static struct bool_async_handler default_bool_async_handler = {{&bool_async_handler_vtbl}};
 
+static void test_buffers( ICryptographicBufferStatics *statics )
+{
+    static const BYTE bytes[] = { 1, 2, 250 }, utf8[] = { 'a', 0xc3, 0xa9 }, utf16be[] = { 0, 'a', 0, 0xe9 };
+    static const WCHAR text[] = { 'a', 0xe9 };
+    HSTRING str, back;
+    UINT32 size, length;
+    IBuffer *buffer;
+    BYTE *copy;
+    HRESULT hr;
+
+    hr = ICryptographicBufferStatics_CreateFromByteArray( statics, sizeof(bytes), (BYTE *)bytes, &buffer );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = IBuffer_get_Length( buffer, &length );
+    ok( hr == S_OK && length == sizeof(bytes), "got hr %#lx, length %u.\n", hr, length );
+    hr = ICryptographicBufferStatics_CopyToByteArray( statics, buffer, &size, &copy );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( size == sizeof(bytes) && !memcmp( copy, bytes, size ), "got %u other bytes.\n", size );
+    CoTaskMemFree( copy );
+    IBuffer_Release( buffer );
+
+    hr = WindowsCreateString( text, ARRAY_SIZE(text), &str );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = ICryptographicBufferStatics_ConvertStringToBinary( statics, str, BinaryStringEncoding_Utf8, &buffer );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = ICryptographicBufferStatics_CopyToByteArray( statics, buffer, &size, &copy );
+    ok( hr == S_OK && size == sizeof(utf8) && !memcmp( copy, utf8, size ), "got hr %#lx, %u bytes.\n", hr, size );
+    CoTaskMemFree( copy );
+    hr = ICryptographicBufferStatics_ConvertBinaryToString( statics, BinaryStringEncoding_Utf8, buffer, &back );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    ok( WindowsGetStringLen( back ) == ARRAY_SIZE(text) && !memcmp( WindowsGetStringRawBuffer( back, NULL ), text, sizeof(text) ),
+        "got %s.\n", wine_dbgstr_wn( WindowsGetStringRawBuffer( back, NULL ), WindowsGetStringLen( back ) ) );
+    WindowsDeleteString( back );
+    IBuffer_Release( buffer );
+
+    hr = ICryptographicBufferStatics_ConvertStringToBinary( statics, str, BinaryStringEncoding_Utf16BE, &buffer );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = ICryptographicBufferStatics_CopyToByteArray( statics, buffer, &size, &copy );
+    ok( hr == S_OK && size == sizeof(utf16be) && !memcmp( copy, utf16be, size ), "got hr %#lx, %u bytes.\n", hr, size );
+    CoTaskMemFree( copy );
+    IBuffer_Release( buffer );
+    WindowsDeleteString( str );
+
+    hr = ICryptographicBufferStatics_GenerateRandom( statics, 16, &buffer );
+    ok( hr == S_OK, "got hr %#lx.\n", hr );
+    hr = IBuffer_get_Length( buffer, &length );
+    ok( hr == S_OK && length == 16, "got hr %#lx, length %u.\n", hr, length );
+    IBuffer_Release( buffer );
+}
+
 static void test_CryptobufferStatics(void)
 {
     static const WCHAR *cryptobuffer_statics_name = L"Windows.Security.Cryptography.CryptographicBuffer";
@@ -289,6 +338,8 @@ static void test_CryptobufferStatics(void)
     IBufferFactory_Release( buffer_factory );
     IActivationFactory_Release( factory2 );
 
+    test_buffers( cryptobuffer_statics );
+
     ref = ICryptographicBufferStatics_Release( cryptobuffer_statics );
     ok( ref == 2, "got ref %ld.\n", ref );
     ref = IActivationFactory_Release( factory );
@@ -301,6 +352,7 @@ static void test_Credentials_Statics(void)
     IAsyncOperationCompletedHandler_boolean *tmp_handler;
     IKeyCredentialManagerStatics *credentials_statics;
     struct bool_async_handler bool_async_handler;
+    IAsyncOperation_KeyCredentialRetrievalResult *retrieval;
     IAsyncOperation_boolean *bool_async;
     IActivationFactory *factory;
     IAsyncInfo *async_info;
@@ -371,6 +423,11 @@ static void test_Credentials_Statics(void)
     IAsyncInfo_Release( async_info );
 
     IAsyncOperation_boolean_Release( bool_async );
+
+    retrieval = (void *)0xdeadbeef;
+    hr = IKeyCredentialManagerStatics_OpenAsync( credentials_statics, NULL, &retrieval );
+    ok( hr == E_INVALIDARG, "OpenAsync returned %#lx\n", hr );
+    ok( !retrieval, "got operation %p\n", retrieval );
 
     IKeyCredentialManagerStatics_Release( credentials_statics );
     IActivationFactory_Release( factory );

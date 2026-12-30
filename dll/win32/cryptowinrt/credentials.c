@@ -123,7 +123,7 @@ static HRESULT is_supported_async( IUnknown *invoker, IUnknown *param, PROPVARIA
     if (!called_async) return STATUS_PENDING;
 
     result->vt = VT_BOOL;
-    result->boolVal = FALSE;
+    result->boolVal = key_credentials_supported() ? VARIANT_TRUE : VARIANT_FALSE;
     return S_OK;
 }
 
@@ -139,24 +139,131 @@ static HRESULT WINAPI credentials_statics_RenewAttestationAsync( IKeyCredentialM
     return E_NOTIMPL;
 }
 
+/* The name of a key, for the thread that does the work */
+struct key_request
+{
+    IUnknown IUnknown_iface;
+    LONG ref;
+    HSTRING name;
+    KeyCredentialCreationOption option;
+};
+
+static HRESULT WINAPI key_request_QueryInterface( IUnknown *iface, REFIID iid, void **out )
+{
+    *out = NULL;
+    if (!IsEqualGUID( iid, &IID_IUnknown )) return E_NOINTERFACE;
+    IUnknown_AddRef( iface );
+    *out = iface;
+    return S_OK;
+}
+
+static ULONG WINAPI key_request_AddRef( IUnknown *iface )
+{
+    return InterlockedIncrement( &CONTAINING_RECORD( iface, struct key_request, IUnknown_iface )->ref );
+}
+
+static ULONG WINAPI key_request_Release( IUnknown *iface )
+{
+    struct key_request *impl = CONTAINING_RECORD( iface, struct key_request, IUnknown_iface );
+    ULONG ref = InterlockedDecrement( &impl->ref );
+
+    if (!ref)
+    {
+        WindowsDeleteString( impl->name );
+        free( impl );
+    }
+    return ref;
+}
+
+static const struct IUnknownVtbl key_request_vtbl =
+{
+    key_request_QueryInterface,
+    key_request_AddRef,
+    key_request_Release,
+};
+
+static HRESULT key_request_create( HSTRING name, KeyCredentialCreationOption option, IUnknown **out )
+{
+    struct key_request *impl;
+    HRESULT hr;
+
+    *out = NULL;
+    if (WindowsIsStringEmpty( name )) return E_INVALIDARG;
+    if (!(impl = calloc( 1, sizeof(*impl) ))) return E_OUTOFMEMORY;
+    impl->IUnknown_iface.lpVtbl = &key_request_vtbl;
+    impl->ref = 1;
+    impl->option = option;
+    if (FAILED(hr = WindowsDuplicateString( name, &impl->name ))) free( impl );
+    else *out = &impl->IUnknown_iface;
+    return hr;
+}
+
+static HRESULT create_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
+{
+    struct key_request *request = CONTAINING_RECORD( param, struct key_request, IUnknown_iface );
+
+    if (!called_async) return STATUS_PENDING;
+    return key_retrieval_run( request->name, &request->option, result );
+}
+
+static HRESULT open_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
+{
+    struct key_request *request = CONTAINING_RECORD( param, struct key_request, IUnknown_iface );
+
+    if (!called_async) return STATUS_PENDING;
+    return key_retrieval_run( request->name, NULL, result );
+}
+
+static HRESULT delete_async( IUnknown *invoker, IUnknown *param, PROPVARIANT *result, BOOL called_async )
+{
+    struct key_request *request = CONTAINING_RECORD( param, struct key_request, IUnknown_iface );
+
+    if (!called_async) return STATUS_PENDING;
+    return key_delete( request->name );
+}
+
+static HRESULT retrieve( IKeyCredentialManagerStatics *iface, HSTRING name, KeyCredentialCreationOption option,
+                         async_operation_callback callback, IAsyncOperation_KeyCredentialRetrievalResult **value )
+{
+    IUnknown *request;
+    HRESULT hr;
+
+    *value = NULL;
+    if (FAILED(hr = key_request_create( name, option, &request ))) return hr;
+    hr = async_operation_inspectable_create( &IID_IAsyncOperation_KeyCredentialRetrievalResult,
+            L"Windows.Foundation.IAsyncOperation`1<Windows.Security.Credentials.KeyCredentialRetrievalResult>",
+            (IUnknown *)iface, request, callback, (IAsyncOperation_IInspectable **)value );
+    IUnknown_Release( request );
+    return hr;
+}
+
 static HRESULT WINAPI credentials_statics_RequestCreateAsync( IKeyCredentialManagerStatics *iface,
         HSTRING name, KeyCredentialCreationOption option, IAsyncOperation_KeyCredentialRetrievalResult **value )
 {
-    FIXME( "iface %p, name %s, %d option, %p value stub!\n", iface, debugstr_hstring(name), option, value );
-    return E_NOTIMPL;
+    TRACE( "iface %p, name %s, option %d, value %p.\n", iface, debugstr_hstring(name), option, value );
+    if (option != KeyCredentialCreationOption_ReplaceExisting && option != KeyCredentialCreationOption_FailIfExists)
+        return E_INVALIDARG;
+    return retrieve( iface, name, option, create_async, value );
 }
 
 static HRESULT WINAPI credentials_statics_OpenAsync(IKeyCredentialManagerStatics *iface,
         HSTRING name, IAsyncOperation_KeyCredentialRetrievalResult **value)
 {
-    FIXME( "iface %p, name %s, %p value stub!\n", iface, debugstr_hstring(name), value );
-    return E_NOTIMPL;
+    TRACE( "iface %p, name %s, value %p.\n", iface, debugstr_hstring(name), value );
+    return retrieve( iface, name, KeyCredentialCreationOption_FailIfExists, open_async, value );
 }
 
 static HRESULT WINAPI credentials_statics_DeleteAsync( IKeyCredentialManagerStatics *iface, HSTRING name, IAsyncAction **operation )
 {
-    FIXME( "iface %p, name %s, %p operation stub!\n", iface, debugstr_hstring(name), operation );
-    return E_NOTIMPL;
+    IUnknown *request;
+    HRESULT hr;
+
+    TRACE( "iface %p, name %s, operation %p.\n", iface, debugstr_hstring(name), operation );
+    *operation = NULL;
+    if (FAILED(hr = key_request_create( name, KeyCredentialCreationOption_FailIfExists, &request ))) return hr;
+    hr = async_action_create( (IUnknown *)iface, request, delete_async, operation );
+    IUnknown_Release( request );
+    return hr;
 }
 
 static const struct IKeyCredentialManagerStaticsVtbl credentials_statics_vtbl =
