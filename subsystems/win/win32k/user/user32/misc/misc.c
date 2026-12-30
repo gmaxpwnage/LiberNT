@@ -235,7 +235,7 @@ static const BOOL g_ObjectHeapTypeShared[TYPE_CTYPES] =
     TRUE,  /* TYPE_SETWINDOWPOS */
     FALSE, /* TYPE_HOOK */
     TRUE,  /* TYPE_CLIPDATA */
-    FALSE, /* TYPE_CALLPROC */
+    TRUE,  /* TYPE_CALLPROC */
     TRUE,  /* TYPE_ACCELTABLE */
     FALSE, /* TYPE_DDEACCESS */
     FALSE, /* TYPE_DDECONV */
