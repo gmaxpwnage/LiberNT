@@ -12,7 +12,7 @@ set_property(TARGET phone PROPERTY CXX_STANDARD 17)
 set_property(TARGET phone PROPERTY CXX_STANDARD_REQUIRED ON)
 set_module_type(phone win32gui UNICODE)
 target_link_libraries(phone shellframe cpprt uuid ${PSEH_LIB})
-add_importlibs(phone user32 gdi32 gdiplus shell32 comctl32 dwmapi uxtheme advapi32 cfgmgr32 combase ole32 rpcrt4 msvcrt kernel32 ntdll)
+add_importlibs(phone user32 gdi32 gdiplus shell32 comctl32 dwmapi uxtheme advapi32 cfgmgr32 combase ole32 rpcrt4 wtsapi32 msvcrt kernel32 ntdll)
 add_dependencies(phone psdk)
 add_cd_file(TARGET phone DESTINATION reactos/system32 FOR all)
 

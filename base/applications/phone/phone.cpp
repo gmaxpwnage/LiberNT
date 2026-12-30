@@ -8,6 +8,7 @@
 #include <shellframe.h>
 #include <shlobj.h>
 #include <cfgmgr32.h>
+#include <wtsapi32.h>
 #include <initguid.h>
 #include <stdlib.h>
 #include <wchar.h>
@@ -134,6 +135,8 @@ static BOOL Maximize;
 /* The notification of the call that rings has this number */
 static WCHAR RingNumber[HISTORY_NUMBER_LENGTH + 1];
 static BOOL Rings;
+/* A call was answered while another program, or the lock screen, was in front */
+static BOOL ComeAtUnlock;
 /* What the field of the text belongs to, empty = nothing */
 static WCHAR DraftKey[HISTORY_NUMBER_LENGTH + 1];
 
@@ -852,6 +855,7 @@ VOID
 UpdateCall(VOID)
 {
     QCCELL_CALL Before = Call;
+    BOOL Rang = IsRinging();
     HISTORY Ended = { 0 };
     SYSTEMTIME Now;
     ULONG Index;
@@ -861,15 +865,9 @@ UpdateCall(VOID)
     HistoryFollowCalls(&Ended, Followed, Status.Calls, GetTickCount(), &Now);
     HistoryFree(&Ended);
     ZeroMemory(&Call, sizeof(Call));
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
-    {
-        /* One that rings comes first */
-        if (Status.Calls[Index].State != QCCELL_CALL_NONE && Status.Calls[Index].State != QCCELL_CALL_ENDED &&
-            (!Call.State || Status.Calls[Index].State == QCCELL_CALL_INCOMING))
-        {
-            Call = Status.Calls[Index];
-        }
-    }
+    Index = HistoryPickCall(Status.Calls);
+    if (Index < QCCELL_CALL_COUNT)
+        Call = Status.Calls[Index];
     if (!Call.State || Before.Id != Call.Id)
         TonesShown[0] = TonesWaiting[0] = UNICODE_NULL;
     if (Call.State && (!Before.State || (IsRinging() && Before.State != Call.State)))
@@ -880,6 +878,14 @@ UpdateCall(VOID)
     if (Before.State != Call.State)
         Refresh();
     Ring();
+    /* Answered on the lock screen, where no window can come to the front */
+    if (Rang && Before.Id == Call.Id && Call.State == QCCELL_CALL_ACTIVE && !IsSeen())
+    {
+        ComeForward();
+        ComeAtUnlock = !IsSeen();
+    }
+    if (!Call.State)
+        ComeAtUnlock = FALSE;
 }
 
 /* The upper edge of the on-screen keyboard, if it covers a part of the window */
@@ -2077,6 +2083,8 @@ PhoneWindow::OnCreate()
     NotifyStart(Text(IDS_TITLE), Notified);
     /* From a run that did not end well */
     NotifyRemove(GROUP_CALL);
+    if (!WTSRegisterSessionNotification(m_hwnd, NOTIFY_FOR_THIS_SESSION))
+        DPRINT1("phone: the window will not come when the user unlocks: %lu\n", GetLastError());
     Poll();
 }
 
@@ -2220,6 +2228,14 @@ PhoneWindow::HandleMessage(
                 ShowPage(FALSE, FALSE);
             return 0;
 
+        case WM_WTSSESSION_CHANGE:
+            if (WParam == WTS_SESSION_UNLOCK && ComeAtUnlock)
+            {
+                ComeAtUnlock = FALSE;
+                ComeForward();
+            }
+            return 0;
+
         case WM_TIMER:
             if (WParam == TIMER_LOOK)
             {
@@ -2289,6 +2305,7 @@ PhoneWindow::HandleMessage(
 
         case WM_DESTROY:
             KillTimer(m_hwnd, TIMER_LOOK);
+            WTSUnRegisterSessionNotification(m_hwnd);
             NotifyStop();
             PostQuitMessage(0);
             break;
