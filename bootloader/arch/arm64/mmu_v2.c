@@ -2212,6 +2212,34 @@ Arm64EnsureRangeTables(
 }
 
 static BOOLEAN
+Arm64MappingPlanAddAlias(
+    PARM64_MAPPING_PLAN Plan,
+    ULONGLONG Start,
+    ULONGLONG Size,
+    ULONGLONG Attributes)
+{
+    const ULONGLONG End = Start + Size;
+    ULONGLONG HoleStart, HoleEnd;
+
+    while (Start < End)
+    {
+        Arm64FindUnmappedMemory(Start, End, &HoleStart, &HoleEnd);
+        if (!Arm64MappingPlanAddMapping(Plan,
+                                        Arm64MappingPhysicalAlias,
+                                        ARM64_PHYS_MAP_BASE | Start,
+                                        Start,
+                                        HoleStart - Start,
+                                        Attributes,
+                                        FALSE))
+        {
+            return FALSE;
+        }
+        Start = HoleEnd;
+    }
+    return TRUE;
+}
+
+static BOOLEAN
 Arm64MappingPlanApply(
     ARM64_MAPPING_PLAN *Plan,
     ARM64_MAPPING_TARGET Target)
@@ -2274,16 +2302,8 @@ Arm64MappingPlanApply(
 
             Attributes |= PTE_BLOCK_PXN | PTE_BLOCK_UXN | PTE_NT_WRITE;
 
-            if (!Arm64MappingPlanAddMapping(Plan,
-                                            Arm64MappingPhysicalAlias,
-                                            ARM64_PHYS_MAP_BASE | PhysicalStart,
-                                            PhysicalStart,
-                                            Size,
-                                            Attributes,
-                                            FALSE))
-            {
+            if (!Arm64MappingPlanAddAlias(Plan, PhysicalStart, Size, Attributes))
                 return FALSE;
-            }
         }
     }
 

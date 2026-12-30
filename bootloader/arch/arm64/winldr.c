@@ -1072,6 +1072,46 @@ OslArchReserveFirmwareMemory(
     }
 }
 
+/* The first part of a range that the firmware forbids to map: a processor may read ahead into any cacheable mapping */
+BOOLEAN
+Arm64FindUnmappedMemory(
+    _In_ ULONGLONG Start,
+    _In_ ULONGLONG End,
+    _Out_ PULONGLONG HoleStart,
+    _Out_ PULONGLONG HoleEnd)
+{
+    ULONGLONG Address, Size, First, Last;
+    ULONG Reserved, Node, Index, Length, TreeSize;
+    const VOID *Tree;
+    FDT Fdt;
+
+    *HoleStart = *HoleEnd = End;
+    Tree = Arm64FirmwareDeviceTree(&TreeSize);
+    if (!Tree || !FdtOpen(Tree, TreeSize, &Fdt) ||
+        !FdtFindNode(&Fdt, "/reserved-memory", &Reserved, NULL))
+    {
+        return FALSE;
+    }
+    for (Node = FdtFirstChild(&Fdt, Reserved); Node != FDT_NO_NODE; Node = FdtNextSibling(&Fdt, Node))
+    {
+        if (!FdtGetProperty(&Fdt, Node, "no-map", &Length) || FdtGetProperty(&Fdt, Node, "reusable", &Length))
+            continue;
+        for (Index = 0; FdtReadReg(&Fdt, Node, Reserved, Index, &Address, &Size); ++Index)
+        {
+            if (!Size || Address + Size < Address || Address + Size > ~0ULL - MM_PAGE_SIZE)
+                continue;
+            First = max(Address & ~((ULONGLONG)MM_PAGE_SIZE - 1), Start);
+            Last = min((Address + Size + MM_PAGE_SIZE - 1) & ~((ULONGLONG)MM_PAGE_SIZE - 1), End);
+            if (First < Last && First < *HoleStart)
+            {
+                *HoleStart = First;
+                *HoleEnd = Last;
+            }
+        }
+    }
+    return *HoleStart < End;
+}
+
 static VOID
 Arm64CaptureDeviceTree(PLOADER_PARAMETER_BLOCK LoaderBlock)
 {

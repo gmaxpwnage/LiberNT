@@ -17,6 +17,18 @@ if(NOT CMAKE_HOST_WIN32)
     add_test(NAME bootloader.nls_pages COMMAND bootloader_nls pages)
     add_test(NAME bootloader.nls_sizes COMMAND bootloader_nls sizes)
 
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_no_map_find.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm64/winldr.c
+        FUNCTIONS Arm64FindUnmappedMemory)
+    host_extract(${CMAKE_CURRENT_BINARY_DIR}/arm64_no_map_alias.h SOURCE ${BOOTLOADER_TEST_ROOT}/bootloader/arch/arm64/mmu_v2.c
+        FUNCTIONS Arm64MappingPlanAddAlias)
+    add_executable(bootloader_arm64_no_map t_arm64_no_map.c ${CMAKE_CURRENT_BINARY_DIR}/arm64_no_map_find.h
+        ${CMAKE_CURRENT_BINARY_DIR}/arm64_no_map_alias.h)
+    target_compile_features(bootloader_arm64_no_map PRIVATE c_std_11)
+    target_compile_options(bootloader_arm64_no_map PRIVATE -g -O1 -Wall -fsanitize=address,undefined -fno-sanitize-recover=all)
+    target_link_options(bootloader_arm64_no_map PRIVATE -fsanitize=address,undefined)
+    target_include_directories(bootloader_arm64_no_map PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+    add_test(NAME bootloader.arm64_no_map COMMAND bootloader_arm64_no_map)
+
     add_executable(bootloader_ntfs_hostile t_ntfs_hostile.c ${BOOTLOADER_TEST_ROOT}/bootloader/lib/ntfs.c)
     target_compile_features(bootloader_ntfs_hostile PRIVATE c_std_11)
     target_compile_definitions(bootloader_ntfs_hostile PRIVATE _DEFAULT_SOURCE)

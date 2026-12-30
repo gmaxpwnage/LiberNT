@@ -32,6 +32,7 @@ VOID Arm64ClearIdentityMappings(VOID);
 VOID Arm64FindFirmwareWatchdog(const VOID *DeviceTree, ULONG DeviceTreeSize);
 VOID Arm64InstallAppleSmbios(VOID);
 VOID Arm64StopFirmwareWatchdog(VOID);
+BOOLEAN Arm64FindUnmappedMemory(ULONGLONG Start, ULONGLONG End, PULONGLONG HoleStart, PULONGLONG HoleEnd);
 BOOLEAN Arm64MapVirtualMemory(ULONGLONG VirtualAddress, ULONGLONG PhysicalAddress, ULONGLONG Size, ULONG Attributes);
 VOID StallExecutionProcessor(ULONG Microseconds);
 
