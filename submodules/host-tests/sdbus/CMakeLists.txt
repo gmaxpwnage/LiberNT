@@ -37,3 +37,7 @@ add_executable(sdbus_write_fence t_write_fence.c ${CMAKE_CURRENT_BINARY_DIR}/sdb
 target_compile_options(sdbus_write_fence PRIVATE -std=gnu11 -g -Wall -Wno-unused-function)
 target_include_directories(sdbus_write_fence PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME sdbus.write_fence COMMAND sdbus_write_fence)
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_protected_code.h SOURCE ${REACTOS_HOST_SOURCE_ROOT}/drivers/bus/sd/protected.c
+    FUNCTIONS SdBusProtectedTransfer SdBusFindEmmc SdBusProtectedStorage)
+host_c_test(NAME sdbus.protected SOURCE t_protected.c SOURCES ${CMAKE_CURRENT_BINARY_DIR}/sdbus_protected_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

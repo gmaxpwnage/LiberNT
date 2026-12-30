@@ -6,6 +6,7 @@
  */
 
 #include "sdbus.h"
+#include <libernt/drivers/qcomprotected.h>
 
 #define NDEBUG
 #include <debug.h>
@@ -378,6 +379,16 @@ SdBusDispatchInternalDeviceControlImpl(
     {
         Irp->IoStatus.Status = Status;
         Irp->IoStatus.Information = 0;
+        IoCompleteRequest(Irp, IO_NO_INCREMENT);
+        return Status;
+    }
+
+    if (IoGetCurrentIrpStackLocation(Irp)->Parameters.DeviceIoControl.IoControlCode == IOCTL_QCOM_PROTECTED_STORAGE)
+    {
+        Irp->IoStatus.Information = 0;
+        Status = SdBusProtectedStorage(FdoExtension, Irp);
+        Irp->IoStatus.Status = Status;
+        IoReleaseRemoveLock(&FdoExtension->RemoveLock, Irp);
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
     }

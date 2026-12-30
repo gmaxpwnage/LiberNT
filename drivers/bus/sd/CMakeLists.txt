@@ -20,6 +20,7 @@ list(APPEND SOURCE
     k1x.c
     jh7110.c
     qcom.c
+    protected.c
     hardware.h
     sdhost.h
     dwmmc.h

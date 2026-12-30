@@ -283,5 +283,6 @@ SdBusQcomAttach(_In_ PFDO_EXTENSION FdoExtension)
     FdoExtension->Adma2ViaAdapter = TRUE;
     /* Every read of the port gives the first word of the block again */
     FdoExtension->NoDataPort = TRUE;
+    SdBusProtectedRegister(FdoExtension);
     return STATUS_SUCCESS;
 }

@@ -32,6 +32,8 @@ SdBusHardwareRelease(
 {
     PSDBUS_HARDWARE_EXTENSION HardwareExtension;
 
+    SdBusProtectedUnregister(FdoExtension);
+
     if (FdoExtension->Gl9755Pll)
     {
         FdoExtension->Gl9755Pll = FALSE;

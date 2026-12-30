@@ -105,6 +105,7 @@ typedef struct _FDO_EXTENSION {
     BOOLEAN WriteFence;
     ULONG WriteRangeCount;
     SDBUS_WRITE_RANGE WriteRanges[SDBUS_MAX_WRITE_RANGES];
+    UNICODE_STRING ProtectedLink;
 
     /* Optional hardware-specific controller extension */
     PVOID HardwareExtension;
@@ -860,6 +861,19 @@ SdBusEmmcSelectPartition(
     _In_ PFDO_EXTENSION FdoExtension,
     _In_ PPDO_EXTENSION PdoExtension,
     _In_ UCHAR PartitionId);
+
+VOID
+SdBusProtectedRegister(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+SdBusProtectedUnregister(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+NTSTATUS
+SdBusProtectedStorage(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Inout_ PIRP Irp);
 
 NTSTATUS
 SdBusEmmcSanitize(
