@@ -22,6 +22,7 @@ DBG_DEFAULT_CHANNEL(WINDOWS);
 #define FDTACPI_FADT_HW_REDUCED_ACPI        0x00100000
 #define FDTACPI_FADT_PSCI_COMPLIANT         0x0001
 #define FDTACPI_FADT_PSCI_USE_HVC           0x0002
+#define FDTACPI_FADT_LOW_POWER_S0_IDLE      (1UL << 21)
 
 #define FDTACPI_GICC_ENABLED                0x00000001
 #define FDTACPI_MPIDR_AFFINITY_MASK         0x000000FF00FFFFFFULL
@@ -101,6 +102,7 @@ typedef struct _FDTACPI_PLATFORM
     USHORT MsiSpiCount[FDTACPI_MAX_MSI_FRAMES];
     BOOLEAN PsciCompliant;
     BOOLEAN PsciUseHvc;
+    BOOLEAN LowPowerIdle;
     BOOLEAN TimerPresent;
     ULONG TimerInterrupt[FDTACPI_TIMER_COUNT];
     ULONG TimerFlags[FDTACPI_TIMER_COUNT];
@@ -557,6 +559,24 @@ FdtAcpiDescribePsci(
         return;
 
     Platform->PsciCompliant = TRUE;
+}
+
+/*
+ * The device tree does not say whether a machine should sleep in its working state. One that runs on a battery and whose
+ * firmware can power idle processors down is taken for such a machine.
+ */
+static
+VOID
+FdtAcpiDescribeStandby(
+    _Inout_ PFDTACPI_PLATFORM Platform)
+{
+    static const CHAR *const Battery[] = { "simple-battery", NULL };
+    ULONG Parent;
+    ULONG Node;
+
+    Platform->LowPowerIdle = Platform->PsciCompliant &&
+                             FdtFindNode(&Platform->Fdt, "/cpus/idle-states", &Node, NULL) &&
+                             FdtAcpiFindNode(Platform, FdtAcpiMatchCompatible, Battery, &Node, &Parent);
 }
 
 /* Turn one GIC interrupt specifier into a GSIV and its trigger flags. */
@@ -1072,6 +1092,8 @@ FdtAcpiBuildFadt(
     FdtAcpiFillHeader(&Fadt->Header, FADT_SIGNATURE, sizeof(*Fadt), 6);
     Fadt->minor_revision = 3;
     Fadt->flags = FDTACPI_FADT_HW_REDUCED_ACPI;
+    if (Platform->LowPowerIdle)
+        Fadt->flags |= FDTACPI_FADT_LOW_POWER_S0_IDLE;
     Fadt->dsdt = (ULONG)Dsdt;
     Fadt->x_dsdt.QuadPart = (LONGLONG)Dsdt;
     if (Platform->PsciCompliant)
@@ -1236,6 +1258,7 @@ FwDescribeDeviceTreePlatform(VOID)
     }
 
     FdtAcpiDescribePsci(&Platform);
+    FdtAcpiDescribeStandby(&Platform);
     FdtAcpiDescribeTimer(&Platform);
     FdtAcpiDescribeUart(&Platform);
 
