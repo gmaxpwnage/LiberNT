@@ -3,7 +3,7 @@
 # PURPOSE:     Build winbio.dll
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
 spec2def(winbio.dll winbio.spec ADD_IMPORTLIB)
 
 add_library(winbio MODULE
@@ -17,4 +17,4 @@ target_link_libraries(winbio wbioclient ${PSEH_LIB})
 add_dependencies(winbio wbioclient)
 add_delay_importlibs(winbio credui)
 add_importlibs(winbio advapi32 rpcrt4 user32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET winbio DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET winbio DESTINATION libernt/system32 FOR all)

@@ -121,6 +121,67 @@ PiSetMultiSzValue(
     return ZwSetValueKey(Key, &Name, 0, REG_MULTI_SZ, MultiSz, Length);
 }
 
+/* TRUE when the device was known under other IDs. New IDs are stored only once the choice of a driver is requested:
+ * without them the next start of the device sees the change again */
+static
+BOOLEAN
+PiUpdateIds(
+    _In_ HANDLE InstanceKey,
+    _In_ PWSTR ValueName,
+    _In_ PWSTR Ids,
+    _Inout_ PBOOLEAN Requested)
+{
+    PKEY_VALUE_FULL_INFORMATION Stored;
+    BOOLEAN Changed = FALSE;
+    PCWSTR Id = Ids;
+    SIZE_T Length;
+    NTSTATUS Status;
+
+    PAGED_CODE();
+    ASSERT(InstanceKey != NULL);
+    ASSERT(Ids != NULL);
+
+    while (*Id != UNICODE_NULL) Id += wcslen(Id) + 1;
+    Length = (Id - Ids + 1) * sizeof(WCHAR);
+
+    Status = IopGetRegistryValue(InstanceKey, ValueName, &Stored);
+    if (NT_SUCCESS(Status))
+    {
+        Changed = Stored->Type != REG_MULTI_SZ || Stored->DataLength != Length ||
+                  RtlCompareMemory((PUCHAR)Stored + Stored->DataOffset, Ids, Length) != Length;
+        ExFreePool(Stored);
+        if (!Changed || !IopRequestDriverChoice(InstanceKey, Requested)) return FALSE;
+    }
+    else if (Status != STATUS_OBJECT_NAME_NOT_FOUND)
+    {
+        return FALSE;
+    }
+
+    PiSetMultiSzValue(InstanceKey, ValueName, Ids);
+    return Changed;
+}
+
+static
+ULONG
+PiGetDwordValue(
+    _In_ HANDLE Key,
+    _In_ PCWSTR ValueName,
+    _In_ ULONG Default);
+
+/* The IDs of a device user mode created are in the registry already: its creator asks for the installation */
+static
+BOOLEAN
+PiIsSoftwareDeviceReinstall(
+    _In_ PDEVICE_NODE DeviceNode,
+    _In_ HANDLE InstanceKey)
+{
+    PAGED_CODE();
+
+    if (DeviceNode->Parent != IopRootDeviceNode || !PnpSwIsDevice(DeviceNode->PhysicalDeviceObject)) return FALSE;
+
+    return (PiGetDwordValue(InstanceKey, L"ConfigFlags", 0) & CONFIGFLAG_REINSTALL) != 0;
+}
+
 static
 NTSTATUS
 PiBuildInstancePath(
@@ -421,6 +482,7 @@ PiQueryAndSaveIds(
     BOOLEAN HaveCapabilities;
     BOOLEAN UniqueId;
     BOOLEAN Arriving;
+    BOOLEAN IdsChanged = FALSE, Requested = FALSE;
     UNICODE_STRING KeyPath;
     NTSTATUS Status;
     HANDLE EnumKey;
@@ -493,24 +555,26 @@ PiQueryAndSaveIds(
     Status = PiIrpQueryId(DeviceNode, BusQueryHardwareIDs, &HardwareIds);
     if (NT_SUCCESS(Status) && HardwareIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"HardwareID", HardwareIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"HardwareID", HardwareIds, &Requested);
         ExFreePool(HardwareIds);
     }
 
     Status = PiIrpQueryId(DeviceNode, BusQueryCompatibleIDs, &CompatibleIds);
     if (NT_SUCCESS(Status) && CompatibleIds != NULL)
     {
-        PiSetMultiSzValue(EnumKey, L"CompatibleIDs", CompatibleIds);
+        IdsChanged |= PiUpdateIds(EnumKey, L"CompatibleIDs", CompatibleIds, &Requested);
         ExFreePool(CompatibleIds);
     }
+
+    if (PiIsSoftwareDeviceReinstall(DeviceNode, EnumKey)) IdsChanged = Requested = TRUE;
 
     PiSaveContainerId(DeviceNode, EnumKey);
 
     ASSERT(DeviceNode->InstancePath.Length != 0);
     ASSERT(DeviceNode->PhysicalDeviceObject != NULL);
     ASSERT(DeviceNode->Parent != NULL);
-    /* A device the registry knows no driver for is configured from the driver database */
-    if (IopConfigureDeviceFromDriverDatabase(DeviceNode))
+    /* A device the registry knows no driver for, or that returned as another one, is configured from the driver database */
+    if (IopConfigureDeviceFromDriverDatabase(DeviceNode, IdsChanged, Requested))
     {
         LARGE_INTEGER Now, First;
         ULONG Size;
@@ -636,13 +700,15 @@ PiResolveServiceDriver(
     _In_ BOOLEAN SafeBootClassAllowed,
     _Out_ PDRIVER_OBJECT *DriverObject,
     _Out_opt_ PBOOLEAN NoServiceKey,
-    _Out_opt_ PBOOLEAN Disabled)
+    _Out_opt_ PBOOLEAN Disabled,
+    _Out_ PBOOLEAN EntryFailed)
 {
     HANDLE ServicesKey;
     HANDLE ServiceKey;
     NTSTATUS Status;
 
     *DriverObject = NULL;
+    *EntryFailed = FALSE;
     if (NoServiceKey != NULL) *NoServiceKey = FALSE;
     if (Disabled != NULL) *Disabled = FALSE;
 
@@ -667,7 +733,7 @@ PiResolveServiceDriver(
         return STATUS_DRIVER_UNABLE_TO_LOAD;
     }
 
-    Status = IopLoadDriverForDevice(ServiceKey, SafeBootClassAllowed, DriverObject);
+    Status = IopLoadDriverForDevice(ServiceKey, SafeBootClassAllowed, DriverObject, EntryFailed);
     ZwClose(ServiceKey);
 
     ASSERT(NT_SUCCESS(Status) || *DriverObject == NULL);
@@ -685,6 +751,7 @@ PiCollectFilters(
     PKEY_VALUE_FULL_INFORMATION Information = NULL;
     PUNICODE_STRING Filters = NULL;
     PDRIVER_OBJECT DriverObject;
+    BOOLEAN EntryFailed;
     ULONG FilterCount = 0;
     NTSTATUS Status;
     ULONG Index;
@@ -702,7 +769,7 @@ PiCollectFilters(
 
     for (Index = 0; Index < FilterCount; Index++)
     {
-        Status = PiResolveServiceDriver(&Filters[Index], SafeBootClassAllowed, &DriverObject, NULL, NULL);
+        Status = PiResolveServiceDriver(&Filters[Index], SafeBootClassAllowed, &DriverObject, NULL, NULL, &EntryFailed);
         if (!NT_SUCCESS(Status))
         {
             /* Before the system drivers can load, the whole stack waits for them */
@@ -750,6 +817,24 @@ PiGetDwordValue(
     return Value;
 }
 
+/* TODO: a driver that is refused with STATUS_DRIVER_BLOCKED counts as one that could not be loaded, not as CM_PROB_DRIVER_BLOCKED */
+static
+ULONG
+PiGetDriverLoadProblem(
+    _In_ NTSTATUS Status,
+    _In_ BOOLEAN EntryFailed)
+{
+    ASSERT(!NT_SUCCESS(Status));
+
+    if (EntryFailed)
+        return CM_PROB_FAILED_DRIVER_ENTRY;
+    if (Status == STATUS_INVALID_IMAGE_HASH)
+        return CM_PROB_UNSIGNED_DRIVER;
+    if (Status == STATUS_IMAGE_ALREADY_LOADED)
+        return CM_PROB_DRIVER_FAILED_PRIOR_UNLOAD;
+    return CM_PROB_DRIVER_FAILED_LOAD;
+}
+
 static
 NTSTATUS
 PiCollectFunctionDriver(
@@ -763,6 +848,7 @@ PiCollectFunctionDriver(
     UNICODE_STRING ServiceName;
     BOOLEAN NoServiceKey;
     BOOLEAN Disabled;
+    BOOLEAN EntryFailed;
     NTSTATUS Status;
     PWCHAR Buffer;
 
@@ -802,7 +888,7 @@ PiCollectFunctionDriver(
         }
     }
 
-    Status = PiResolveServiceDriver(&ServiceName, SafeBootClassAllowed, &DriverObject, &NoServiceKey, &Disabled);
+    Status = PiResolveServiceDriver(&ServiceName, SafeBootClassAllowed, &DriverObject, &NoServiceKey, &Disabled, &EntryFailed);
     ExFreePool(Information);
 
     if (NoServiceKey)
@@ -824,9 +910,7 @@ PiCollectFunctionDriver(
         /* Only boot drivers run before the system root exists; the device gets another pass */
         if (PnPBootDriversInitialized)
         {
-            PiSetDevNodeProblem(DeviceNode,
-                                Status == STATUS_IMAGE_ALREADY_LOADED ?
-                                CM_PROB_DRIVER_FAILED_PRIOR_UNLOAD : CM_PROB_FAILED_DRIVER_ENTRY);
+            PiSetDevNodeProblemStatus(DeviceNode, PiGetDriverLoadProblem(Status, EntryFailed), Status);
         }
 
         return Status;
@@ -1061,9 +1145,9 @@ PiSetStackExtensionFlag(
     for (Device = PhysicalDeviceObject; Device != NULL; Device = Device->AttachedDevice)
     {
         if (Set)
-            IoGetDevObjExtension(Device)->ExtensionFlags |= Flag;
+            InterlockedOr((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, Flag);
         else
-            IoGetDevObjExtension(Device)->ExtensionFlags &= ~Flag;
+            InterlockedAnd((PLONG)&IoGetDevObjExtension(Device)->ExtensionFlags, ~Flag);
     }
 
     KeReleaseSpinLock(&IopDeviceTreeLock, OldIrql);
@@ -1943,7 +2027,7 @@ PiProcessNewChildren(
         PiSetDevNodeFlag(ChildNode, DNF_ENUMERATED);
         PiInsertDevNode(ChildNode, DeviceNode);
 
-        Child->Flags |= DO_BUS_ENUMERATED_DEVICE;
+        InterlockedOr((PLONG)&Child->Flags, DO_BUS_ENUMERATED_DEVICE);
 
         PiReserveBootConfiguration(ChildNode);
 

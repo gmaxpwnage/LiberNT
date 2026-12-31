@@ -4,4 +4,4 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 
 host_c_test(NAME wbiosrvc.store SOURCE t_store.c DEFINES _WINSOCKAPI_ _WINSOCK2API_)
-host_c_test(NAME wbiosrvc.core SOURCE t_core.c DEFINES _WINSOCKAPI_ _WINSOCK2API_ INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/base/services/wbiosrvc)
+host_c_test(NAME wbiosrvc.core SOURCE t_core.c DEFINES _WINSOCKAPI_ _WINSOCK2API_ INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/base/services/wbiosrvc)

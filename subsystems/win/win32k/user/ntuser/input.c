@@ -40,8 +40,8 @@ IntLastInputTick(BOOL bUpdate, BOOL bWakeDisplay)
     if (bUpdate)
     {
         LastInputTick = EngGetTickCount32();
-        if (bWakeDisplay)
-            UserConsoleDisplayInput();
+        if (gbConsoleSession && bWakeDisplay)
+            PoSetSystemState(ES_USER_PRESENT);
         if (gpsi)
         {
             gpsi->dwLastRITEventTickCount = LastInputTick;
@@ -1501,6 +1501,7 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
     PTHREADINFO GroupBuffer[16];
     PTHREADINFO *Group = GroupBuffer;
     ULONG GroupCount, GroupMax, i;
+    BOOL Clipped;
 
     ASSERT(UserIsEnteredExclusive());
     ASSERT(!fThreadExit || !fAttach);
@@ -1572,8 +1573,10 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
               RtlCopyMemory(&NewQueue->CaretInfo,
                             &OldQueue->CaretInfo,
                             sizeof(NewQueue->CaretInfo));
+              Clipped = IntGetSysCursorInfo()->bClipped;
               IntSetFocusMessageQueue(NULL);
               IntSetFocusMessageQueue(NewQueue);
+              IntGetSysCursorInfo()->bClipped = Clipped;
               IntSetForegroundThread(ptiTo);
            }
            else
@@ -1592,9 +1595,13 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
               UserReferenceObject(CurIcon);
            }
 
+           if (OldQueue->QF_flags & QF_MOUSEMOVED)
+              IntCoalesceMouseMove(ptiFrom);
+
            for (i = 0; i < GroupCount; i++)
            {
               ASSERT(Group[i]->MessageQueue == OldQueue);
+              MsqMoveMouseMessages(OldQueue, NewQueue, Group[i]);
               NewQueue->iCursorLevel -= Group[i]->iCursorLevel;
               IntLeaveSharedQueue(Group[i]);
               IntJoinQueue(Group[i], NewQueue);
@@ -1687,14 +1694,20 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
            if (OldQueue->ptiKeyboard && IntIsInThreadGroup(Group, GroupCount, OldQueue->ptiKeyboard))
               OldQueue->ptiKeyboard = ptiTo;
 
+           if (OldQueue->QF_flags & QF_MOUSEMOVED)
+              IntCoalesceMouseMove(ptiFrom);
+
            IntLeaveSharedQueue(ptiFrom);
            ptiFrom->MessageQueue = MsqCreateMessageQueue(ptiFrom);
            NewQueue = ptiFrom->MessageQueue;
+           if (NewQueue)
+              MsqMoveMouseMessages(OldQueue, NewQueue, ptiFrom);
            for (i = 1; NewQueue && i < GroupCount; i++)
            {
               ASSERT(Group[i]->MessageQueue == OldQueue);
               IntLeaveSharedQueue(Group[i]);
               IntJoinQueue(Group[i], NewQueue);
+              MsqMoveMouseMessages(OldQueue, NewQueue, Group[i]);
            }
            TRACE("ptiTo E Share count %u\n", OldQueue->cThreads);
            ASSERT(OldQueue->cThreads >= 1);
@@ -1707,8 +1720,10 @@ IntAttachThreadInput(PTHREADINFO ptiFrom, PTHREADINFO ptiTo, BOOL fAttach, BOOL 
                  OldQueue->spwndActive = 0;
                  if (OldQueue == gpqForeground)
                  {
+                    Clipped = IntGetSysCursorInfo()->bClipped;
                     IntSetFocusMessageQueue(NULL);
                     IntSetFocusMessageQueue(NewQueue);
+                    IntGetSysCursorInfo()->bClipped = Clipped;
                     IntSetForegroundThread(spwndActive->head.pti);
                  }
               }

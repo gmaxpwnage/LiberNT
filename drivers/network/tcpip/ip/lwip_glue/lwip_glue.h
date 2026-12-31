@@ -24,6 +24,7 @@ typedef struct _QUEUE_ENTRY
     LIST_ENTRY ListEntry;
 } QUEUE_ENTRY, *PQUEUE_ENTRY;
 
+VOID LibTCPInitCore(VOID);
 BOOLEAN LibTCPCoreHeld(void);
 PCONNECTION_ENDPOINT TCPReferenceWfpConnection(ULONG64 EndpointId);
 VOID LibTCPWfpEstablish(PCONNECTION_ENDPOINT Connection, PTCP_PCB Pcb, BOOLEAN Outbound);
@@ -91,6 +92,8 @@ NTSTATUS LibIP6SetNeighbor(struct _IP6_NEIGHBOR_SET *Request);
 NTSTATUS LibIP6GetBestRoute(struct _IP6_BEST_ROUTE *Request);
 NTSTATUS LibIP6RoutePktInfo(const ip6_addr_t *Source, ULONG Index, const ip6_addr_t *Destination, struct netif **Netif);
 void LibIPShutdown(void);
+void LibIPPoolInit(void);
+void LibIPPoolShutdown(void);
 LONGLONG LibSysNowToSystemTime(u32_t Tick);
 
 #endif

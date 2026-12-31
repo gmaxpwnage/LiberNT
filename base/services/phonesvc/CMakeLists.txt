@@ -3,9 +3,9 @@
 # PURPOSE:     Build the service for calls and text messages
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-set(PHONE_DIR ${REACTOS_SOURCE_DIR}/base/applications/phone)
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl ${PHONE_DIR})
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/phonesvc.idl)
+set(PHONE_DIR ${LIBERNT_SOURCE_DIR}/base/applications/phone)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl ${PHONE_DIR})
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/phonesvc.idl)
 spec2def(phoneservice.dll phoneservice.spec)
 
 add_library(phoneservice MODULE
@@ -15,7 +15,7 @@ add_library(phoneservice MODULE
     radio.c
     server.c
     store.c
-    ${REACTOS_SOURCE_DIR}/base/services/sensorservice/sensor.c
+    ${LIBERNT_SOURCE_DIR}/base/services/sensorservice/sensor.c
     ${PHONE_DIR}/history.c
     ${PHONE_DIR}/pdu.c
     phonesvc.rc
@@ -24,4 +24,4 @@ add_library(phoneservice MODULE
 set_module_type(phoneservice win32dll UNICODE)
 target_link_libraries(phoneservice ${PSEH_LIB})
 add_importlibs(phoneservice advapi32 cfgmgr32 hid rpcrt4 shell32 user32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET phoneservice DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET phoneservice DESTINATION libernt/system32 FOR all)

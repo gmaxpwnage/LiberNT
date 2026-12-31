@@ -5,41 +5,20 @@
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#include "mptcp.h"
-#include <lwip/priv/tcp_priv.h>
-#include <lwip/inet_chksum.h>
-#include "../hostwdk/include/hostcheck.h"
+#include "tcp-core.h"
 
-unsigned int HostChecks, HostCheckFailures;
+/* A connection of the test carries 28 bytes of path options; every other one asks the driver */
+static u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length);
+static u32_t *TestOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options);
+#undef LWIP_HOOK_TCP_OUT_TCPOPT_LENGTH
+#undef LWIP_HOOK_TCP_OUT_ADD_TCPOPTS
+#define LWIP_HOOK_TCP_OUT_TCPOPT_LENGTH TestOptionLength
+#define LWIP_HOOK_TCP_OUT_ADD_TCPOPTS TestOptions
+#include "drivers/network/tcpip/lwip/src/core/tcp_out.c"
 
-struct ip_globals ip_data;
-const ip_addr_t ip_addr_any = {0};
-static struct netif Link;
 static unsigned Responses;
 static struct tcp_hdr Response;
 static unsigned char Wire[40];
-
-struct netif *ip4_route(const ip4_addr_t *Address)
-{
-    return &Link;
-}
-
-struct netif *netif_get_by_index(u8_t Index)
-{
-    return &Link;
-}
-
-u8_t ip4_addr_isbroadcast_u32(u32_t Address, const struct netif *Netif)
-{
-    return 0;
-}
-
-void tcp_timer_needed(void)
-{
-}
 
 err_t ip4_output_if(struct pbuf *Packet, const ip4_addr_t *Source, const ip4_addr_t *Destination,
                     u8_t Ttl, u8_t Tos, u8_t Protocol, struct netif *Netif)
@@ -79,7 +58,7 @@ static void Deliver(const unsigned char *Options, u16_t Size, u16_t Split, u16_t
         memcpy(Tail->payload, Options + Split, Size - Split);
         pbuf_cat(Packet, Tail);
     }
-    Header->chksum = inet_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, ip_current_src_addr(), ip_current_dest_addr());
+    Header->chksum = ip_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, ip_current_src_addr(), ip_current_dest_addr());
     Responses = 0;
     tcp_input(Packet, &Link);
     HOST_CHECK(Responses == 1);
@@ -107,17 +86,17 @@ static void CheckJoin(u16_t Port)
 
 static const struct tcp_pcb *Mapped;
 
-u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length)
+static u8_t TestOptionLength(const struct tcp_pcb *Pcb, u8_t Length)
 {
-    return Mapped && Pcb == Mapped ? Length + 28 : Length;
+    return Mapped && Pcb == Mapped ? Length + 28 : MpTcpLength(Pcb, Length);
 }
 
-u32_t *TestOptions(const struct tcp_pcb *Pcb, u32_t *Options)
+static u32_t *TestOptions(struct pbuf *Packet, const struct tcp_hdr *Header, const struct tcp_pcb *Pcb, u32_t *Options)
 {
-    u8_t Size = TestOptionLength(Pcb, 0);
-
-    memset(Options, 1, Size);
-    return Options + Size / 4;
+    if (!Mapped || Pcb != Mapped)
+        return MpTcpOptions(Packet, Header, Pcb, Options);
+    memset(Options, 1, 28);
+    return Options + 7;
 }
 
 static void CheckProbe(u16_t Mss)
@@ -204,6 +183,71 @@ Close:
     Mapped = NULL;
 }
 
+static void CheckMss(unsigned Network, u16_t Mtu, u16_t Offer, u16_t Advertised, u16_t Accepted)
+{
+    unsigned char Options[] = {2, 4, (unsigned char)(Offer >> 8), (unsigned char)Offer};
+    struct tcp_pcb *Server = tcp_new();
+    struct tcp_pcb *Listener;
+    err_t Result;
+
+    HOST_CHECK(Server != NULL);
+    if (!Server)
+        return;
+    Link.mtu = Mtu;
+    IP_ADDR4(ip_current_src_addr(), Network, 0, 0, 2);
+    IP_ADDR4(ip_current_dest_addr(), Network, 0, 0, 1);
+    Result = tcp_bind(Server, ip_current_dest_addr(), 443);
+    HOST_CHECK(Result == ERR_OK);
+    Listener = Result == ERR_OK ? tcp_listen(Server) : NULL;
+    HOST_CHECK(Listener != NULL);
+    if (!Listener)
+    {
+        tcp_close(Server);
+        return;
+    }
+    Deliver(Options, sizeof(Options), 3, 443);
+    HOST_CHECK(TCPH_FLAGS(&Response) == (TCP_SYN | TCP_ACK));
+    HOST_CHECK(Wire[0] == 2 && Wire[1] == 4);
+    HOST_CHECK(((Wire[2] << 8) | Wire[3]) == Advertised);
+    HOST_CHECK(tcp_active_pcbs && tcp_active_pcbs->mss == Accepted);
+    if (tcp_active_pcbs)
+        tcp_abandon(tcp_active_pcbs, 0);
+    Result = tcp_close(Listener);
+    HOST_CHECK(Result == ERR_OK);
+    HOST_CHECK(!tcp_listen_pcbs.pcbs && !tcp_active_pcbs);
+}
+
+static void CheckWindowUpdate(void)
+{
+    struct tcp_pcb *Pcb = tcp_new();
+
+    if (!Pcb)
+        abort();
+    Pcb->state = ESTABLISHED;
+    Pcb->local_ip = *ip_current_dest_addr();
+    Pcb->remote_ip = *ip_current_src_addr();
+    Pcb->flags |= TF_WND_SCALE;
+    Pcb->rcv_scale = TCP_RCV_SCALE;
+    Pcb->mss = TCP_MSS;
+    Pcb->rcv_nxt = 0xfffc0000U;
+    Pcb->rcv_wnd = Pcb->rcv_ann_wnd = TCP_WND * 3 / 4;
+    Pcb->rcv_ann_right_edge = Pcb->rcv_nxt + Pcb->rcv_wnd;
+    TCP_REG_ACTIVE(Pcb);
+    Responses = 0;
+    for (unsigned i = 0; i < 8; ++i)
+        tcp_recved(Pcb, TCP_WND / 32);
+    HOST_CHECK(Responses == 1);
+    HOST_CHECK(Pcb->rcv_wnd == TCP_WND);
+    HOST_CHECK(lwip_ntohs(Response.wnd) == TCP_WND >> TCP_RCV_SCALE);
+    Pcb->rcv_wnd = Pcb->rcv_ann_wnd = 0;
+    Pcb->rcv_ann_right_edge = Pcb->rcv_nxt;
+    Responses = 0;
+    tcp_recved(Pcb, TCP_WND_UPDATE_THRESHOLD);
+    HOST_CHECK(Responses == 1);
+    HOST_CHECK(lwip_ntohs(Response.wnd) == TCP_WND_UPDATE_THRESHOLD >> TCP_RCV_SCALE);
+    tcp_abandon(Pcb, 0);
+}
+
 int main(void)
 {
     static const unsigned char Ordinary[] = {2, 4, 5, 180};
@@ -229,6 +273,9 @@ int main(void)
     HOST_CHECK(!MpFindOption(Truncated, 4, NULL, 8, 1, &Option));
     HOST_CHECK(!MpFindOption(Truncated, 4, Truncated, 41, 1, &Option));
     HOST_CHECK(!Option.Size);
+    const unsigned char Ended[] = {0, 4, 1, 1, 30, 4, 0x10, 1};
+
+    HOST_CHECK(!MpFindOption(Ended, 8, NULL, 8, 1, &Option) && MpFindOption(Ended + 4, 4, NULL, 4, 1, &Option));
     CheckProbe(28);
     CheckProbe(512);
     CheckSplit();
@@ -248,5 +295,13 @@ int main(void)
     Result = tcp_close(Server);
     HOST_CHECK(Result == ERR_OK);
     HOST_CHECK(!tcp_listen_pcbs.pcbs && !tcp_active_pcbs);
+    CheckMss(127, 65535, 65535, 65495, 65495);
+    CheckMss(127, 16384, 65535, 16344, 16344);
+    CheckMss(127, 16384, 1200, 16344, 1200);
+    CheckMss(127, 16384, 0, 16344, 1460);
+    CheckMss(127, 1280, 65535, 1240, 1240);
+    CheckMss(10, 16384, 65535, 1460, 1460);
+    CheckMss(10, 1500, 0, 1460, 1460);
+    CheckWindowUpdate();
     return HOST_CHECK_DONE();
 }

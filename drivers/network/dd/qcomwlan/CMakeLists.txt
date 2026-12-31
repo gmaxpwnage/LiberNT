@@ -4,5 +4,5 @@ add_library(qcomwlan MODULE qcomwlan.c hardware.c firmware.c connection.c traffi
 set_module_type(qcomwlan kernelmodedriver)
 target_link_libraries(qcomwlan fdtdrv)
 add_importlibs(qcomwlan ndis ntoskrnl hal)
-add_cd_file(TARGET qcomwlan DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET qcomwlan DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(qcomwlan netqcomwlan.inf)

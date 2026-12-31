@@ -470,6 +470,7 @@ struct tcp_seg *tcp_seg_copy(struct tcp_seg *seg);
 #ifdef __LIBERNT__
 #define TCP_QUICKACK_SEGMENTS   16
 #define TCP_QUICKACK_IDLE_TICKS (200 / TCP_SLOW_INTERVAL)
+#define TCP_SYN_REFUSED_TICKS   (500 / TCP_SLOW_INTERVAL)
 #endif
 
 err_t tcp_send_fin(struct tcp_pcb *pcb);
@@ -490,6 +491,19 @@ err_t tcp_keepalive(struct tcp_pcb *pcb);
 err_t tcp_split_unsent_seg(struct tcp_pcb *pcb, u16_t split);
 err_t tcp_zero_window_probe(struct tcp_pcb *pcb);
 void  tcp_trigger_input_pcb_close(void);
+
+static inline u16_t
+tcp_mss_limit(const struct tcp_pcb *pcb)
+{
+#if LWIP_IPV4 && defined(LWIP_LOOPBACK_MTU)
+  if (IP_IS_V4(&pcb->remote_ip) && ip4_addr_isloopback(ip_2_ip4(&pcb->remote_ip))) {
+    return LWIP_LOOPBACK_MTU - IP_HLEN - TCP_HLEN;
+  }
+#else
+  LWIP_UNUSED_ARG(pcb);
+#endif
+  return TCP_MSS;
+}
 
 #if TCP_CALCULATE_EFF_SEND_MSS
 u16_t tcp_eff_send_mss_netif(u16_t sendmss, struct netif *outif,

@@ -15,10 +15,7 @@ extern "C" {
 #include "base/system/dwm/gpucomp.h"
 }
 #include "base/system/dwm/gpud3d.cpp"
-typedef struct _IRP *PIRP;
-typedef struct _KDPC *PRKDPC;
-typedef struct _KTIMER *PKTIMER;
-#include <hostrt.h>
+#include <hostcheck.h>
 
 enum { Size = 4, RowPitch = Size * sizeof(ULONG) };
 typedef ULONG PICTURE[Size][Size];
@@ -54,7 +51,12 @@ template<class Method> static void SetMethod(void **Methods, Method Slot, void *
     size_t Offset;
 
     memcpy(&Offset, &Slot, sizeof(Offset));
+    /* The C++ ABI marks a virtual method in this word, except on ARM, which marks it in the next one */
+#if defined(__aarch64__)
+    Offset /= sizeof(void *);
+#else
     Offset = (Offset - 1) / sizeof(void *);
+#endif
     HOST_CHECK(Offset < MethodCount);
     Methods[Offset] = Function;
 }
@@ -207,7 +209,10 @@ static void CheckPipeline(FakeObject *Context, UINT Vertices, UINT Start)
     HOST_CHECK(BoundSource && (BoundSource != Fake(State.EmptyTexture.Resource)) == Pipeline.Source);
     HOST_CHECK(BoundBackdrop && (BoundBackdrop != Fake(State.EmptyTexture.Resource)) == Pipeline.Backdrop);
     HOST_CHECK(PlainVariant(Pipeline.Program, Data) == Pipeline.Program);
-    if ((Pipeline.Source || Pipeline.Backdrop) && Pipeline.Program != DwmShaderShadow)
+    if (Pipeline.Program == DwmShaderTurned)
+        HOST_CHECK(Data.SampleExtent[0] == 0 && Data.SampleExtent[1] == -1 && Data.SampleExtent[2] == 1 && Data.SampleExtent[3] == 0 &&
+                   Data.SourceOrigin[0] == W && Data.SourceOrigin[1] == 0);
+    else if ((Pipeline.Source || Pipeline.Backdrop) && Pipeline.Program != DwmShaderShadow)
         HOST_CHECK(Data.SampleExtent[0] == 1 && Data.SampleExtent[1] == 1 &&
                    Data.SampleOrigin[2] == 0.5f / W && Data.SampleOrigin[3] == 0.5f / H);
     switch (Pipeline.Program)

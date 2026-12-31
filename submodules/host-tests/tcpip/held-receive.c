@@ -153,7 +153,9 @@ static void RefusedSegment(int Pieces, int Left, int NoPool)
     {
         HOST_CHECK(Entries == 0);
         AllocationsLeft = -1;
+        Acquisitions = 0;
         HOST_CHECK(StreamReceive(&Connection, Pcb, Packet, ERR_OK) == ERR_OK);
+        HOST_CHECK(Acquisitions == 1 && !IsLocked(&Connection) && RecvEvents == 1);
         HOST_CHECK(Classified == 1);
         HOST_CHECK(Queued(&Connection) == Packet->tot_len);
     }
@@ -191,7 +193,7 @@ static void DropReceive(int End, int SendEnded)
     HOST_CHECK(StreamReceive(&Connection, Pcb, Segment, ERR_OK) == ERR_ABRT);
     HOST_CHECK(Classified == 1);
     HOST_CHECK(Ends == 1 && EndError == ERR_RST && RecvEvents == 0);
-    HOST_CHECK(Connection.SocketContext == NULL && Connection.References == 1);
+    HOST_CHECK(Connection.SocketContext == NULL && Connection.RefCount == 1);
     HOST_CHECK(Connection.ReceiveShutdown && Connection.ReceiveShutdownStatus == STATUS_CONNECTION_RESET);
     HOST_CHECK(Connection.SendShutdown && !Connection.WfpReceiveFinHeld);
     HOST_CHECK(Entries == 0 && IsListEmpty(&Connection.PacketQueue));

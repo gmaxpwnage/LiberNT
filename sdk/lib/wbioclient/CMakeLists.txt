@@ -3,8 +3,8 @@
 # PURPOSE:     Build the calls to the biometric service
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(client ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/wbiosrvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/wbiosrvc.idl)
 add_library(wbioclient consent.c wbioclient.c ${CMAKE_CURRENT_BINARY_DIR}/wbiosrvc_c.c)
 target_include_directories(wbioclient INTERFACE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(wbioclient INTERFACE ${PSEH_LIB})

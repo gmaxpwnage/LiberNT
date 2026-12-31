@@ -1034,11 +1034,11 @@ CmpInitializeHiveList(VOID)
 
     if (CmpHiveListLoaded) return;
 
-    ExAcquirePushLockExclusive(&CmpLoadHiveLock);
+    CmpAcquireLoadHiveLock();
 
     if (CmpHiveListLoaded)
     {
-        ExReleasePushLockExclusive(&CmpLoadHiveLock);
+        CmpReleaseLoadHiveLock();
         return;
     }
 
@@ -1114,7 +1114,7 @@ CmpInitializeHiveList(VOID)
     KeMemoryBarrier();
     CmpHiveListLoaded = TRUE;
 
-    ExReleasePushLockExclusive(&CmpLoadHiveLock);
+    CmpReleaseLoadHiveLock();
 
     if (sizeof(PVOID) == sizeof(ULONGLONG)) CmpCreateWow64Links();
 

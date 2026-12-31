@@ -1,4 +1,4 @@
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
 spec2def(cryptowinrt.dll cryptowinrt.spec)
 add_idl_headers(cryptowinrt_private_idl async_private.idl)
 
@@ -25,5 +25,5 @@ target_compile_definitions(cryptowinrt PRIVATE __WINESRC__)
 target_link_libraries(cryptowinrt uuid wbioclient ${PSEH_LIB} wine wine_dll_canunload)
 add_importlibs(cryptowinrt combase bcrypt rpcrt4 advapi32 user32 msvcrt kernel32 ntdll)
 add_delay_importlibs(cryptowinrt crypt32)
-add_cd_file(TARGET cryptowinrt DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET cryptowinrt DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(cryptowinrt)

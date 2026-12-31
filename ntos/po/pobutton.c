@@ -79,7 +79,7 @@ VOID
 PopToggleDisplay(VOID)
 {
     if (PopGetDisplayState() == PowerMonitorOff)
-        PopNoteDisplayActivity();
+        PopNoteDisplayActivity(ES_USER_PRESENT);
     else
         PopRequestDisplayState(PowerMonitorOff);
 }
@@ -180,7 +180,7 @@ PopHandleButtonEvent(
     /* A press on a sleeping machine wakes it, whatever the button does otherwise */
     if ((Event & (SYS_BUTTON_POWER | SYS_BUTTON_SLEEP)) && PopAoAc && PopGetDisplayState() == PowerMonitorOff)
     {
-        PopNoteDisplayActivity();
+        PopNoteDisplayActivity(ES_USER_PRESENT);
         return;
     }
 

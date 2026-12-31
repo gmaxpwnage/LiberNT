@@ -1,4 +1,4 @@
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
 spec2def(windows.security.credentials.ui.userconsentverifier.dll windows.security.credentials.ui.userconsentverifier.spec)
 add_idl_headers(windows_security_credentials_ui_userconsentverifier_private_idl async_private.idl)
 
@@ -15,5 +15,5 @@ set_module_type(windows_security_credentials_ui_userconsentverifier win32dll)
 target_compile_definitions(windows_security_credentials_ui_userconsentverifier PRIVATE __WINESRC__)
 target_link_libraries(windows_security_credentials_ui_userconsentverifier uuid wbioclient ${PSEH_LIB} wine wine_dll_canunload wine_dll_register)
 add_importlibs(windows_security_credentials_ui_userconsentverifier combase rpcrt4 advapi32 user32 msvcrt kernel32 ntdll)
-add_cd_file(TARGET windows_security_credentials_ui_userconsentverifier DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET windows_security_credentials_ui_userconsentverifier DESTINATION libernt/system32 FOR all)
 set_wine_module_FIXME(windows_security_credentials_ui_userconsentverifier)

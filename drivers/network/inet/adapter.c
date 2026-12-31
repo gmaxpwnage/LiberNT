@@ -49,8 +49,8 @@ OidComplete(NDIS_HANDLE Context, PNDIS_OID_REQUEST Request, NDIS_STATUS Status)
     KeSetEvent(&Operation->Done, IO_NO_INCREMENT, FALSE);
 }
 
-NDIS_STATUS
-NDISCall(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, UINT Length)
+static NDIS_STATUS
+SubmitOid(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, UINT Length, PUINT Written)
 {
     INET_OID Operation = {0};
     PNDIS_OID_REQUEST Request = &Operation.Request;
@@ -84,8 +84,46 @@ NDISCall(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffe
         KeWaitForSingleObject(&Operation.Done, Executive, KernelMode, FALSE, NULL);
         Status = Operation.Status;
     }
+    if (Written && Status == NDIS_STATUS_SUCCESS)
+    {
+        ASSERT(Type == NdisRequestQueryInformation);
+        *Written = Request->DATA.QUERY_INFORMATION.BytesWritten;
+    }
     ExReleaseRundownProtection(&Adapter->RequestRundown);
     return Status;
+}
+
+NDIS_STATUS
+NDISCall(PLAN_ADAPTER Adapter, NDIS_REQUEST_TYPE Type, NDIS_OID Oid, PVOID Buffer, UINT Length)
+{
+    return SubmitOid(Adapter, Type, Oid, Buffer, Length, NULL);
+}
+
+VOID
+IPQueryInterfaceErrors(PIP_INTERFACE Interface, PULONG64 InErrors, PULONG64 OutErrors)
+{
+    NDIS_STATISTICS_INFO Statistics = {0};
+    UINT Written = 0;
+    NDIS_STATUS Status;
+
+    ASSERT(Interface != NULL);
+    ASSERT(InErrors != NULL);
+    ASSERT(OutErrors != NULL);
+    *InErrors = ReadULongAcquire((const volatile ULONG *)&Interface->Stats.InErrors);
+    *OutErrors = ReadULongAcquire((const volatile ULONG *)&Interface->Stats.OutErrors);
+    if (Interface == Loopback || !Interface->Context || KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+
+    Status = SubmitOid(Interface->Context, NdisRequestQueryInformation, OID_GEN_STATISTICS, &Statistics, sizeof(Statistics), &Written);
+    if (Status != NDIS_STATUS_SUCCESS || Written < NDIS_SIZEOF_STATISTICS_INFO_REVISION_1 ||
+        Written > sizeof(Statistics) || Statistics.Header.Type != NDIS_OBJECT_TYPE_DEFAULT ||
+        Statistics.Header.Revision < NDIS_STATISTICS_INFO_REVISION_1 ||
+        Statistics.Header.Size < NDIS_SIZEOF_STATISTICS_INFO_REVISION_1 || Statistics.Header.Size > Written)
+        return;
+    if (Statistics.SupportedStatistics & NDIS_STATISTICS_FLAGS_VALID_RCV_ERROR)
+        *InErrors = Statistics.ifInErrors;
+    if (Statistics.SupportedStatistics & NDIS_STATISTICS_FLAGS_VALID_XMIT_ERROR)
+        *OutErrors = Statistics.ifOutErrors;
 }
 
 NTSTATUS
@@ -249,18 +287,29 @@ Deliver(PVOID Context)
 }
 
 static PINET_RECEIVE
-CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer)
+CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer, BOOLEAN AllowInline)
 {
     ULONG Length = NET_BUFFER_DATA_LENGTH(Buffer);
     PINET_RECEIVE Item;
-    PETH_HEADER Header;
+    PUCHAR Frame;
     UINT Available;
     PCHAR Data;
-    USHORT Type;
-    UINT Offset = sizeof(*Header);
+    USHORT Type = 0;
+    UINT Offset = sizeof(ETH_HEADER);
 
     if (Length <= Offset || Length > Interface->LinkMTU + Offset + 4)
         goto Drop;
+    Frame = NdisGetDataBuffer(Buffer, Length, NULL, 1, 0);
+    if (Frame)
+        RtlCopyMemory(&Type, Frame + FIELD_OFFSET(ETH_HEADER, EType), sizeof(Type));
+    /* Do not overtake an earlier frame awaiting delivery in this batch. */
+    if (AllowInline && Frame && Type == ETYPE_IPv4 &&
+        IPTryReceiveTcp(Interface, Frame + Offset, Length - Offset))
+    {
+        Item = NULL;
+        goto Count;
+    }
+
     Item = ExAllocatePoolWithTag(NonPagedPool, sizeof(*Item), PACKET_BUFFER_TAG);
     if (!Item)
         goto Drop;
@@ -270,13 +319,13 @@ CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer)
     GetDataPtr(Item->Packet.NdisPacket, 0, &Data, &Available);
     if (!Data || Available < Length)
         goto Free;
-    Header = NdisGetDataBuffer(Buffer, Length, Data, 1, 0);
-    if (!Header)
+    if (!Frame)
+        Frame = NdisGetDataBuffer(Buffer, Length, Data, 1, 0);
+    if (!Frame)
         goto Free;
-    if ((PCHAR)Header != Data)
-        RtlCopyMemory(Data, Header, Length);
-    Header = (PETH_HEADER)Data;
-    Type = Header->EType;
+    if ((PCHAR)Frame != Data)
+        RtlCopyMemory(Data, Frame, Length);
+    RtlCopyMemory(&Type, Data + FIELD_OFFSET(ETH_HEADER, EType), sizeof(Type));
     if (Type == WH2N(0x8100) && Length > Offset + 4)
     {
         RtlCopyMemory(&Type, Data + Offset + 2, sizeof(Type));
@@ -301,8 +350,10 @@ CaptureFrame(PIP_INTERFACE Interface, PNET_BUFFER Buffer)
     Item->Packet.Type = Type == ETYPE_IPv6 ? IP_ADDRESS_V6 : IP_ADDRESS_V4;
     Item->Packet.TotalSize = Length;
     Item->Packet.Position = Offset;
+
+Count:
     InterlockedAdd64(&Interface->Stats.InBytes, Length);
-    if (Header->DstAddr[0] & 1)
+    if (Frame[FIELD_OFFSET(ETH_HEADER, DstAddr)] & 1)
         InterlockedIncrement((PLONG)&Interface->Stats.InNUnicast);
     else
         InterlockedIncrement((PLONG)&Interface->Stats.InUnicast);
@@ -338,7 +389,7 @@ Receive(NDIS_HANDLE Context, PNET_BUFFER_LIST Lists, NDIS_PORT_NUMBER Port, ULON
 
             for (Buffer = NET_BUFFER_LIST_FIRST_NB(List); Buffer; Buffer = NET_BUFFER_NEXT_NB(Buffer))
             {
-                PINET_RECEIVE Item = CaptureFrame(Interface, Buffer);
+                PINET_RECEIVE Item = CaptureFrame(Interface, Buffer, !Batch);
 
                 if (Item)
                 {

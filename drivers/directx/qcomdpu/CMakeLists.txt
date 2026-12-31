@@ -5,7 +5,7 @@
 # COPYRIGHT:   Copyright 2026 LiberNT
 #
 
-include(${REACTOS_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
+include(${LIBERNT_SOURCE_DIR}/sdk/lib/drivers/softgpu/softgpu.cmake)
 spec2def(qcomdpu.sys ${SOFTGPU_ENGINE_SPEC} ADD_IMPORTLIB)
 
 add_softgpu_engine(qcomdpu_softgpu DEFINITIONS
@@ -21,6 +21,6 @@ add_library(qcomdpu MODULE
 set_module_type(qcomdpu kernelmodedriver)
 target_link_libraries(qcomdpu qcomdpu_softgpu displib fdtdrv)
 add_importlibs(qcomdpu ntoskrnl hal)
-add_cd_file(TARGET qcomdpu DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET qcomdpu DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(qcomdpu qcomdpu.inf)
 add_registry_inf(qcomdpu_reg.inf)

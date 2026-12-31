@@ -6,5 +6,5 @@
 add_library(qcomsensor MODULE qcomsensor.c qcomsensor.rc)
 set_module_type(qcomsensor kernelmodedriver)
 add_importlibs(qcomsensor hidclass ntoskrnl hal)
-add_cd_file(TARGET qcomsensor DESTINATION reactos/system32/drivers FOR all)
+add_cd_file(TARGET qcomsensor DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(qcomsensor qcomsensor.inf)

@@ -30,6 +30,8 @@
 using namespace ATL;
 
 #include "iconcells.h"
+#define CoTaskMemAlloc malloc
+#define CoTaskMemFree free
 #include "desktop_layout_types.h"
 
 #define CELL 75
@@ -102,11 +104,15 @@ public:
     DESKTOP_WORK_AREAS m_WorkAreas;
     CSimpleArray<DESKTOP_ICON_LAYOUT*> m_IconLayouts;
 
-    DESKTOP_ICON_LAYOUT *_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors, DWORD dwSpacing);
+    BOOL m_bIconLayoutsLoaded;
+    DESKTOP_ICON_LAYOUT *m_pUnmoved;
+
+    DESKTOP_ICON_LAYOUT *_FindIconLayout(const DESKTOP_WORK_AREAS *pMonitors);
+    DESKTOP_ICON_LAYOUT *_NewIconLayout(HWND hwndListView);
     void _SaveIconLayout(HWND hwndListView);
     void _ForgetMovedIcons(HWND hwndListView);
     void _NoteIconPlaces(HWND hwndListView);
-    void _MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pNew);
+    void _MoveIcons(HWND hwndListView, const DESKTOP_WORK_AREAS *pNew, BOOL bLate);
 };
 
 #include "desktop_layout_code.h"
@@ -154,7 +160,7 @@ static void Resize(CDesktopBrowser &Browser, LONG Width, LONG Height, LONG Taskb
     if (Browser.m_WorkAreas.Count)
     {
         Browser._ForgetMovedIcons(NULL);
-        Browser._MoveIcons(NULL, &New);
+        Browser._MoveIcons(NULL, &New, FALSE);
     }
     Browser.m_WorkAreas = New;
     PlaceInArea(New.Areas[0]);

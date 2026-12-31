@@ -3,33 +3,21 @@
 # PURPOSE:     Sign-in screen password decision host test
 # COPYRIGHT:   Copyright 2026 mikuta0407 <mikuta0407@mikuta0407.net>
 
-add_executable(msgina_logonuser test.c ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msgina/logonuser.c)
-target_compile_options(msgina_logonuser PRIVATE -include ${CMAKE_CURRENT_SOURCE_DIR}/shim.h -Wall -Wextra -Werror)
-add_test(NAME msgina.logonuser COMMAND msgina_logonuser)
+enable_language(CXX)
+host_c_test(NAME msgina.logonuser SOURCE test.c COMPONENT msgina)
 
-set(flags "${CMAKE_CURRENT_BINARY_DIR}/registry_flags.h")
-set(query "${CMAKE_CURRENT_BINARY_DIR}/registry_query.h")
-set(wallpaper "${CMAKE_CURRENT_BINARY_DIR}/wallpaper.h")
-host_extract("${flags}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/sdk/include/psdk/winreg.h"
-    BLOCKS "#define RRF_RT_REG_NONE" "#define RRF_ZEROONFAILURE")
-host_extract("${query}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/advapi32/reg/reg.c"
-    FUNCTIONS RegpApplyRestrictions RegGetValueW)
-host_extract("${wallpaper}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msgina/logonui.cpp"
-    FUNCTIONS WallpaperPath LockScreenUsesWallpaper)
-add_executable(msgina_wallpaper t_wallpaper.c "${flags}" "${query}" "${wallpaper}")
-target_include_directories(msgina_wallpaper PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
-target_compile_options(msgina_wallpaper PRIVATE -Wall -Wextra -Werror)
-add_test(NAME msgina.wallpaper COMMAND msgina_wallpaper)
+host_c_test(NAME msgina.wallpaper SOURCE t_wallpaper.cpp COMPONENT msgina SOURCES registry.c
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/advapi32 ${LIBERNT_BINARY_DIR}/dll/win32/advapi32)
 
 set(lift "${CMAKE_CURRENT_BINARY_DIR}/keyboard_lift.h")
-host_extract("${lift}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msgina/logonui.cpp" FUNCTIONS KeyboardLift)
+host_extract("${lift}" SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msgina/logonui.cpp" FUNCTIONS KeyboardLift)
 add_executable(msgina_keyboard t_keyboard.c "${lift}")
 target_include_directories(msgina_keyboard PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(msgina_keyboard PRIVATE -Wall -Wextra -Werror)
 add_test(NAME msgina.keyboard COMMAND msgina_keyboard)
 
 set(place "${CMAKE_CURRENT_BINARY_DIR}/place_call.h")
-host_extract("${place}" SOURCE "${REACTOS_HOST_SOURCE_ROOT}/dll/win32/msgina/logonui.cpp" FUNCTIONS PlaceCall)
+host_extract("${place}" SOURCE "${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msgina/logonui.cpp" FUNCTIONS PlaceCall)
 add_executable(msgina_callcard t_callcard.c "${place}")
 target_include_directories(msgina_callcard PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_compile_options(msgina_callcard PRIVATE -Wall -Wextra -Werror)

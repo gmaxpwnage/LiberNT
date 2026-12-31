@@ -12,4 +12,4 @@ add_library(sensorservice MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/sensorservice.def)
 set_module_type(sensorservice win32dll UNICODE)
 add_importlibs(sensorservice advapi32 cfgmgr32 hid user32 win32u msvcrt kernel32 ntdll)
-add_cd_file(TARGET sensorservice DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET sensorservice DESTINATION libernt/system32 FOR all)

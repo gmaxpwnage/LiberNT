@@ -1,0 +1,44 @@
+/*
+ * PROJECT:         On-Screen Keyboard
+ * LICENSE:         GPL - See COPYING in the top level directory
+ * FILE:            base/applications/osk/lang/uk-UA.rc
+ * PURPOSE:         On screen keyboard (Ukrainian resources).
+ */
+
+LANGUAGE LANG_UKRAINIAN, SUBLANG_DEFAULT
+
+IDR_OSK_MENU MENU
+BEGIN
+    POPUP "Параметри"
+    BEGIN
+        MENUITEM "Розширена клавіатура", IDM_ENHANCED_KB
+        MENUITEM "Стандартна клавіатура", IDM_STANDARD_KB
+        MENUITEM SEPARATOR
+        MENUITEM "Поверх усіх вікон", IDM_ON_TOP
+        MENUITEM "&Звук натискання клавіш", IDM_CLICK_SOUND
+        MENUITEM SEPARATOR
+        MENUITEM "&Про екранну клавіатуру...", IDM_ABOUT
+        MENUITEM "&Вихід", IDM_EXIT
+    END
+END
+
+STRINGTABLE
+BEGIN
+    IDS_OSK "Екранна клавіатура"
+    IDS_AUTHORS "Copyright Denis Robert"
+    IDS_NUMLOCK "Num"
+    IDS_CAPSLOCK "Caps"
+    /* Make sure the text fits onto the buttons */
+    IDS_ESCAPE "Esc"
+    IDS_PRN "Prn"
+    IDS_STOP "Stop"
+    IDS_ATTN "Attn"
+    IDS_INSERT "ins"
+    IDS_DELETE "del"
+    IDS_END "end"
+    IDS_CTRL "ctrl"
+    IDS_LEFTALT "alt"
+    IDS_RIGHTALT "alt"
+END
+
+/* EOF */

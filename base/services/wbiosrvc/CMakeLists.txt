@@ -3,8 +3,8 @@
 # PURPOSE:     Build the service that shares the fingerprint sensor
 # COPYRIGHT:   Copyright 2026 LiberNT
 
-include_directories(${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl)
-add_rpc_files(server ${REACTOS_SOURCE_DIR}/sdk/include/libernt/idl/wbiosrvc.idl)
+include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
+add_rpc_files(server ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/wbiosrvc.idl)
 spec2def(wbiosrvc.dll wbiosrvc.spec)
 
 add_library(wbiosrvc MODULE
@@ -22,4 +22,4 @@ add_library(wbiosrvc MODULE
 set_module_type(wbiosrvc win32dll UNICODE)
 target_link_libraries(wbiosrvc ${PSEH_LIB})
 add_importlibs(wbiosrvc advapi32 bcrypt cfgmgr32 rpcrt4 msvcrt kernel32 ntdll)
-add_cd_file(TARGET wbiosrvc DESTINATION reactos/system32 FOR all)
+add_cd_file(TARGET wbiosrvc DESTINATION libernt/system32 FOR all)

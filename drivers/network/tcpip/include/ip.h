@@ -291,7 +291,9 @@ struct _IP4_INTERFACE_INFO;
 
 NTSTATUS IPQueryInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info,
-    BOOLEAN Extended);
+    ULONG Size);
+
+VOID IPQueryInterfaceErrors(PIP_INTERFACE Interface, PULONG64 InErrors, PULONG64 OutErrors);
 
 NTSTATUS IPSetInterfaceV4(
     struct _IP4_INTERFACE_INFO *Info);
@@ -315,9 +317,7 @@ VOID NTAPI IPTimeoutDpcFn(PKDPC Dpc,
                           PVOID SystemArgument1,
                           PVOID SystemArgument2);
 
-VOID IPDispatchProtocol(
-    PIP_INTERFACE Interface,
-    PIP_PACKET IPPacket);
+BOOLEAN IPDispatchProtocol(PIP_INTERFACE Interface, PIP_PACKET Packet, UCHAR Protocol);
 
 VOID IPRegisterProtocol(
     UINT ProtocolNumber,

@@ -7,26 +7,36 @@ COPYRIGHT:   Copyright 2026 LiberNT
 
 enable_language(CXX)
 
-# winsock2.h declares these itself; the C library of the host must not
 host_c_test(NAME shell32.icon_lock SOURCE t_icon_lock.cpp
-    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32
-    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE
     OPTIONS -fno-access-control)
 
 host_c_test(NAME shell32.background_icons SOURCE t_background_icons.cpp
-    INCLUDES ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32
-    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE)
 
-set(Desktop ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp)
+host_c_test(NAME shell32.change_ticket SOURCE t_change_ticket.cpp COMPONENT shell32
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE OPTIONS -fno-access-control)
+
+host_c_test(NAME shell32.desktop_icon_places SOURCE t_desktop_icon_places.cpp COMPONENT shell32
+    INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE OPTIONS -fno-access-control)
+
+set(Desktop ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32/shelldesktop/CDesktopBrowser.cpp)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/desktop_layout_types.h SOURCE ${Desktop}
     BLOCKS "/* The work areas of the monitors" "} DESKTOP_ICON_LAYOUT")
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/desktop_layout_code.h SOURCE ${Desktop}
-    BLOCKS "static UINT FindMonitor(" "}" "static BOOL SameMonitors(" "}" "static BOOL SameSizes(" "}" "static INT FindIcon(" "}"
+    BLOCKS "static UINT FindMonitor(" "}" "static BOOL SameMonitors(" "}" "static BOOL SameLayout(" "}" "static INT FindIconName(" "}"
+           "static INT FindSameIcon(" "}" "static INT FindIcon(" "}"
            "static POINT PlaceFromLayout(" "}" "DESKTOP_ICON_LAYOUT *CDesktopBrowser::_FindIconLayout(" "}"
+           "DESKTOP_ICON_LAYOUT *CDesktopBrowser::_NewIconLayout(" "}"
            "void CDesktopBrowser::_SaveIconLayout(" "}" "void CDesktopBrowser::_ForgetMovedIcons(" "}"
-           "void CDesktopBrowser::_NoteIconPlaces(" "}" "void CDesktopBrowser::_MoveIcons(" "}")
+           "void CDesktopBrowser::_NoteIconPlaces(" "}" "static DESKTOP_ICON_MOVE FindIconMove(" "}"
+           "void CDesktopBrowser::_MoveIcons(" "}")
 set_source_files_properties(t_icon_cells.cpp PROPERTIES OBJECT_DEPENDS
     "${CMAKE_CURRENT_BINARY_DIR}/desktop_layout_types.h;${CMAKE_CURRENT_BINARY_DIR}/desktop_layout_code.h")
 host_c_test(NAME shell32.icon_cells SOURCE t_icon_cells.cpp
-    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${REACTOS_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${REACTOS_HOST_SOURCE_ROOT}/sdk/lib/atl ${REACTOS_HOST_SOURCE_ROOT}/dll/win32/shell32
-    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE __u_char_defined _SYS_SELECT_H __timeval_defined)
+    INCLUDES ${CMAKE_CURRENT_BINARY_DIR} ${LIBERNT_HOST_SOURCE_ROOT}/submodules/host-tests/explorer/include ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/atl ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/shell32
+    DEFINES _ATL_NO_EXCEPTIONS UNICODE _UNICODE)

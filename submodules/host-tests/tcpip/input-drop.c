@@ -6,6 +6,7 @@
  */
 
 #include "wfp-glue.h"
+#include <lwip/inet_chksum.h>
 #include <lwip/ip.h>
 #include <lwip/prot/tcp.h>
 
@@ -16,7 +17,7 @@
 struct ip_globals ip_data;
 static struct netif Netif;
 
-u8_t ip4_addr_isbroadcast_u32(u32_t Address, const struct netif *Interface) { return 0; }
+err_t LibTCPWfpInPacket(struct tcp_pcb *Pcb, struct tcp_hdr *Header) { return ERR_OK; }
 
 static struct tcp_pcb *Connect(PCONNECTION_ENDPOINT Connection)
 {
@@ -58,8 +59,11 @@ static struct pbuf *Arrive(u32_t Sequence, u32_t Ack, u8_t Flags, u16_t Length)
     Header->ackno = lwip_htonl(Ack);
     TCPH_HDRLEN_FLAGS_SET(Header, TCP_HLEN / 4, TCP_ACK | Flags);
     Header->wnd = lwip_htons(0xFFFF);
+    for (unsigned i = 0; i < Length; ++i)
+        ((UCHAR *)(Header + 1))[i] = (UCHAR)(Sequence + i);
     IP_ADDR4(&ip_data.current_iphdr_dest, 127, 0, 0, 1);
     IP_ADDR4(&ip_data.current_iphdr_src, 127, 0, 0, 2);
+    Header->chksum = ip_chksum_pseudo(Packet, IP_PROTO_TCP, Packet->tot_len, ip_current_src_addr(), ip_current_dest_addr());
     ip_data.current_netif = ip_data.current_input_netif = &Netif;
     pbuf_ref(Packet);
     tcp_input(Packet, &Netif);
@@ -76,7 +80,7 @@ static void Release(struct pbuf *Packet, int References)
 
 static void Gone(PCONNECTION_ENDPOINT Connection)
 {
-    HOST_CHECK(Connection->SocketContext == NULL && Connection->References == 1);
+    HOST_CHECK(Connection->SocketContext == NULL && Connection->RefCount == 1);
     HOST_CHECK(Ends == 1 && Entries == 0);
     HOST_CHECK(tcp_active_pcbs == NULL && tcp_tw_pcbs == NULL && tcp_input_pcb == NULL);
 }
@@ -154,6 +158,44 @@ static void DropAtRetry(u16_t Length)
     Release(Second, 1);
 }
 
+static void RecoverGap(void)
+{
+    CONNECTION_ENDPOINT Connection;
+    struct tcp_pcb *Pcb = Connect(&Connection);
+    const u32_t Ack = FIRST_ACK + UNACKED;
+    const unsigned Segment = 997;
+    UCHAR Output[4 * 997];
+    ULONG Offset = 0;
+    PLIST_ENTRY Head = &Connection.PacketQueue;
+
+    pbuf_free(Arrive(FIRST_SEQUENCE, Ack, 0, Segment));
+    pbuf_free(Arrive(FIRST_SEQUENCE + 3 * Segment, Ack, 0, Segment));
+    pbuf_free(Arrive(FIRST_SEQUENCE + 2 * Segment, Ack, 0, Segment));
+    pbuf_free(Arrive(FIRST_SEQUENCE + 2 * Segment, Ack, 0, Segment));
+    HOST_CHECK(Pcb->rcv_nxt == FIRST_SEQUENCE + Segment && Pcb->ooseq);
+    HOST_CHECK(Queued(&Connection) == Segment);
+    pbuf_free(Arrive(FIRST_SEQUENCE + Segment, Ack, 0, Segment));
+    HOST_CHECK(Pcb->rcv_nxt == FIRST_SEQUENCE + sizeof(Output) && !Pcb->ooseq);
+    pbuf_free(Arrive(FIRST_SEQUENCE + Segment, Ack, 0, Segment));
+    HOST_CHECK(Queued(&Connection) == sizeof(Output));
+    for (PLIST_ENTRY Link = Head->Flink; Link != Head; Link = Link->Flink)
+    {
+        PQUEUE_ENTRY Record = CONTAINING_RECORD(Link, QUEUE_ENTRY, ListEntry);
+        ULONG Size = Record->p->tot_len;
+
+        if (Size > sizeof(Output) - Offset)
+            abort();
+        HOST_CHECK(pbuf_copy_partial(Record->p, Output + Offset, Size, 0) == Size);
+        Offset += Size;
+    }
+    HOST_CHECK(Offset == sizeof(Output));
+    for (unsigned i = 0; i < Offset; ++i)
+        HOST_CHECK(Output[i] == (UCHAR)(FIRST_SEQUENCE + i));
+    StreamAbort(&Connection, Pcb, STATUS_FILE_CLOSED);
+    FreeReceived(&Connection);
+    Gone(&Connection);
+}
+
 int main(void)
 {
     DropAtSend(0, 0);
@@ -163,5 +205,6 @@ int main(void)
     Pass();
     DropAtRetry(0);
     DropAtRetry(10);
+    RecoverGap();
     return HOST_CHECK_DONE();
 }
