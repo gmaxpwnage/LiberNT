@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT host-native tests
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     The file that says which finger belongs to which account
+ * PURPOSE:     The file that says which fingers may sign in
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -18,31 +18,38 @@ static WBIO_OWNER Owner(UCHAR Number, ULONG Size)
     return New;
 }
 
-static void Add(PWBIO_STORE Store, ULONG Template, UCHAR Finger, BOOLEAN Trusted, WBIO_OWNER One)
+static void Add(PWBIO_STORE Store, UCHAR Mark, UCHAR Finger, BOOLEAN Trusted, WBIO_OWNER One)
 {
-    WBIO_RECORD Record = { Template, Finger, Trusted, One };
+    WBIO_RECORD Record = { Finger, Trusted, TRUE };
 
+    Record.Owner = One;
+    memset(Record.Mark, Mark, sizeof(Record.Mark));
     Store->Records[Store->Count++] = Record;
 }
 
 static void TestFile(void)
 {
-    WBIO_STORE Store, Read, Empty;
-    UCHAR File[STORE_FILE_LIMIT], Broken[STORE_FILE_LIMIT + 1];
+    static WBIO_STORE Store, Read, Empty;
+    static UCHAR File[STORE_FILE_LIMIT], Broken[STORE_FILE_LIMIT + 1];
     ULONG Size, Index, Accepted = 0;
 
-    memset(&Store, 0, sizeof(Store));
-    memset(&Empty, 0, sizeof(Empty));
     Size = StoreFormat(&Store, File);
     HOST_CHECK(Size == 16);
     HOST_CHECK(StoreParse(File, Size, &Read) && !Read.Count);
 
     for (Index = 0; Index < STORE_LIMIT; ++Index)
-        Add(&Store, 0x11223344 + Index, (UCHAR)(0xF5 + Index % 10), Index & 1, Owner((UCHAR)Index, Index ? 28 : STORE_SID_SIZE));
-    Size = StoreFormat(&Store, File);
-    HOST_CHECK(Size == STORE_FILE_LIMIT);
-    HOST_CHECK(StoreParse(File, Size, &Read));
+        Add(&Store, (UCHAR)Index, (UCHAR)(0xF5 + Index % 10), TRUE, Owner((UCHAR)Index, Index ? 28 : STORE_SID_SIZE));
+    HOST_CHECK(StoreFormat(&Store, File) == STORE_FILE_LIMIT);
+    HOST_CHECK(StoreParse(File, STORE_FILE_LIMIT, &Read));
     HOST_CHECK(!memcmp(&Read, &Store, sizeof(Store)));
+
+    Store.Records[0].Trusted = FALSE;
+    Store.Records[2].Marked = FALSE;
+    for (Index = 6; Index < STORE_LIMIT; ++Index)
+        Store.Records[Index].Trusted = FALSE;
+    Size = StoreFormat(&Store, File);
+    HOST_CHECK(Size == 16 + 4 * 108);
+    HOST_CHECK(StoreParse(File, Size, &Read) && Read.Count == 4 && !memcmp(&Read.Records[1], &Store.Records[3], sizeof(WBIO_RECORD)));
 
     for (Index = 0; Index < Size; ++Index)
     {
@@ -59,31 +66,36 @@ static void TestFile(void)
     Broken[Size] = 0;
     HOST_CHECK(!StoreParse(Broken, Size + 1, &Read));
 
-    Store.Count = 1;
-    Store.Records[0].Template = 0;
+    Store.Records[1].Owner.Size = 4;
     HOST_CHECK(!StoreParse(File, StoreFormat(&Store, File), &Read));
 }
 
 static void TestFind(void)
 {
     WBIO_OWNER One = Owner(1, 28), Two = Owner(2, 28), Longer = Owner(1, 32), None = { 0 };
-    WBIO_STORE Store = { 0 };
+    static WBIO_STORE Store, Known;
+    UCHAR Mark[STORE_MARK_SIZE];
 
     Add(&Store, 7, 0xF5, FALSE, One);
     Add(&Store, 8, 0xF6, TRUE, One);
     Add(&Store, 9, 0xF5, TRUE, Two);
-    HOST_CHECK(StoreFindTemplate(&Store, 9) == &Store.Records[2]);
-    HOST_CHECK(!StoreFindTemplate(&Store, 0));
-    HOST_CHECK(!StoreFindTemplate(&Store, 10));
+    memset(Mark, 9, sizeof(Mark));
+    HOST_CHECK(StoreFindMark(&Store, &Two, Mark) == &Store.Records[2]);
+    HOST_CHECK(!StoreFindMark(&Store, &One, Mark));
+    Store.Records[2].Marked = FALSE;
+    HOST_CHECK(!StoreFindMark(&Store, &Two, Mark));
+    Store.Records[2].Marked = TRUE;
     HOST_CHECK(StoreFindFinger(&Store, &Two, 0xF5) == &Store.Records[2]);
     HOST_CHECK(StoreFindFinger(&Store, &One, 0xFF) == &Store.Records[0]);
     HOST_CHECK(!StoreFindFinger(&Store, &Two, 0xF6));
     HOST_CHECK(!StoreFindFinger(&Store, &Longer, 0xFF));
     HOST_CHECK(!StoreSameOwner(&None, &None));
-    StoreRemove(&Store, &Store.Records[0]);
-    HOST_CHECK(Store.Count == 2 && Store.Records[0].Template == 8 && Store.Records[1].Template == 9 && !Store.Records[2].Template);
-    StoreRemove(&Store, &Store.Records[1]);
-    HOST_CHECK(Store.Count == 1 && Store.Records[0].Template == 8 && !Store.Records[1].Template);
+
+    Add(&Known, 7, 0xF5, TRUE, One);
+    Add(&Known, 8, 0xF5, TRUE, One);
+    Add(&Known, 9, 0xF5, FALSE, Two);
+    StoreTakeTrust(&Store, &Known);
+    HOST_CHECK(Store.Records[0].Trusted && !Store.Records[1].Trusted && !Store.Records[2].Trusted);
 }
 
 int main(void)

@@ -16,9 +16,10 @@
 #define SIGN_IN_POLICY_KEY          POLICY_KEY L"\\Credential Provider"
 #define ACCOUNTS_KEY                L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WinBio\\AccountInfo"
 
-/* The provider and the store of this system */
+#define DATABASES_KEY               L"SYSTEM\\CurrentControlSet\\Services\\WbioSrvc\\Databases"
+
+/* The provider of this system */
 static const GUID ProviderId = { 0x6d1f2c8e, 0x3b0a, 0x4f56, { 0x9c, 0x41, 0x7e, 0x25, 0xd8, 0x0b, 0x93, 0x1a } };
-static const GUID DatabaseId = { 0x8a94e7b3, 0x52cd, 0x4d17, { 0xb6, 0x08, 0x1f, 0xe3, 0x6a, 0x7c, 0x45, 0xd2 } };
 
 BOOLEAN
 ReadIdentity(
@@ -68,6 +69,69 @@ GetSensor(
     return Status;
 }
 
+static
+VOID
+ReadGuid(
+    _In_ HKEY Key,
+    _In_ PCWSTR Name,
+    _Out_ GUID *Value)
+{
+    WCHAR Text[39];
+    DWORD Size = sizeof(Text);
+
+    ZeroMemory(Value, sizeof(*Value));
+    if (!RegGetValueW(Key, NULL, Name, RRF_RT_REG_SZ, NULL, Text, &Size))
+        (VOID)UuidFromStringW(Text, Value);
+}
+
+/* The setup information of a sensor registers its database here */
+static
+DWORD
+ReadDatabases(
+    _Out_writes_to_opt_(Limit, return) WINBIO_STORAGE_SCHEMA *Storage,
+    _In_ DWORD Limit)
+{
+    DWORD Index, Count = 0, Length, Type, Size;
+    WCHAR Name[40];
+    HKEY Key, Entry;
+
+    if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, DATABASES_KEY, 0, KEY_READ, &Key))
+        return 0;
+    for (Index = 0; Count < Limit; ++Index)
+    {
+        GUID Id;
+
+        Length = ARRAYSIZE(Name);
+        if (RegEnumKeyExW(Key, Index, Name, &Length, NULL, NULL, NULL, NULL) == ERROR_NO_MORE_ITEMS)
+            break;
+        if (Length != 38 || Name[0] != L'{' || RegOpenKeyExW(Key, Name, 0, KEY_READ, &Entry))
+            continue;
+        Name[37] = UNICODE_NULL;
+        Size = sizeof(Type);
+        if (UuidFromStringW(Name + 1, &Id) == RPC_S_OK &&
+            !RegGetValueW(Entry, NULL, L"BiometricType", RRF_RT_REG_DWORD, NULL, &Type, &Size) && Type == WINBIO_TYPE_FINGERPRINT)
+        {
+            if (Storage)
+            {
+                ZeroMemory(&Storage[Count], sizeof(*Storage));
+                Storage[Count].BiometricFactor = Type;
+                Storage[Count].DatabaseId = Id;
+                ReadGuid(Entry, L"Format", &Storage[Count].DataFormat);
+                Size = sizeof(Storage->Attributes);
+                (VOID)RegGetValueW(Entry, NULL, L"Attributes", RRF_RT_REG_DWORD, NULL, &Storage[Count].Attributes, &Size);
+                Size = sizeof(Storage->FilePath);
+                (VOID)RegGetValueW(Entry, NULL, L"FilePath", RRF_RT_REG_SZ, NULL, Storage[Count].FilePath, &Size);
+                Size = sizeof(Storage->ConnectionString);
+                (VOID)RegGetValueW(Entry, NULL, L"ConnectionString", RRF_RT_REG_SZ, NULL, Storage[Count].ConnectionString, &Size);
+            }
+            ++Count;
+        }
+        RegCloseKey(Entry);
+    }
+    RegCloseKey(Key);
+    return Count;
+}
+
 HRESULT
 Enumerate(
     _In_ WINBIO_OPERATION_TYPE Operation,
@@ -78,6 +142,7 @@ Enumerate(
 {
     WBIO_SENSOR Sensor;
     HRESULT Status;
+    DWORD Databases = 0;
     SIZE_T Size;
     PUCHAR Place;
 
@@ -94,8 +159,15 @@ Enumerate(
             return FAILED(Status) ? Status : S_OK;
         Size = sizeof(WINBIO_UNIT_SCHEMA);
     }
+    else if (Operation == WINBIO_OPERATION_ENUM_DATABASES)
+    {
+        Databases = ReadDatabases(NULL, MAXDWORD);
+        if (!Databases)
+            return S_OK;
+        Size = Databases * sizeof(WINBIO_STORAGE_SCHEMA);
+    }
     else
-        Size = Operation == WINBIO_OPERATION_ENUM_DATABASES ? sizeof(WINBIO_STORAGE_SCHEMA) : sizeof(WINBIO_BSP_SCHEMA);
+        Size = sizeof(WINBIO_BSP_SCHEMA);
     *Memory = Allocate(Before + Size);
     if (!*Memory)
         return E_OUTOFMEMORY;
@@ -119,13 +191,7 @@ Enumerate(
         Unit->FirmwareVersion.MinorVersion = Sensor.MinorVersion;
     }
     else if (Operation == WINBIO_OPERATION_ENUM_DATABASES)
-    {
-        WINBIO_STORAGE_SCHEMA *Storage = (WINBIO_STORAGE_SCHEMA *)Place;
-
-        Storage->BiometricFactor = WINBIO_TYPE_FINGERPRINT;
-        Storage->DatabaseId = DatabaseId;
-        Storage->Attributes = WINBIO_DATABASE_TYPE_ONCHIP;
-    }
+        *Count = ReadDatabases((WINBIO_STORAGE_SCHEMA *)Place, Databases);
     else
     {
         WINBIO_BSP_SCHEMA *Provider = (WINBIO_BSP_SCHEMA *)Place;

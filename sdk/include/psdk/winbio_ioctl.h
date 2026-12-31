@@ -57,6 +57,13 @@ typedef struct _WINBIO_DIAGNOSTICS
     WINBIO_DATA VendorDiagnostics;
 } WINBIO_DIAGNOSTICS, *PWINBIO_DIAGNOSTICS;
 
+typedef struct _WINBIO_CALIBRATION_INFO
+{
+    ULONG PayloadSize;
+    HRESULT WinBioHresult;
+    WINBIO_DATA CalibrationData;
+} WINBIO_CALIBRATION_INFO, *PWINBIO_CALIBRATION_INFO;
+
 typedef struct _WINBIO_CAPTURE_PARAMETERS
 {
     ULONG PayloadSize;

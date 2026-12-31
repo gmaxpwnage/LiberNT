@@ -18,6 +18,7 @@ set(LNTCONFIG_PROFILE_PACKAGES
     qcomdwc3
     qcomflash
     qcomfp
+    qcomfpengine
     qcomsensor
     qcomtouch
     qcomwlan)

@@ -6,6 +6,7 @@ target_link_libraries(qcomfp fdtdrv)
 add_importlibs(qcomfp ntoskrnl hal cng)
 add_cd_file(TARGET qcomfp DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(qcomfp qcomfp.inf)
+add_subdirectory(engine)
 
 if(QCOM_FINGERPRINT_FIRMWARE_DIR)
     message(WARNING "QCOM_FINGERPRINT_FIRMWARE_DIR is set: images of this build hold files that belong to others. Never share them. Without it, fwimport.exe copies the files from the phone itself.")

@@ -26,3 +26,7 @@ In safe mode only the services allowed for it start.
 ## Source
 
 `ScmAutoStartServices`, `ScmStartDependencies` and `ScmWaitForDependency` in `base/system/services/database.c`, and the group list in `groupdb.c`.
+
+## More about services
+
+- [Fingerprint sensors](biometric-sensors.md)

@@ -8,8 +8,6 @@
 #include <windows.h>
 #include "core.h"
 
-#define SENSOR_LIST_LIMIT           32
-
 static
 VOID
 Finish(
@@ -29,12 +27,36 @@ DropEnroll(
 
     if (!Session)
         return;
-    if (Core->EnrollStarted)
-        (VOID)Core->Device->Discard(Core->Context);
+    (VOID)Core->Device->Discard(Core->Context);
     Core->Enroller = NULL;
-    Core->EnrollStarted = Core->EnrollReady = FALSE;
+    Core->EnrollReady = FALSE;
     if (Session->Operation == CoreEnroll && !Session->Done)
         Finish(Session, WINBIO_E_CANCELED);
+}
+
+static
+HRESULT
+Refresh(
+    _Inout_ PWBIO_CORE Core,
+    _In_ PWBIO_STORE Trusted)
+{
+    static WBIO_STORE Now;
+    HRESULT Status;
+
+    Status = Core->Device->List(Core->Context, &Now);
+    if (FAILED(Status))
+        return Status;
+    StoreTakeTrust(&Now, Trusted);
+    Core->Store = Now;
+    return S_OK;
+}
+
+HRESULT
+CoreLoad(
+    _Inout_ PWBIO_CORE Core,
+    _In_ PWBIO_STORE Trusted)
+{
+    return Refresh(Core, Trusted);
 }
 
 VOID
@@ -138,7 +160,7 @@ CoreNext(
     }
     for (Session = Core->Sessions; Session; Session = Session->Next)
     {
-        if (Focus != CoreManualFocus && Core->Locker && Core->Locker != Session)
+        if (Focus != CoreManualFocus && ((Core->Locker && Core->Locker != Session) || (Core->Enroller && Core->Enroller != Session)))
             continue;
         if (Session->Focus == Focus && Session->Operation != CoreNothing && !Session->Done && (!Best || Session->Order > Best->Order))
             Best = Session;
@@ -151,51 +173,39 @@ CorePrepare(
     _Inout_ PWBIO_CORE Core,
     _Inout_ PCORE_SESSION Session)
 {
-    HRESULT Status;
-
-    if (Session->Operation != CoreEnroll || !Core->EnrollChecked)
-        return WINBIO_PURPOSE_IDENTIFY;
-    if (!Core->EnrollStarted)
-    {
-        Status = Core->Device->Begin(Core->Context);
-        if (FAILED(Status))
-        {
-            Finish(Session, Status);
-            return 0;
-        }
-        Core->EnrollStarted = TRUE;
-    }
-    return WINBIO_PURPOSE_ENROLL;
+    if (Session->Operation == CoreEnroll)
+        return WINBIO_PURPOSE_ENROLL;
+    DropEnroll(Core);
+    return Session->Operation == CoreVerify ? WINBIO_PURPOSE_VERIFY : WINBIO_PURPOSE_IDENTIFY;
 }
 
-/* The first touch only makes sure that the finger does not belong to anybody yet */
+/* An engine that knows a match only by the account leaves the finger open */
 static
-VOID
-TouchEnroll(
-    _Inout_ PWBIO_CORE Core,
-    _Inout_ PCORE_SESSION Session,
+PWBIO_RECORD
+FindMatch(
+    _In_ PWBIO_CORE Core,
     _In_ const CORE_SAMPLE *Sample)
 {
-    PWBIO_RECORD Record;
+    PWBIO_RECORD Record, Found = NULL;
+    ULONG Index;
 
-    if (!Core->EnrollChecked)
+    if (Sample->Marked)
     {
-        Record = StoreFindTemplate(&Core->Store, Sample->Template);
-        if (Record && (!StoreSameOwner(&Record->Owner, &Session->Owner) || Record->Finger != Core->EnrollFinger))
-        {
-            Finish(Session, WINBIO_E_DUPLICATE_TEMPLATE);
-            DropEnroll(Core);
-            return;
-        }
-        Core->EnrollChecked = TRUE;
-        Finish(Session, WINBIO_I_MORE_DATA);
-        return;
+        Record = StoreFindMark(&Core->Store, &Sample->Owner, Sample->Mark);
+        return Record && (Sample->Finger == WINBIO_SUBTYPE_ANY || Sample->Finger == Record->Finger) ? Record : NULL;
     }
-    if (Sample->Remaining >= Core->EnrollTotal)
-        Core->EnrollTotal = Sample->Remaining + 1;
-    Core->EnrollPercent = (Core->EnrollTotal - Sample->Remaining) * 100 / Core->EnrollTotal;
-    Core->EnrollReady = Sample->Remaining == 0;
-    Finish(Session, Core->EnrollReady ? S_OK : WINBIO_I_MORE_DATA);
+    if (Sample->Finger != WINBIO_SUBTYPE_ANY)
+        return StoreFindFinger(&Core->Store, &Sample->Owner, Sample->Finger);
+    for (Index = 0; Index < Core->Store.Count; ++Index)
+    {
+        Record = &Core->Store.Records[Index];
+        if (!StoreSameOwner(&Record->Owner, &Sample->Owner))
+            continue;
+        if (Found)
+            return NULL;
+        Found = Record;
+    }
+    return Found;
 }
 
 VOID
@@ -212,6 +222,8 @@ CoreTouch(
     if (FAILED(Sample->Error))
     {
         Finish(Session, Sample->Error);
+        if (Session->Operation == CoreEnroll)
+            DropEnroll(Core);
         return;
     }
     if (Sample->Reject)
@@ -222,7 +234,9 @@ CoreTouch(
     }
     if (Session->Operation == CoreEnroll)
     {
-        TouchEnroll(Core, Session, Sample);
+        Core->EnrollPercent = Sample->Percent;
+        Core->EnrollReady = Sample->Complete;
+        Finish(Session, Core->EnrollReady ? S_OK : WINBIO_I_MORE_DATA);
         return;
     }
     if (Session->Operation == CoreLocate)
@@ -230,7 +244,7 @@ CoreTouch(
         Finish(Session, S_OK);
         return;
     }
-    Record = StoreFindTemplate(&Core->Store, Sample->Template);
+    Record = FindMatch(Core, Sample);
     if (Session->Operation == CoreVerify)
     {
         Result->Match = Record && StoreSameOwner(&Record->Owner, &Session->Claim) &&
@@ -300,63 +314,13 @@ IsFinger(
            (Finger >= WINBIO_FINGER_UNSPECIFIED_POS_01 && Finger <= WINBIO_FINGER_UNSPECIFIED_POS_10);
 }
 
-/* The sensor may give the number of a finger it lost to the next one, which then must not open the old account */
-static
-HRESULT
-ForgetLost(
-    _Inout_ PWBIO_CORE Core,
-    _In_reads_(Count) const ULONG *Templates,
-    _In_ ULONG Count)
-{
-    WBIO_STORE Before = Core->Store;
-    ULONG Record = 0, Index;
-
-    while (Record < Core->Store.Count)
-    {
-        for (Index = 0; Index < Count && Templates[Index] != Core->Store.Records[Record].Template; ++Index);
-        if (Index < Count)
-            ++Record;
-        else
-            StoreRemove(&Core->Store, &Core->Store.Records[Record]);
-    }
-    if (Core->Store.Count == Before.Count || SUCCEEDED(Core->Device->Save(Core->Context, &Core->Store)))
-        return S_OK;
-    Core->Store = Before;
-    return WINBIO_E_DATABASE_WRITE_ERROR;
-}
-
-/* Fingers that no account owns, left behind by a lost file or a crash, take up room and open nothing */
-static
-HRESULT
-CountRoom(
-    _Inout_ PWBIO_CORE Core,
-    _Out_ PULONG Used,
-    _Out_ PULONG Room)
-{
-    ULONG Templates[SENSOR_LIST_LIMIT], Count = 0, Index;
-    HRESULT Status;
-
-    *Used = *Room = 0;
-    Status = Core->Device->List(Core->Context, Templates, SENSOR_LIST_LIMIT, &Count, Room);
-    if (SUCCEEDED(Status))
-        Status = ForgetLost(Core, Templates, Count);
-    if (FAILED(Status))
-        return Status;
-    for (Index = 0; Index < Count; ++Index)
-    {
-        if (StoreFindTemplate(&Core->Store, Templates[Index]) || FAILED(Core->Device->Delete(Core->Context, Templates[Index])))
-            ++*Used;
-    }
-    return S_OK;
-}
-
 HRESULT
 CoreEnrollBegin(
     _Inout_ PWBIO_CORE Core,
     _In_ PCORE_SESSION Session,
     _In_ UCHAR Finger)
 {
-    ULONG Used, Room;
+    ULONG Count = 0, Index;
     HRESULT Status;
 
     if (!IsFinger(Finger))
@@ -367,16 +331,17 @@ CoreEnrollBegin(
         return WINBIO_E_LOCK_VIOLATION;
     if (Session->Operation != CoreNothing)
         return WINBIO_E_SESSION_BUSY;
-    Status = CountRoom(Core, &Used, &Room);
+    for (Index = 0; Index < Core->Store.Count; ++Index)
+        Count += StoreSameOwner(&Core->Store.Records[Index].Owner, &Session->Owner);
+    if (Core->Store.Count >= STORE_LIMIT || Count >= CORE_FINGER_LIMIT)
+        return WINBIO_E_DATABASE_FULL;
+    Status = Core->Device->Begin(Core->Context, &Session->Owner, Finger);
     if (FAILED(Status))
         return Status;
-    if (Used >= Room || Core->Store.Count >= STORE_LIMIT)
-        return WINBIO_E_DATABASE_FULL;
     Core->Enroller = Session;
     Core->EnrollFinger = Finger;
-    Core->EnrollChecked = !Used;
-    Core->EnrollStarted = Core->EnrollReady = FALSE;
-    Core->EnrollTotal = Core->EnrollPercent = 0;
+    Core->EnrollReady = FALSE;
+    Core->EnrollPercent = 0;
     return S_OK;
 }
 
@@ -386,41 +351,16 @@ CoreEnrollCommit(
     _In_ PCORE_SESSION Session,
     _Out_ PBOOLEAN New)
 {
-    WBIO_STORE Before = Core->Store;
-    PWBIO_RECORD Record;
-    ULONG Template = 0, Old = 0;
-    HRESULT Status;
+    HRESULT Status, Listed;
 
     *New = FALSE;
     if (Core->Enroller != Session || !Core->EnrollReady)
         return WINBIO_E_INVALID_OPERATION;
-    Status = Core->Device->Commit(Core->Context, &Template);
+    Status = Core->Device->Commit(Core->Context, &Session->Owner, Core->EnrollFinger, New);
     Core->Enroller = NULL;
-    Core->EnrollStarted = Core->EnrollReady = FALSE;
-    if (FAILED(Status))
-        return Status;
-    Record = StoreFindFinger(&Core->Store, &Session->Owner, Core->EnrollFinger);
-    if (Record)
-    {
-        Old = Record->Template;
-        StoreRemove(&Core->Store, Record);
-    }
-    Record = &Core->Store.Records[Core->Store.Count++];
-    Record->Template = Template;
-    Record->Finger = Core->EnrollFinger;
-    Record->Trusted = FALSE;
-    Record->Owner = Session->Owner;
-    Status = Core->Device->Save(Core->Context, &Core->Store);
-    if (FAILED(Status))
-    {
-        Core->Store = Before;
-        (VOID)Core->Device->Delete(Core->Context, Template);
-        return WINBIO_E_DATABASE_WRITE_ERROR;
-    }
-    if (Old)
-        (VOID)Core->Device->Delete(Core->Context, Old);
-    *New = !Old;
-    return S_OK;
+    Core->EnrollReady = FALSE;
+    Listed = Refresh(Core, &Core->Store);
+    return FAILED(Status) ? Status : Listed;
 }
 
 HRESULT
@@ -448,7 +388,7 @@ CoreEnumerate(
     _In_ PWBIO_CORE Core,
     _In_ PCORE_SESSION Session,
     _In_ const WBIO_OWNER *Owner,
-    _Out_writes_(STORE_LIMIT) PUCHAR Fingers,
+    _Out_writes_(CORE_FINGER_LIMIT) PUCHAR Fingers,
     _Out_ PULONG Count)
 {
     ULONG Index;
@@ -458,7 +398,7 @@ CoreEnumerate(
         return E_ACCESSDENIED;
     if (Core->Enroller)
         return WINBIO_E_ENROLLMENT_IN_PROGRESS;
-    for (Index = 0; Index < Core->Store.Count; ++Index)
+    for (Index = 0; Index < Core->Store.Count && *Count < CORE_FINGER_LIMIT; ++Index)
     {
         if (StoreSameOwner(&Core->Store.Records[Index].Owner, Owner))
             Fingers[(*Count)++] = Core->Store.Records[Index].Finger;
@@ -473,9 +413,7 @@ CoreDelete(
     _In_ const WBIO_OWNER *Owner,
     _In_ UCHAR Finger)
 {
-    WBIO_STORE Before = Core->Store;
-    PWBIO_RECORD Record;
-    ULONG Index;
+    HRESULT Status, Listed;
 
     if (Finger == WINBIO_SUBTYPE_NO_INFORMATION)
         return E_INVALIDARG;
@@ -485,21 +423,11 @@ CoreDelete(
         return WINBIO_E_ENROLLMENT_IN_PROGRESS;
     if (!StoreFindFinger(&Core->Store, Owner, WINBIO_SUBTYPE_ANY))
         return WINBIO_E_UNKNOWN_ID;
-    while ((Record = StoreFindFinger(&Core->Store, Owner, Finger)) != NULL)
-        StoreRemove(&Core->Store, Record);
-    if (Core->Store.Count == Before.Count)
+    if (!StoreFindFinger(&Core->Store, Owner, Finger))
         return WINBIO_E_DATABASE_NO_SUCH_RECORD;
-    if (FAILED(Core->Device->Save(Core->Context, &Core->Store)))
-    {
-        Core->Store = Before;
-        return WINBIO_E_DATABASE_WRITE_ERROR;
-    }
-    for (Index = 0; Index < Before.Count; ++Index)
-    {
-        if (!StoreFindTemplate(&Core->Store, Before.Records[Index].Template))
-            (VOID)Core->Device->Delete(Core->Context, Before.Records[Index].Template);
-    }
-    return S_OK;
+    Status = Core->Device->Delete(Core->Context, Owner, Finger);
+    Listed = Refresh(Core, &Core->Store);
+    return FAILED(Status) ? Status : Listed;
 }
 
 HRESULT
@@ -508,13 +436,14 @@ CoreSetTrust(
     _In_opt_ const WBIO_OWNER *Owner,
     _In_ BOOLEAN Trusted)
 {
-    WBIO_STORE Before = Core->Store;
+    static WBIO_STORE Before;
     BOOLEAN Found = !Owner;
     ULONG Index;
 
+    Before = Core->Store;
     for (Index = 0; Index < Core->Store.Count; ++Index)
     {
-        if (Owner && !StoreSameOwner(&Core->Store.Records[Index].Owner, Owner))
+        if ((Owner && !StoreSameOwner(&Core->Store.Records[Index].Owner, Owner)) || !Core->Store.Records[Index].Marked)
             continue;
         Core->Store.Records[Index].Trusted = Trusted;
         Found = TRUE;

@@ -7,7 +7,7 @@ Signature = "$Windows NT$"
 Class = Biometric
 ClassGUID = {53D29EF7-377C-4D14-864B-EB3A85769359}
 Provider = %LiberNT%
-DriverVer = 12/29/2026,1.0.0.0
+DriverVer = 12/31/2026,1.1.0.0
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -26,11 +26,30 @@ CopyFiles = QcomFp_CopyFiles
 qcomfp.sys
 
 [QcomFp_Inst.NT.HW]
-AddReg = QcomFp_Security
+AddReg = QcomFp_Security, QcomFp_Adapters, QcomFp_Database
 
 [QcomFp_Security]
 HKR,,Security,,"D:P(A;;GA;;;SY)(A;;GA;;;BA)"
 HKR,,Exclusive,0x10001,1
+
+[QcomFp_Adapters]
+HKR,"WinBio\Configurations",DefaultConfiguration,,"0"
+HKR,"WinBio\Configurations\0",SensorMode,0x10001,2
+HKR,"WinBio\Configurations\0",SystemSensor,0x10001,1
+HKR,"WinBio\Configurations\0",SensorAdapterBinary,,"WinBioSensorAdapter.dll"
+HKR,"WinBio\Configurations\0",EngineAdapterBinary,,"qcomfpengine.dll"
+HKR,"WinBio\Configurations\0",StorageAdapterBinary,,"WinBioStorageAdapter.dll"
+HKR,"WinBio\Configurations\0",DatabaseId,,"8A94E7B3-52CD-4D17-B608-1FE36A7C45D2"
+
+[QcomFp_Database]
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",BiometricType,0x10001,8
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",Attributes,0x10001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",Format,,"00000000-0000-0000-0000-000000000000"
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",InitialSize,0x10001,0x20
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",AutoCreate,0x10001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",AutoName,0x10001,1
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",FilePath,,""
+HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc\Databases\{8A94E7B3-52CD-4D17-B608-1FE36A7C45D2}",ConnectionString,,""
 
 [QcomFp_Inst.NT.Services]
 AddService = qcomfp,0x00000002,QcomFp_Service

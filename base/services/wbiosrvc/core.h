@@ -12,6 +12,7 @@
 
 #define CORE_FAILURE_LIMIT          5
 #define CORE_PROOF_MILLISECONDS     10000
+#define CORE_FINGER_LIMIT           16      /* of one account */
 
 typedef enum _CORE_OPERATION
 {
@@ -29,12 +30,17 @@ typedef enum _CORE_FOCUS
     CoreManualFocus     /* the sign-in screen: goes before every program */
 } CORE_FOCUS;
 
+/* What the sensor and its engine made of one touch */
 typedef struct _CORE_SAMPLE
 {
     HRESULT Error;
     ULONG Reject;
-    ULONG Template;
-    ULONG Remaining;
+    WBIO_OWNER Owner;       /* nobody if no finger matched */
+    UCHAR Finger;
+    BOOLEAN Marked;
+    UCHAR Mark[STORE_MARK_SIZE];
+    BOOLEAN Complete;       /* the finger can be added now */
+    ULONG Percent;
 } CORE_SAMPLE, *PCORE_SAMPLE;
 
 typedef struct _CORE_RESULT
@@ -65,11 +71,11 @@ typedef struct _CORE_SESSION
 /* None of these may run while the sensor waits for a finger */
 typedef struct _CORE_DEVICE
 {
-    HRESULT (*Begin)(_In_ PVOID Context);
-    HRESULT (*Commit)(_In_ PVOID Context, _Out_ PULONG Template);
+    HRESULT (*Begin)(_In_ PVOID Context, _In_ const WBIO_OWNER *Owner, _In_ UCHAR Finger);
+    HRESULT (*Commit)(_In_ PVOID Context, _In_ const WBIO_OWNER *Owner, _In_ UCHAR Finger, _Out_ PBOOLEAN New);
     HRESULT (*Discard)(_In_ PVOID Context);
-    HRESULT (*List)(_In_ PVOID Context, _Out_writes_(Limit) PULONG Templates, _In_ ULONG Limit, _Out_ PULONG Count, _Out_ PULONG Room);
-    HRESULT (*Delete)(_In_ PVOID Context, _In_ ULONG Template);
+    HRESULT (*List)(_In_ PVOID Context, _Out_ PWBIO_STORE Store);
+    HRESULT (*Delete)(_In_ PVOID Context, _In_ const WBIO_OWNER *Owner, _In_ UCHAR Finger);
     HRESULT (*Save)(_In_ PVOID Context, _In_ const WBIO_STORE *Store);
 } CORE_DEVICE, *PCORE_DEVICE;
 
@@ -84,12 +90,15 @@ typedef struct _WBIO_CORE
     PCORE_SESSION Locker;
     PCORE_SESSION Enroller;
     UCHAR EnrollFinger;
-    BOOLEAN EnrollChecked;
-    BOOLEAN EnrollStarted;
     BOOLEAN EnrollReady;
-    ULONG EnrollTotal;
     ULONG EnrollPercent;
 } WBIO_CORE, *PWBIO_CORE;
+
+/* Reads the fingers from the database of a sensor that was just opened */
+HRESULT
+CoreLoad(
+    _Inout_ PWBIO_CORE Core,
+    _In_ PWBIO_STORE Trusted);
 
 VOID
 CoreAddSession(
@@ -117,7 +126,7 @@ PCORE_SESSION
 CoreNext(
     _In_ PWBIO_CORE Core);
 
-/* The purpose of the capture for the session, or 0 if the session got an error instead */
+/* The purpose of the capture for the session */
 UCHAR
 CorePrepare(
     _Inout_ PWBIO_CORE Core,
@@ -163,7 +172,7 @@ CoreEnumerate(
     _In_ PWBIO_CORE Core,
     _In_ PCORE_SESSION Session,
     _In_ const WBIO_OWNER *Owner,
-    _Out_writes_(STORE_LIMIT) PUCHAR Fingers,
+    _Out_writes_(CORE_FINGER_LIMIT) PUCHAR Fingers,
     _Out_ PULONG Count);
 
 HRESULT

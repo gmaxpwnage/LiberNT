@@ -1,7 +1,7 @@
 /*
- * PROJECT:     LiberNT Drivers
+ * PROJECT:     LiberNT Qualcomm Fingerprint Driver
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Requests to a fingerprint sensor that matches and keeps the fingers itself
+ * PURPOSE:     Requests of the engine adapter to the driver, beyond the Windows biometric driver interface
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -9,6 +9,7 @@
 
 #define FINGER_LIMIT               5
 
+/* An enroll capture before BEGIN only looks for a finger that the sensor knows */
 /* BEGIN, then captures with an enroll purpose until Remaining is 0, then COMMIT or DISCARD */
 #define IOCTL_FINGER_BEGIN_ENROLL  BIO_CTL_CODE(0x801)
 #define IOCTL_FINGER_COMMIT_ENROLL BIO_CTL_CODE(0x802)

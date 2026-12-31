@@ -9,7 +9,7 @@
 #include "device.h"
 #include <winerror.h>
 #include <winbio_ioctl.h>
-#include <libernt/drivers/fingerprint.h>
+#include "fingerprint.h"
 #include <bcrypt.h>
 
 #define NDEBUG
@@ -136,7 +136,7 @@ QfpServeCapture(
     NTSTATUS Status;
 
     Device->CaptureGeneration = Device->Generation;
-    Sample.Enrolling = (Device->Purpose & ENROLL_PURPOSES) != 0;
+    Sample.Enrolling = Device->Enrolling;
     Status = QfpCapture(Sensor, QfpWait, &Sample.Result);
     if (Status == STATUS_CANCELLED)
         return;
@@ -412,13 +412,12 @@ QfpStartCapture(
         Result = WINBIO_E_DATA_COLLECTION_IN_PROGRESS;
     else if (Device->Failed)
         Result = HRESULT_FROM_NT(STATUS_IO_DEVICE_ERROR);
-    else if (!(Purpose & (ENROLL_PURPOSES | MATCH_PURPOSES)) || ((Purpose & ENROLL_PURPOSES) != 0) != Device->Enrolling)
+    else if (!(Purpose & (ENROLL_PURPOSES | MATCH_PURPOSES)) || (Device->Enrolling && !(Purpose & ENROLL_PURPOSES)))
         Result = HRESULT_FROM_NT(STATUS_INVALID_DEVICE_STATE);
     if (Result == S_OK)
     {
         /* A cancelled capture may still wait for a finger and must not take over this one */
         InterlockedIncrement(&Device->Generation);
-        Device->Purpose = Purpose;
         *Status = WdfRequestForwardToIoQueue(Request, Device->Captures);
         if (NT_SUCCESS(*Status))
             KeSetEvent(&Device->Wake, IO_NO_INCREMENT, FALSE);

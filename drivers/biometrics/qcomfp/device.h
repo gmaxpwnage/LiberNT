@@ -26,7 +26,6 @@ typedef struct _QFP_DEVICE
     volatile LONG Generation;
     LONG CaptureGeneration;
     volatile LONG Stopping;
-    UCHAR Purpose;
     BOOLEAN Ready;
     BOOLEAN Failed;
     BOOLEAN Listening;

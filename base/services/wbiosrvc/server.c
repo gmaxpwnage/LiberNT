@@ -141,10 +141,8 @@ FindAnyone(
     return NULL;
 }
 
-/* Lets programs see without the service whether an account has a finger */
-static
 VOID
-PublishAccounts(VOID)
+ServerPublishAccounts(VOID)
 {
     const DWORD Fingerprint = WINBIO_TYPE_FINGERPRINT;
     DWORD Index;
@@ -429,7 +427,7 @@ WbioEnrollCommit(
     if (SUCCEEDED(Status))
     {
         GiveOwner(&Client->Core.Owner, Owner);
-        PublishAccounts();
+        ServerPublishAccounts();
     }
     EngineUnlock(TRUE);
     *New = IsNew;
@@ -462,7 +460,7 @@ WbioEnumerate(
     HRESULT Status;
     ULONG Number = 0;
 
-    C_ASSERT(WBIO_MAX_FINGERS == STORE_LIMIT);
+    C_ASSERT(WBIO_MAX_FINGERS == CORE_FINGER_LIMIT);
     ZeroMemory(Fingers, WBIO_MAX_FINGERS);
     *Count = 0;
     if (!TakeOwner(Owner, &Account))
@@ -510,7 +508,7 @@ WbioDelete(
         }
     }
     if (SUCCEEDED(Status))
-        PublishAccounts();
+        ServerPublishAccounts();
     EngineUnlock(TRUE);
     return Status;
 }
@@ -737,9 +735,6 @@ ServerStart(VOID)
 {
     RPC_STATUS Error;
 
-    EngineLock(FALSE);
-    PublishAccounts();
-    EngineUnlock(FALSE);
     Error = RpcServerUseProtseqEpW(L"ncalrpc", RPC_C_PROTSEQ_MAX_REQS_DEFAULT, WBIO_ENDPOINT, NULL);
     if (Error != RPC_S_OK && Error != RPC_S_DUPLICATE_ENDPOINT)
         return Error;

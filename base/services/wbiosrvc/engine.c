@@ -6,81 +6,84 @@
  */
 
 #include "wbiosrvc.h"
+#include <bcrypt.h>
 
 WBIO_CORE Core;
 
 static SRWLOCK Lock = SRWLOCK_INIT;
 static CONDITION_VARIABLE Settled = CONDITION_VARIABLE_INIT;
 static HANDLE Changed, StopEvent, Thread;
-static HANDLE Device = INVALID_HANDLE_VALUE;
+static SENSOR_UNIT Unit;
 static WBIO_SENSOR Sensor;
-static BOOLEAN Capturing, Lost, Stopped;
+static BOOLEAN Opened, Capturing, Lost, Stopped;
 static ULONG QuietCount;
 
 static
 VOID
 CloseDevice(VOID)
 {
-    if (Device != INVALID_HANDLE_VALUE)
-        CloseHandle(Device);
-    Device = INVALID_HANDLE_VALUE;
-    Lost = FALSE;
+    if (Opened)
+        SensorClose(&Unit);
+    Opened = Lost = FALSE;
 }
 
 static
 BOOLEAN
 OpenDevice(VOID)
 {
+    static WBIO_STORE Trusted;
+
     if (Stopped)
         return FALSE;
     if (Lost)
         CloseDevice();
-    if (Device == INVALID_HANDLE_VALUE)
-        Device = SensorOpen(&Sensor);
-    return Device != INVALID_HANDLE_VALUE;
-}
-
-static
-HRESULT
-Control(
-    _In_ DWORD Code,
-    _In_reads_bytes_opt_(InputSize) PVOID Input,
-    _In_ DWORD InputSize,
-    _Out_writes_bytes_opt_(OutputSize) PVOID Output,
-    _In_ DWORD OutputSize)
-{
-    HRESULT Status;
-
-    if (!OpenDevice())
-        return WINBIO_E_SENSOR_UNAVAILABLE;
-    Status = SensorControl(Device, Code, Input, InputSize, Output, OutputSize);
-    if (Status == WINBIO_E_DEVICE_FAILURE)
-        Lost = TRUE;
-    return Status;
+    if (Opened)
+        return TRUE;
+    Opened = SensorOpen(&Unit, &Sensor);
+    if (!Opened)
+        return FALSE;
+    FilesLoad(&Trusted);
+    if (FAILED(CoreLoad(&Core, &Trusted)))
+    {
+        DPRINT1("wbiosrvc: the fingers of the sensor cannot be read\n");
+        CloseDevice();
+        return FALSE;
+    }
+    ServerPublishAccounts();
+    return TRUE;
 }
 
 static
 HRESULT
 DeviceBegin(
-    _In_ PVOID Context)
+    _In_ PVOID Context,
+    _In_ const WBIO_OWNER *Owner,
+    _In_ UCHAR Finger)
 {
     UNREFERENCED_PARAMETER(Context);
-    return Control(IOCTL_FINGER_BEGIN_ENROLL, NULL, 0, NULL, 0);
+    return OpenDevice() ? PipelineBeginEnroll(&Unit.Pipeline, Owner, Finger) : WINBIO_E_SENSOR_UNAVAILABLE;
 }
 
 static
 HRESULT
 DeviceCommit(
     _In_ PVOID Context,
-    _Out_ PULONG Template)
+    _In_ const WBIO_OWNER *Owner,
+    _In_ UCHAR Finger,
+    _Out_ PBOOLEAN New)
 {
-    FINGER_TEMPLATE New = { 0 };
-    HRESULT Status;
+    UCHAR Mark[STORE_MARK_SIZE];
 
     UNREFERENCED_PARAMETER(Context);
-    Status = Control(IOCTL_FINGER_COMMIT_ENROLL, NULL, 0, &New, sizeof(New));
-    *Template = New.Template;
-    return SUCCEEDED(Status) && !New.Template ? WINBIO_E_DEVICE_FAILURE : Status;
+    *New = FALSE;
+    if (!Opened || Lost)
+        return WINBIO_E_SENSOR_UNAVAILABLE;
+    if (BCryptGenRandom(NULL, Mark, sizeof(Mark), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0)
+    {
+        (VOID)PipelineDiscardEnroll(&Unit.Pipeline);
+        return E_FAIL;
+    }
+    return PipelineCommitEnroll(&Unit.Pipeline, Owner, Finger, Mark, New);
 }
 
 static
@@ -89,39 +92,28 @@ DeviceDiscard(
     _In_ PVOID Context)
 {
     UNREFERENCED_PARAMETER(Context);
-    return Control(IOCTL_FINGER_DISCARD_ENROLL, NULL, 0, NULL, 0);
+    return Opened && !Lost ? PipelineDiscardEnroll(&Unit.Pipeline) : S_OK;
 }
 
 static
 HRESULT
 DeviceList(
     _In_ PVOID Context,
-    _Out_writes_(Limit) PULONG Templates,
-    _In_ ULONG Limit,
-    _Out_ PULONG Count,
-    _Out_ PULONG Room)
+    _Out_ PWBIO_STORE Store)
 {
-    FINGER_TEMPLATES List = { 0 };
-    HRESULT Status;
-
     UNREFERENCED_PARAMETER(Context);
-    Status = Control(IOCTL_FINGER_LIST, NULL, 0, &List, sizeof(List));
-    *Count = min(min(List.Count, FINGER_LIMIT), Limit);
-    *Room = FINGER_LIMIT;
-    CopyMemory(Templates, List.Templates, *Count * sizeof(*Templates));
-    return Status;
+    return Opened && !Lost ? PipelineList(&Unit.Pipeline, Store) : WINBIO_E_SENSOR_UNAVAILABLE;
 }
 
 static
 HRESULT
 DeviceDelete(
     _In_ PVOID Context,
-    _In_ ULONG Template)
+    _In_ const WBIO_OWNER *Owner,
+    _In_ UCHAR Finger)
 {
-    FINGER_TEMPLATE Old = { Template };
-
     UNREFERENCED_PARAMETER(Context);
-    return Control(IOCTL_FINGER_DELETE, &Old, sizeof(Old), NULL, 0);
+    return OpenDevice() ? PipelineDelete(&Unit.Pipeline, Owner, Finger) : WINBIO_E_SENSOR_UNAVAILABLE;
 }
 
 static
@@ -159,39 +151,39 @@ StillWanted(
     return Wanted;
 }
 
+/* FALSE if the capture was cancelled */
 static
 BOOLEAN
 WaitForFinger(
+    _In_ const CORE_SESSION *Wanted,
     _In_ UCHAR Purpose,
-    _In_ ULONG Order,
-    _Out_ PCORE_SAMPLE Sample)
+    _Out_ PCORE_SAMPLE Sample,
+    _Out_ PBOOLEAN Failed)
 {
-    OVERLAPPED Overlapped = { 0 };
+    PWINBIO_PIPELINE Pipeline = &Unit.Pipeline;
+    LPOVERLAPPED Overlapped;
     HANDLE Events[3];
-    BOOLEAN Valid;
+    HRESULT Status;
     DWORD Result;
 
     ZeroMemory(Sample, sizeof(*Sample));
-    Sample->Error = WINBIO_E_DEVICE_FAILURE;
-    Overlapped.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
-    if (!Overlapped.hEvent)
-        return TRUE;
-    if (SensorBeginCapture(Device, Purpose, &Overlapped))
+    *Failed = FALSE;
+    Status = PipelineStartCapture(Pipeline, Purpose, &Overlapped);
+    if (FAILED(Status))
     {
-        CloseHandle(Overlapped.hEvent);
+        Sample->Error = Status;
+        *Failed = Status != WINBIO_E_DEVICE_BUSY;
         return TRUE;
     }
-    Events[0] = Overlapped.hEvent;
+    Events[0] = Overlapped->hEvent;
     Events[1] = StopEvent;
     Events[2] = Changed;
     do
         Result = WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE);
-    while (Result == WAIT_OBJECT_0 + 2 && StillWanted(Order));
+    while (Result == WAIT_OBJECT_0 + 2 && StillWanted(Wanted->Order));
     if (Result != WAIT_OBJECT_0)
-        CancelIoEx(Device, &Overlapped);
-    Valid = SensorEndCapture(Device, &Overlapped, Sample);
-    CloseHandle(Overlapped.hEvent);
-    return Valid;
+        (VOID)Pipeline->SensorInterface->Cancel(Pipeline);
+    return PipelineFinishCapture(Pipeline, Wanted->Operation, Purpose, &Wanted->Claim, Wanted->Finger, Sample, Failed);
 }
 
 static
@@ -201,13 +193,15 @@ EngineThread(
     _In_opt_ PVOID Context)
 {
     HANDLE Events[2] = { StopEvent, Changed };
+    CORE_SESSION Wanted;
     PCORE_SESSION Session;
     CORE_SAMPLE Sample;
+    BOOLEAN Valid, Failed;
     UCHAR Purpose;
-    BOOLEAN Valid;
-    ULONG Order;
 
     UNREFERENCED_PARAMETER(Context);
+    EngineLock(FALSE);
+    EngineUnlock(FALSE);
     while (WaitForSingleObject(StopEvent, 0) != WAIT_OBJECT_0)
     {
         AcquireSRWLockExclusive(&Lock);
@@ -218,23 +212,19 @@ EngineThread(
             WaitForMultipleObjects(ARRAYSIZE(Events), Events, FALSE, INFINITE);
             continue;
         }
-        Order = Session->Order;
         if (OpenDevice())
         {
             Purpose = CorePrepare(&Core, Session);
-            if (Purpose)
-            {
-                Capturing = TRUE;
-                ReleaseSRWLockExclusive(&Lock);
-                Valid = WaitForFinger(Purpose, Order, &Sample);
-                AcquireSRWLockExclusive(&Lock);
-                Capturing = FALSE;
-                if (Sample.Error == WINBIO_E_DEVICE_FAILURE && Valid)
-                    Lost = TRUE;
-                Session = CoreNext(&Core);
-                if (Valid && Session && Session->Order == Order)
-                    CoreTouch(&Core, Session, &Sample, GetTickCount64());
-            }
+            Wanted = *Session;
+            Capturing = TRUE;
+            ReleaseSRWLockExclusive(&Lock);
+            Valid = WaitForFinger(&Wanted, Purpose, &Sample, &Failed);
+            AcquireSRWLockExclusive(&Lock);
+            Capturing = FALSE;
+            Lost = Failed;
+            Session = CoreNext(&Core);
+            if (Valid && Session && Session->Order == Wanted.Order)
+                CoreTouch(&Core, Session, &Sample, GetTickCount64());
         }
         else
         {
@@ -253,12 +243,15 @@ EngineLock(
     _In_ BOOLEAN Quiet)
 {
     AcquireSRWLockExclusive(&Lock);
-    if (!Quiet)
-        return;
-    ++QuietCount;
-    SetEvent(Changed);
-    while (Capturing)
-        SleepConditionVariableSRW(&Settled, &Lock, INFINITE, 0);
+    if (Quiet)
+    {
+        ++QuietCount;
+        SetEvent(Changed);
+        while (Capturing)
+            SleepConditionVariableSRW(&Settled, &Lock, INFINITE, 0);
+    }
+    if (!Capturing)
+        (VOID)OpenDevice();
 }
 
 VOID
@@ -308,7 +301,6 @@ EngineStart(VOID)
     DWORD Error = ERROR_SUCCESS;
 
     Core.Device = &DeviceCalls;
-    FilesLoad(&Core.Store);
     Stopped = FALSE;
     Changed = CreateEventW(NULL, FALSE, FALSE, NULL);
     StopEvent = CreateEventW(NULL, TRUE, FALSE, NULL);

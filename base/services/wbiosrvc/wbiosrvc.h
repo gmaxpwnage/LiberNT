@@ -12,10 +12,9 @@
 #include <winsvc.h>
 #include <winioctl.h>
 #include <winbio_ioctl.h>
-#include <libernt/drivers/fingerprint.h>
 #include <rpc.h>
 #include <wbiosrvc_s.h>
-#include "core.h"
+#include "pipeline.h"
 
 #define NDEBUG
 #include <debug.h>
@@ -59,31 +58,25 @@ EngineGetSensor(
     _Out_ WBIO_SENSOR *Sensor);
 
 /* sensor.c */
-HANDLE
+#define SENSOR_ATTRIBUTES_LIMIT     0x10000
+#define SENSOR_INTERFACE_NEWEST     6
+#define ENGINE_INTERFACE_NEWEST     6
+#define STORAGE_INTERFACE_NEWEST    5
+
+typedef struct _SENSOR_UNIT
+{
+    WINBIO_PIPELINE Pipeline;
+    HMODULE Modules[3];
+} SENSOR_UNIT, *PSENSOR_UNIT;
+
+BOOLEAN
 SensorOpen(
+    _Out_ PSENSOR_UNIT Unit,
     _Out_ WBIO_SENSOR *Sensor);
 
-HRESULT
-SensorControl(
-    _In_ HANDLE Device,
-    _In_ DWORD Code,
-    _In_reads_bytes_opt_(InputSize) PVOID Input,
-    _In_ DWORD InputSize,
-    _Out_writes_bytes_opt_(OutputSize) PVOID Output,
-    _In_ DWORD OutputSize);
-
-DWORD
-SensorBeginCapture(
-    _In_ HANDLE Device,
-    _In_ UCHAR Purpose,
-    _Inout_ LPOVERLAPPED Overlapped);
-
-/* FALSE if the capture was cancelled */
-BOOLEAN
-SensorEndCapture(
-    _In_ HANDLE Device,
-    _Inout_ LPOVERLAPPED Overlapped,
-    _Out_ PCORE_SAMPLE Sample);
+VOID
+SensorClose(
+    _Inout_ PSENSOR_UNIT Unit);
 
 /* files.c */
 VOID
@@ -148,3 +141,7 @@ ServerStart(VOID);
 
 VOID
 ServerStop(VOID);
+
+/* Lets programs see without the service whether an account has a finger */
+VOID
+ServerPublishAccounts(VOID);

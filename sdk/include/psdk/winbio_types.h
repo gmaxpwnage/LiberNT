@@ -114,6 +114,27 @@ typedef ULONG WINBIO_SENSOR_MODE, *PWINBIO_SENSOR_MODE;
 #define WINBIO_SENSOR_NAVIGATION_MODE                    ((WINBIO_SENSOR_MODE)3)
 #define WINBIO_SENSOR_SLEEP_MODE                         ((WINBIO_SENSOR_MODE)4)
 
+typedef ULONG WINBIO_INDICATOR_STATUS, *PWINBIO_INDICATOR_STATUS;
+#define WINBIO_INDICATOR_ON                              ((WINBIO_INDICATOR_STATUS)1)
+#define WINBIO_INDICATOR_OFF                             ((WINBIO_INDICATOR_STATUS)2)
+
+typedef ULONG WINBIO_WAKE_REASON, *PWINBIO_WAKE_REASON;
+#define WINBIO_WAKE_REASON_UNKNOWN                       ((WINBIO_WAKE_REASON)0)
+#define WINBIO_WAKE_REASON_TOUCH                         ((WINBIO_WAKE_REASON)1)
+
+typedef ULONG WINBIO_ORIENTATION, *PWINBIO_ORIENTATION;
+#define WINBIO_ORIENTATION_UNSPECIFIED                   ((WINBIO_ORIENTATION)0)
+#define WINBIO_ORIENTATION_LANDSCAPE                     ((WINBIO_ORIENTATION)1)
+#define WINBIO_ORIENTATION_PORTRAIT                      ((WINBIO_ORIENTATION)2)
+#define WINBIO_ORIENTATION_ANY                           ((WINBIO_ORIENTATION)3)
+
+typedef USHORT WINBIO_SCP_VERSION;
+typedef USHORT WINBIO_SCP_FLAGS;
+#define WINBIO_SCP_VERSION_1                             1
+#define WINBIO_SCP_FLAG_RECONNECT                        ((WINBIO_SCP_FLAGS)0x0001)
+
+typedef ULONG64 WINBIO_PROTECTION_TICKET, *PWINBIO_PROTECTION_TICKET;
+
 typedef UCHAR WINBIO_BIOMETRIC_SUBTYPE, *PWINBIO_BIOMETRIC_SUBTYPE;
 #define WINBIO_SUBTYPE_NO_INFORMATION                    ((WINBIO_BIOMETRIC_SUBTYPE)0x00)
 #define WINBIO_SUBTYPE_ANY                               ((WINBIO_BIOMETRIC_SUBTYPE)0xFF)
@@ -376,7 +397,168 @@ typedef struct _WINBIO_EXTENDED_ENROLLMENT_STATUS
         } Voice;
     } Specific;
 } WINBIO_EXTENDED_ENROLLMENT_STATUS, *PWINBIO_EXTENDED_ENROLLMENT_STATUS;
+
+typedef struct _WINBIO_EXTENDED_SENSOR_INFO
+{
+    WINBIO_CAPABILITIES GenericSensorCapabilities;
+    WINBIO_BIOMETRIC_TYPE Factor;
+    union
+    {
+        ULONG32 Null;
+        struct
+        {
+            RECT FrameSize;
+            POINT FrameOffset;
+            WINBIO_ORIENTATION MandatoryOrientation;
+            struct
+            {
+                WCHAR ColorSensorId[260];
+                WCHAR InfraredSensorId[260];
+                UINT32 InfraredSensorRotationAngle;
+            } HardwareInfo;
+        } FacialFeatures;
+        struct
+        {
+            ULONG32 Reserved;
+        } Fingerprint;
+        struct
+        {
+            RECT FrameSize;
+            POINT FrameOffset;
+            WINBIO_ORIENTATION MandatoryOrientation;
+        } Iris;
+        struct
+        {
+            ULONG32 Reserved;
+        } Voice;
+    } Specific;
+} WINBIO_EXTENDED_SENSOR_INFO, *PWINBIO_EXTENDED_SENSOR_INFO;
+
+typedef struct _WINBIO_PRESENCE
+{
+    WINBIO_BIOMETRIC_TYPE Factor;
+    WINBIO_BIOMETRIC_SUBTYPE SubFactor;
+    HRESULT Status;
+    WINBIO_REJECT_DETAIL RejectDetail;
+    WINBIO_IDENTITY Identity;
+    ULONGLONG TrackingId;
+    WINBIO_PROTECTION_TICKET Ticket;
+    union
+    {
+        ULONG32 Null;
+        struct
+        {
+            RECT BoundingBox;
+            LONG Distance;
+            struct
+            {
+                WINBIO_UUID AdapterId;
+                ULONG Data[WINBIO_OPAQUE_ENGINE_DATA_ITEM_COUNT];
+            } OpaqueEngineData;
+        } FacialFeatures;
+        struct
+        {
+            RECT EyeBoundingBox_1;
+            RECT EyeBoundingBox_2;
+            POINT PupilCenter_1;
+            POINT PupilCenter_2;
+            LONG Distance;
+        } Iris;
+    } Properties;
+    struct
+    {
+        ULONG Size;
+        UCHAR Data[32];
+    } Authorization;
+} WINBIO_PRESENCE, *PWINBIO_PRESENCE;
 #endif
+
+typedef struct _WINBIO_EXTENDED_ENGINE_INFO
+{
+    WINBIO_CAPABILITIES GenericEngineCapabilities;
+    WINBIO_BIOMETRIC_TYPE Factor;
+    union
+    {
+        ULONG32 Null;
+        struct
+        {
+            WINBIO_CAPABILITIES Capabilities;
+            struct
+            {
+                ULONG32 Null;
+            } EnrollmentRequirements;
+        } FacialFeatures, Iris, Voice;
+        struct
+        {
+            WINBIO_CAPABILITIES Capabilities;
+            struct
+            {
+                ULONG GeneralSamples;
+                ULONG Center;
+                ULONG TopEdge;
+                ULONG BottomEdge;
+                ULONG LeftEdge;
+                ULONG RightEdge;
+            } EnrollmentRequirements;
+        } Fingerprint;
+    } Specific;
+} WINBIO_EXTENDED_ENGINE_INFO, *PWINBIO_EXTENDED_ENGINE_INFO;
+
+typedef struct _WINBIO_EXTENDED_STORAGE_INFO
+{
+    WINBIO_CAPABILITIES GenericStorageCapabilities;
+    WINBIO_BIOMETRIC_TYPE Factor;
+    union
+    {
+        ULONG32 Null;
+        struct
+        {
+            WINBIO_CAPABILITIES Capabilities;
+        } FacialFeatures, Fingerprint, Iris, Voice;
+    } Specific;
+} WINBIO_EXTENDED_STORAGE_INFO, *PWINBIO_EXTENDED_STORAGE_INFO;
+
+typedef struct _WINBIO_EXTENDED_ENROLLMENT_PARAMETERS
+{
+    SIZE_T Size;
+    WINBIO_BIOMETRIC_SUBTYPE SubFactor;
+} WINBIO_EXTENDED_ENROLLMENT_PARAMETERS, *PWINBIO_EXTENDED_ENROLLMENT_PARAMETERS;
+
+typedef struct _WINBIO_EXTENDED_UNIT_STATUS
+{
+    WINBIO_SENSOR_STATUS Availability;
+    ULONG ReasonCode;
+} WINBIO_EXTENDED_UNIT_STATUS, *PWINBIO_EXTENDED_UNIT_STATUS;
+
+typedef enum _WINBIO_ANTI_SPOOF_POLICY_ACTION
+{
+    WINBIO_ANTI_SPOOF_DISABLE = 0,
+    WINBIO_ANTI_SPOOF_ENABLE = 1,
+    WINBIO_ANTI_SPOOF_REMOVE = 2
+} WINBIO_ANTI_SPOOF_POLICY_ACTION, *PWINBIO_ANTI_SPOOF_POLICY_ACTION;
+
+typedef struct _WINBIO_ACCOUNT_POLICY
+{
+    WINBIO_IDENTITY Identity;
+    WINBIO_ANTI_SPOOF_POLICY_ACTION AntiSpoofBehavior;
+} WINBIO_ACCOUNT_POLICY, *PWINBIO_ACCOUNT_POLICY;
+
+typedef struct _WINBIO_SECURE_CONNECTION_PARAMS
+{
+    ULONG PayloadSize;
+    WINBIO_SCP_VERSION Version;
+    WINBIO_SCP_FLAGS Flags;
+} WINBIO_SECURE_CONNECTION_PARAMS, *PWINBIO_SECURE_CONNECTION_PARAMS;
+
+typedef struct _WINBIO_SECURE_CONNECTION_DATA
+{
+    ULONG Size;
+    WINBIO_SCP_VERSION Version;
+    WINBIO_SCP_FLAGS Flags;
+    ULONG ModelCertificateSize;
+    ULONG IntermediateCA1Size;
+    ULONG IntermediateCA2Size;
+} WINBIO_SECURE_CONNECTION_DATA, *PWINBIO_SECURE_CONNECTION_DATA;
 
 typedef ULONG WINBIO_FRAMEWORK_CHANGE_TYPE, *PWINBIO_FRAMEWORK_CHANGE_TYPE;
 #define WINBIO_FRAMEWORK_CHANGE_UNIT                     ((WINBIO_FRAMEWORK_CHANGE_TYPE)0x00000001)

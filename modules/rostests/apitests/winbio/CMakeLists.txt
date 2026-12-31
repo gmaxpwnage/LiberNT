@@ -1,5 +1,6 @@
 
 list(APPEND SOURCE
+    Adapters.c
     Session.c
     testlist.c)
 

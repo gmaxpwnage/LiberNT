@@ -1,7 +1,7 @@
 /*
  * PROJECT:     LiberNT Windows Biometric Service
  * LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
- * PURPOSE:     Which finger on the sensor belongs to which account
+ * PURPOSE:     Fingers of the accounts, and which of them may sign in
  * COPYRIGHT:   Copyright 2026 LiberNT
  */
 
@@ -9,10 +9,11 @@
 #include "store.h"
 
 #define STORE_MAGIC                 0x42574E4C
-#define STORE_VERSION               1
+#define STORE_VERSION               2
 #define HEADER_SIZE                 16
-#define RECORD_SIZE                 80
-#define SID_OFFSET                  12
+#define RECORD_SIZE                 108
+#define MARK_OFFSET                 8
+#define SID_OFFSET                  (MARK_OFFSET + STORE_MARK_SIZE)
 #define SID_MINIMUM                 8
 
 static
@@ -72,15 +73,15 @@ StoreParse(
     {
         PWBIO_RECORD Record = &Store->Records[Index];
 
-        Record->Template = GetNumber(Place);
-        Record->Finger = Place[4];
-        Record->Trusted = Place[5] == 1;
-        Record->Owner.Size = GetNumber(Place + 8);
-        if (!Record->Template || Record->Owner.Size < SID_MINIMUM || Record->Owner.Size > STORE_SID_SIZE)
+        Record->Finger = Place[0];
+        Record->Trusted = Record->Marked = TRUE;
+        Record->Owner.Size = GetNumber(Place + 4);
+        if (Record->Owner.Size < SID_MINIMUM || Record->Owner.Size > STORE_SID_SIZE)
         {
             ZeroMemory(Store, sizeof(*Store));
             return FALSE;
         }
+        CopyMemory(Record->Mark, Place + MARK_OFFSET, STORE_MARK_SIZE);
         CopyMemory(Record->Owner.Sid, Place + SID_OFFSET, Record->Owner.Size);
     }
     Store->Count = Count;
@@ -93,24 +94,27 @@ StoreFormat(
     _Out_writes_bytes_(STORE_FILE_LIMIT) PUCHAR File)
 {
     PUCHAR Place = File + HEADER_SIZE;
-    ULONG Index;
+    ULONG Count = 0, Index;
 
     ZeroMemory(File, STORE_FILE_LIMIT);
-    for (Index = 0; Index < Store->Count; ++Index, Place += RECORD_SIZE)
+    for (Index = 0; Index < Store->Count; ++Index)
     {
         const WBIO_RECORD *Record = &Store->Records[Index];
 
-        PutNumber(Place, Record->Template);
-        Place[4] = Record->Finger;
-        Place[5] = Record->Trusted ? 1 : 0;
-        PutNumber(Place + 8, Record->Owner.Size);
+        if (!Record->Trusted || !Record->Marked)
+            continue;
+        Place[0] = Record->Finger;
+        PutNumber(Place + 4, Record->Owner.Size);
+        CopyMemory(Place + MARK_OFFSET, Record->Mark, STORE_MARK_SIZE);
         CopyMemory(Place + SID_OFFSET, Record->Owner.Sid, Record->Owner.Size);
+        Place += RECORD_SIZE;
+        ++Count;
     }
     PutNumber(File, STORE_MAGIC);
     PutNumber(File + 4, STORE_VERSION);
-    PutNumber(File + 8, Store->Count);
-    PutNumber(File + 12, Checksum(File + HEADER_SIZE, Store->Count * RECORD_SIZE));
-    return HEADER_SIZE + Store->Count * RECORD_SIZE;
+    PutNumber(File + 8, Count);
+    PutNumber(File + 12, Checksum(File + HEADER_SIZE, Count * RECORD_SIZE));
+    return HEADER_SIZE + Count * RECORD_SIZE;
 }
 
 BOOLEAN
@@ -122,15 +126,17 @@ StoreSameOwner(
 }
 
 PWBIO_RECORD
-StoreFindTemplate(
+StoreFindMark(
     _In_ PWBIO_STORE Store,
-    _In_ ULONG Template)
+    _In_ const WBIO_OWNER *Owner,
+    _In_reads_bytes_(STORE_MARK_SIZE) const UCHAR *Mark)
 {
     ULONG Index;
 
-    for (Index = 0; Template && Index < Store->Count; ++Index)
+    for (Index = 0; Index < Store->Count; ++Index)
     {
-        if (Store->Records[Index].Template == Template)
+        if (Store->Records[Index].Marked && StoreSameOwner(&Store->Records[Index].Owner, Owner) &&
+            !memcmp(Store->Records[Index].Mark, Mark, STORE_MARK_SIZE))
             return &Store->Records[Index];
     }
     return NULL;
@@ -153,13 +159,17 @@ StoreFindFinger(
 }
 
 VOID
-StoreRemove(
+StoreTakeTrust(
     _Inout_ PWBIO_STORE Store,
-    _In_ PWBIO_RECORD Record)
+    _In_ PWBIO_STORE From)
 {
-    ULONG Index = (ULONG)(Record - Store->Records);
+    PWBIO_RECORD Record, Known;
+    ULONG Index;
 
-    --Store->Count;
-    MoveMemory(Record, Record + 1, (Store->Count - Index) * sizeof(*Record));
-    ZeroMemory(&Store->Records[Store->Count], sizeof(*Record));
+    for (Index = 0; Index < Store->Count; ++Index)
+    {
+        Record = &Store->Records[Index];
+        Known = Record->Marked ? StoreFindMark(From, &Record->Owner, Record->Mark) : NULL;
+        Record->Trusted = Known && Known->Trusted && Known->Finger == Record->Finger;
+    }
 }

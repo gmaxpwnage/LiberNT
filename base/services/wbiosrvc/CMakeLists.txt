@@ -12,6 +12,7 @@ add_library(wbiosrvc MODULE
     engine.c
     files.c
     keys.c
+    pipeline.c
     sensor.c
     server.c
     store.c
@@ -21,5 +22,5 @@ add_library(wbiosrvc MODULE
     ${CMAKE_CURRENT_BINARY_DIR}/wbiosrvc.def)
 set_module_type(wbiosrvc win32dll UNICODE)
 target_link_libraries(wbiosrvc ${PSEH_LIB})
-add_importlibs(wbiosrvc advapi32 bcrypt cfgmgr32 rpcrt4 msvcrt kernel32 ntdll)
+add_importlibs(wbiosrvc advapi32 bcrypt cfgmgr32 user32 rpcrt4 msvcrt kernel32 ntdll)
 add_cd_file(TARGET wbiosrvc DESTINATION libernt/system32 FOR all)
