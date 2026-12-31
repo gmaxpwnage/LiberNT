@@ -18,12 +18,15 @@ add_registry_inf(
     hivebcd.inf)
 
 if(ARCH STREQUAL "arm64")
-    add_registry_inf(hivesys_arm64.inf hivesys_phone.inf)
+    add_registry_inf(hivesys_arm64.inf)
     if(RPI3_SUPPORT OR RPI4_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT)
         add_registry_inf(hivesys_cyw43455.inf)
     endif()
     if(APPLE_SILICON_SUPPORT)
         add_registry_inf(hivesys_apple.inf)
+    endif()
+    if(PIXEL3A_SUPPORT)
+        add_registry_inf(hivesys_pixel3a.inf)
     endif()
     if(RPI3_SUPPORT)
         add_registry_inf(hivesys_rpi3.inf)
@@ -156,9 +159,11 @@ add_livecd_shortcut("LiberNT Explorer"
     "shell:windows\\explorer.exe" ICON_INDEX 1
     WORKDIR "${envvar_homedrive}${envvar_homepath}"
     DESTINATION "${dir_startmenu_programs}" "${dir_quicklaunch}")
-add_livecd_shortcut("Phone"
-    "shell:system\\phone.exe" ICON_INDEX 0
-    DESTINATION "${dir_startmenu_programs}")
+if((ARCH STREQUAL "arm64") AND PIXEL3A_SUPPORT)
+    add_livecd_shortcut("Phone"
+        "shell:system\\phone.exe" ICON_INDEX 0
+        DESTINATION "${dir_startmenu_programs}")
+endif()
 add_livecd_shortcut("Camera"
     "shell:system\\camera.exe" ICON_INDEX 0
     DESTINATION "${dir_startmenu_programs}")

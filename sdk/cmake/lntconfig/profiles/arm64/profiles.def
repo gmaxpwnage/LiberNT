@@ -7,6 +7,7 @@ config PROFILE_ARM64
     value profile_raspberry4 "Raspberry Pi 4"
     value profile_nintendo_switch "Nintendo Switch (minimal)"
     value profile_macbook_m3 "MacBook (Apple M3)"
+    value profile_pixel3a "Google Pixel 3a"
     default generic
     depends ARCH=arm64
     help
@@ -34,3 +35,8 @@ config PROFILE_ARM64
       MacBook (Apple M3) adds the Apple silicon drivers: RTKit coprocessors,
       PCIe, Type-C USB, keyboard and trackpad, SMC, battery, display, GPU,
       audio, camera, BCM43xx PCIe Wi-Fi and Bluetooth.
+
+      Google Pixel 3a adds the Snapdragon 670 drivers: display, GPU, touch,
+      buttons, sensors, fingerprint sensor, cameras, USB, battery, audio,
+      Wi-Fi, Bluetooth and cellular with the Phone app. The first start
+      copies the firmware from the Android partitions of the phone.

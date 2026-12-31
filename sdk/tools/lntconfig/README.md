@@ -141,7 +141,8 @@ profiles/
   i386/{profiles.def,generic.cmake}
   arm/{profiles.def,generic.cmake,profile_raspberry2.cmake,profile_raspberry3.cmake}
   arm64/{profiles.def,generic.cmake,profile_raspberry.cmake,profile_raspberry4.cmake,
-         profile_nintendo_switch.cmake,profile_macbook_m3.cmake}
+         profile_nintendo_switch.cmake,profile_macbook_m3.cmake,
+         profile_pixel3a.cmake}
 ```
 
 Each `<variant>.cmake` declares `LNTCONFIG_PROFILE_PACKAGES`, a list of CMake
@@ -164,13 +165,15 @@ driver. The Pi 4 firmware publishes its GPU under the Pi 3's ACPI ID, so the Pi
 3 and Pi 4 display drivers live in separate profiles. `profile_nintendo_switch`
 builds the Tegra drivers and
 the Switch SD card, and `profile_macbook_m3`, displayed as **MacBook (Apple
-M3)**, builds the Apple silicon drivers. The CYW43xx Wi-Fi driver serves both
+M3)**, builds the Apple silicon drivers. `profile_pixel3a`, displayed as
+**Google Pixel 3a**, builds the Snapdragon 670 drivers, the Phone app and the
+firmware import. The CYW43xx Wi-Fi driver serves both
 the Raspberry Pi and Apple silicon profiles. AMD64 has only the `generic`
 profile; saved `lattepandamu` selections migrate to it.
 On AMD64 and with the Raspberry Pi profile, enabling HTTP boot from the
 `Boot options` menu adds HTTP boot to the boot manager's startup options and
-packages the external UEFI network stack. Generic builds keep the Raspberry Pi, Tegra and Apple
-silicon drivers and hardware bindings disabled.
+packages the external UEFI network stack. Generic builds keep the Raspberry Pi, Tegra, Apple
+silicon and Pixel 3a drivers and hardware bindings disabled.
 
 Profile-owned config values are enforced when the profile is applied, so an
 existing tree can switch profiles without retaining stale values from the old
