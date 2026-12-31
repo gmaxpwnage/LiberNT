@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include <libernt/debug.h>
+#include <libernt/dwmframe.h>
 #include <libernt/drivers/cellradio.h>
 
 extern "C"
@@ -111,6 +112,8 @@ class PhoneWindow : public FrameWindow
 {
 protected:
     int CaptionHeight() const override { return ClientCaption() ? m_Theme.Scale(32) : 0; }
+    int GlassWidth() const override;
+    int GlassTop() const override;
     void OnCreate() override;
     void OnLayout(const RECT &Client) override;
     void OnPaint(Canvas &Surface, const RECT &Client) override;
@@ -120,6 +123,15 @@ protected:
 public:
     int TitleHeight() const { return CaptionHeight(); }
     void SetScale(UINT Dpi) { m_Theme.SetDpi(Dpi); }
+    void ExtendGlass() { UpdateGlassExtent(); }
+    BOOL OnGlass() const { return ClientCaption() && GetPropW(m_hwnd, DWM_PROP_FRAME_ALPHA); }
+    BOOL FieldOnGlass() const;
+    int PaneRadius() const;
+    COLORREF GlassBack() const { return OnGlass() ? SHELLFRAME_TRANSPARENT : m_Theme.Colors().Window; }
+    COLORREF PaneBack() const { return m_Theme.HasThemePalette() ? m_Theme.Colors().Content : m_Theme.Colors().Window; }
+    COLORREF GlassInk(BOOL Secondary) const;
+    void GlassWrite(Canvas &Surface, PCWSTR Words, const RECT &Area, TextStyle Style, COLORREF Ink, UINT Format) const;
+    void GlassLight(Canvas &Surface, const RECT &Area, BOOL Strong) const;
 };
 
 static HINSTANCE Instance;
@@ -174,6 +186,75 @@ static WCHAR TonesShown[TONE_COUNT + 1];
 static WCHAR TonesWaiting[TONE_COUNT + 1];
 
 #define CONTROL(Id) Controls[(Id) - ID_FIRST]
+
+/* The list is on the glass and the rest on a panel, like in Settings */
+int
+PhoneWindow::GlassWidth() const
+{
+    RECT Client;
+
+    if (!IsRectEmpty(&Places.Pane))
+        return Places.Pane.left ? Places.Pane.left + PaneRadius() : 0;
+    GetClientRect(m_hwnd, &Client);
+    return Client.right;
+}
+
+int
+PhoneWindow::GlassTop() const
+{
+    return IsRectEmpty(&Places.Pane) ? CaptionHeight() : Places.Pane.top + PaneRadius();
+}
+
+int
+PhoneWindow::PaneRadius() const
+{
+    return Places.Wide ? m_Theme.PaneRadius() : 0;
+}
+
+BOOL
+PhoneWindow::FieldOnGlass() const
+{
+    return m_Theme.Colors().InputGlassFillOpacity && m_Theme.Colors().InputGlassStrokeOpacity && OnGlass();
+}
+
+COLORREF
+PhoneWindow::GlassInk(
+    BOOL Secondary) const
+{
+    if (OnGlass())
+        return Glass(Secondary ? GlassTone::TextSecondary : GlassTone::Text);
+    return Secondary ? m_Theme.Colors().TextSecondary : m_Theme.Colors().Text;
+}
+
+void
+PhoneWindow::GlassWrite(
+    Canvas &Surface,
+    PCWSTR Words,
+    const RECT &Area,
+    TextStyle Style,
+    COLORREF Ink,
+    UINT Format) const
+{
+    if (OnGlass())
+        Surface.GlassText(Words, Area, GlassFont(Style), Ink, Format);
+    else
+        Surface.Text(Words, Area, m_Theme.Font(Style), Ink, Format);
+}
+
+/* Behind what the mouse is on or what is chosen */
+void
+PhoneWindow::GlassLight(
+    Canvas &Surface,
+    const RECT &Area,
+    BOOL Strong) const
+{
+    BOOL Dark = m_Theme.IsDark();
+
+    if (OnGlass())
+        Surface.GlassFill(Area, m_Theme.ScaleF(4.0f), Dark ? RGB(255, 255, 255) : RGB(0, 0, 0), Strong ? (Dark ? 0x17 : 0x0F) : (Dark ? 0x11 : 0x0B));
+    else
+        Surface.FillRound(Area, m_Theme.ScaleF(4.0f), Strong ? m_Theme.Colors().Selected : m_Theme.Colors().SubtleHover);
+}
 
 static
 VOID
@@ -1164,7 +1245,7 @@ PaintRow(
 
     InflateRect(&Box, 0, -S(2));
     if (Open || (int)Row == ListView.Hot)
-        Surface.FillRound(Box, (float)S(4), Open ? c.Selected : c.SubtleHover);
+        Frame.GlassLight(Surface, Box, Open);
     if (Open)
     {
         SetRect(&Mark, Box.left, Box.top + S(18), Box.left + S(3), Box.bottom - S(18));
@@ -1175,11 +1256,11 @@ PaintRow(
 
     FormatTime(&Entry.Time, FALSE, When);
     Size = Surface.MeasureText(When, Style.Font(TextStyle::Caption));
-    SetRect(&Mark, Box.right - S(10) - Size.cx, Box.top + S(6), Box.right - S(10), Box.top + S(28));
-    Surface.Text(When, Mark, Style.Font(TextStyle::Caption), c.TextSecondary, DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
-    SetRect(&Mark, Box.left + S(12), Box.top + S(6), Mark.left - S(8), Box.top + S(28));
-    Surface.Text(Entry.Number[0] ? Entry.Number : Text(IDS_UNKNOWN_NUMBER), Mark, Style.Font(Unread ? TextStyle::BodyStrong : TextStyle::Body),
-                 Entry.Kind == HistoryMissed ? MissedColor() : c.Text, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    SetRect(&Mark, Box.right - S(PHONE_TEXT_INSET) - Size.cx, Box.top + S(6), Box.right - S(PHONE_TEXT_INSET), Box.top + S(28));
+    Frame.GlassWrite(Surface, When, Mark, TextStyle::Caption, Frame.GlassInk(TRUE), DT_SINGLELINE | DT_VCENTER | DT_RIGHT);
+    SetRect(&Mark, Box.left + S(PHONE_TEXT_INSET), Box.top + S(6), Mark.left - S(8), Box.top + S(28));
+    Frame.GlassWrite(Surface, Entry.Number[0] ? Entry.Number : Text(IDS_UNKNOWN_NUMBER), Mark, Unread ? TextStyle::BodyStrong : TextStyle::Body,
+                     Entry.Kind == HistoryMissed ? MissedColor() : Frame.GlassInk(FALSE), DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
 
     if (Entry.Kind == HistoryMissed)
         wcscpy(Line, Text(IDS_KIND_MISSED));
@@ -1203,11 +1284,11 @@ PaintRow(
         else
             wcscpy(Line, Start);
     }
-    SetRect(&Mark, Box.left + S(12), Box.top + S(28), Box.right - S(28), Box.bottom - S(6));
-    Surface.Text(Line, Mark, Style.Font(TextStyle::Caption), Unread ? c.Text : c.TextSecondary, DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    SetRect(&Mark, Box.left + S(PHONE_TEXT_INSET), Box.top + S(28), Box.right - S(PHONE_TEXT_INSET + (Unread ? 16 : 0)), Box.bottom - S(6));
+    Frame.GlassWrite(Surface, Line, Mark, TextStyle::Caption, Frame.GlassInk(!Unread), DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
     if (Unread)
     {
-        SetRect(&Mark, Box.right - S(18), Box.top + S(35), Box.right - S(10), Box.top + S(43));
+        SetRect(&Mark, Box.right - S(PHONE_TEXT_INSET + 8), Box.top + S(35), Box.right - S(PHONE_TEXT_INSET), Box.top + S(43));
         Surface.FillEllipse(Mark, c.Accent);
     }
 }
@@ -1253,26 +1334,36 @@ VOID
 PaintView(
     _In_ const SCROLL_VIEW *View)
 {
-    const Palette &c = Colors();
+    COLORREF Back = View == &ListView ? Frame.GlassBack() : Frame.PaneBack();
     WCHAR Search[4];
     PAINTSTRUCT Paint;
-    RECT Client, Area;
+    RECT Client, Area, Rest;
     HDC Context;
     ULONG Index;
     int Length;
 
     Context = BeginPaint(View->Window, &Paint);
     GetClientRect(View->Window, &Client);
+    SetRect(&Rest, 0, 0, Client.right - S(8), Client.bottom);
+    /* Every row has its own surface, as one takes only a few texts on glass. A surface starts at 0, 0 wherever it is. */
+    for (Index = 0; View == &ListView && Index < ListCount; ++Index)
     {
-        Canvas Surface(Context, Client);
+        SetRect(&Area, 0, (int)Index * S(ROW_HEIGHT) - View->Position, Rest.right, ((int)Index + 1) * S(ROW_HEIGHT) - View->Position);
+        if (Area.bottom <= 0 || Area.top >= Client.bottom)
+            continue;
+        Canvas Surface(Context, Area);
 
-        Surface.Fill(Client, c.Window);
-        for (Index = 0; View == &ListView && Index < ListCount; ++Index)
-        {
-            SetRect(&Area, 0, (int)Index * S(ROW_HEIGHT) - View->Position, Client.right - S(8), ((int)Index + 1) * S(ROW_HEIGHT) - View->Position);
-            if (Area.bottom > 0 && Area.top < Client.bottom)
-                PaintRow(Surface, Index, Area);
-        }
+        Rest.top = Area.bottom;
+        OffsetRect(&Area, 0, -Area.top);
+        Surface.Fill(Area, Back);
+        PaintRow(Surface, Index, Area);
+    }
+    if (Rest.top < Rest.bottom)
+    {
+        Canvas Surface(Context, Rest);
+
+        SetRect(&Area, 0, 0, Rest.right, Rest.bottom - Rest.top);
+        Surface.Fill(Area, Back);
         for (Index = 0; View == &ThreadView && Index < ThreadCount; ++Index)
         {
             if (Thread[Index].Top - View->Position < Client.bottom && Thread[Index].Top + Thread[Index].Text.cy + S(34) > View->Position)
@@ -1280,17 +1371,24 @@ PaintView(
         }
         if (View == &ListView && !ListCount)
         {
-            SetRect(&Area, 0, S(16), Client.right, S(60));
+            SetRect(&Area, 0, S(16), Rest.right, S(60));
             GetWindowTextW(CONTROL(ID_SEARCH), Search, ARRAYSIZE(Search));
-            Surface.Text(Text(Search[0] ? IDS_LIST_NOT_FOUND : ShowCalls ? IDS_LIST_NO_CALLS : IDS_LIST_NO_MESSAGES), Area,
-                         Frame.CurrentTheme().Font(TextStyle::Body), c.TextSecondary, DT_CENTER | DT_WORDBREAK);
+            Frame.GlassWrite(Surface, Text(Search[0] ? IDS_LIST_NOT_FOUND : ShowCalls ? IDS_LIST_NO_CALLS : IDS_LIST_NO_MESSAGES), Area,
+                             TextStyle::Body, Frame.GlassInk(TRUE), DT_CENTER | DT_WORDBREAK);
         }
+    }
+    SetRect(&Area, Rest.right, 0, Client.right, Client.bottom);
+    {
+        Canvas Surface(Context, Area);
+
+        SetRect(&Area, 0, 0, S(8), Client.bottom);
+        Surface.Fill(Area, Back);
         if (View->Height > Client.bottom && Client.bottom > 0)
         {
             Length = max(MulDiv(Client.bottom, Client.bottom, View->Height), S(24));
             Area.top = MulDiv(View->Position, Client.bottom - Length, View->Height - Client.bottom);
-            SetRect(&Area, Client.right - S(4), Area.top, Client.right - S(1), Area.top + Length);
-            Surface.FillRound(Area, S(3) / 2.0f, c.TextTertiary);
+            SetRect(&Area, S(8) - S(4), Area.top, S(8) - S(1), Area.top + Length);
+            Surface.FillRound(Area, S(3) / 2.0f, Colors().TextTertiary);
         }
     }
     EndPaint(View->Window, &Paint);
@@ -1522,7 +1620,7 @@ Place(
     }
     if (IsEdit(Id))
     {
-        InflateRect(&Box, -S(10), -S(8));
+        InflateRect(&Box, -S(PHONE_TEXT_INSET), -S(8));
         Line = S(Id == ID_NUMBER ? 28 : 20);
         if (Id != ID_TEXT)
         {
@@ -1546,8 +1644,10 @@ SetFonts(VOID)
 
     for (Id = ID_FIRST; Id < ID_LAST; ++Id)
     {
-        if (IsEdit(Id))
-            SendMessageW(CONTROL(Id), WM_SETFONT, (WPARAM)Style.Font(Id == ID_NUMBER ? TextStyle::Subtitle : TextStyle::Body), TRUE);
+        if (!IsEdit(Id))
+            continue;
+        SendMessageW(CONTROL(Id), WM_SETFONT, (WPARAM)Style.Font(Id == ID_NUMBER ? TextStyle::Subtitle : TextStyle::Body), TRUE);
+        SendMessageW(CONTROL(Id), EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
     }
     DeleteObject(EditBrushes[0]);
     DeleteObject(EditBrushes[1]);
@@ -1582,6 +1682,7 @@ Refresh(VOID)
     View.InCall = Call.State != CELLRADIO_CALL_NONE;
     View.Tones = Call.State == CELLRADIO_CALL_ACTIVE;
     PhoneArrange(&View, &Places);
+    Frame.ExtendGlass();
 
     SetWindowTextW(CONTROL(ID_LIST_ACTION), Text(ShowCalls ? IDS_KEYPAD : IDS_NEW_MESSAGE));
     SetWindowTextW(CONTROL(ID_END), Text(IsRinging() ? IDS_DECLINE : IDS_END));
@@ -1630,6 +1731,7 @@ PaintButton(
     const Theme &Style = Frame.CurrentTheme();
     const Palette &c = Style.Colors();
     BOOL Key = Item->CtlID >= ID_KEY_FIRST && Item->CtlID < ID_KEY_FIRST + PHONE_KEY_COUNT, Tab = Item->CtlID <= ID_SHOW_CALLS;
+    BOOL Glass = Item->CtlID <= ID_LIST_ACTION, Colored = FALSE;
     BOOL Pressed = (Item->itemState & ODS_SELECTED) != 0, Disabled = (Item->itemState & ODS_DISABLED) != 0, Hot = Item->hwndItem == HotButton;
     BOOL Current = Tab && (Item->CtlID == ID_SHOW_CALLS) == (ShowCalls != FALSE), Unread = FALSE;
     COLORREF Fill = c.ControlFill, Ink = c.Text;
@@ -1640,19 +1742,22 @@ PaintButton(
     GetWindowTextW(Item->hwndItem, Name, ARRAYSIZE(Name));
     Canvas Surface(Item->hDC, Item->rcItem);
 
-    Surface.Fill(Box, c.Window);
+    Surface.Fill(Box, Glass ? Frame.GlassBack() : Frame.PaneBack());
     if (Tab)
     {
-        InflateRect(&Box, -S(2), -S(4));
-        if (Hot || Pressed)
-            Surface.FillRound(Box, (float)S(4), Pressed ? c.SubtlePressed : c.SubtleHover);
-        Surface.Text(Name, Box, Style.Font(Current ? TextStyle::BodyStrong : TextStyle::Body), Current ? c.Text : c.TextSecondary,
-                     DT_SINGLELINE | DT_VCENTER | DT_CENTER);
         Size = Surface.MeasureText(Name, Style.Font(TextStyle::BodyStrong));
+        InflateRect(&Box, 0, -S(4));
+        Box.right = min(Box.right, Box.left + Size.cx + 2 * S(PHONE_TEXT_INSET));
+        if (Hot || Pressed)
+            Frame.GlassLight(Surface, Box, Pressed);
+        Part = Box;
+        Part.left += S(PHONE_TEXT_INSET);
+        Frame.GlassWrite(Surface, Name, Part, Current ? TextStyle::BodyStrong : TextStyle::Body, Frame.GlassInk(!Current),
+                         DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         Unread = HistoryIsUnread(&History, Item->CtlID == ID_SHOW_MESSAGES ? L"" : NULL);
         if (Unread)
         {
-            Part.left = min((Box.left + Box.right + Size.cx) / 2 + S(3), Box.right - S(7));
+            Part.left = min(Box.left + S(PHONE_TEXT_INSET) + Size.cx + S(3), Box.right - S(7));
             SetRect(&Part, Part.left, Box.top + S(8), Part.left + S(6), Box.top + S(14));
             Surface.FillEllipse(Part, c.Accent);
         }
@@ -1668,22 +1773,35 @@ PaintButton(
         {
             Fill = CallColor(Item->CtlID == ID_ANSWER);
             Ink = Style.IsHighContrast() ? c.AccentText : RGB(255, 255, 255);
+            Colored = TRUE;
         }
         else if (Item->CtlID == ID_CALL || Item->CtlID == ID_SEND || Item->CtlID == ID_RETURN || (Item->CtlID == ID_LIST_ACTION && !ShowCalls))
         {
             Fill = c.Accent;
             Ink = c.AccentText;
+            Colored = TRUE;
         }
         if (Disabled)
         {
             Fill = c.ControlFill;
             Ink = c.TextDisabled;
+            Colored = FALSE;
         }
-        Surface.FillRound(Box, (float)S(4), Fill);
+        if (Glass && !Colored && Frame.OnGlass())
+        {
+            Ink = Frame.GlassInk(FALSE);
+            Frame.GlassLight(Surface, Box, TRUE);
+        }
+        else
+        {
+            Surface.FillRound(Box, (float)S(4), Fill);
+        }
         /* The light of the hover and of the press lies on the color of the button */
         if ((Hot || Pressed) && !Disabled)
             Surface.GlassFill(Box, (float)S(4), Ink, Pressed ? 0x30 : 0x18);
-        Surface.FrameRound(Box, (float)S(4), c.ControlStroke, (float)max(S(1), 1));
+        /* Around a color it would make the button look smaller than its neighbors */
+        if (!Colored && !(Glass && Frame.OnGlass()))
+            Surface.FrameRound(Box, (float)S(4), c.ControlStroke, (float)max(S(1), 1));
         if (Key)
         {
             WCHAR Digit[2] = { Keys[Item->CtlID - ID_KEY_FIRST] };
@@ -1697,6 +1815,10 @@ PaintButton(
             SetRect(&Part, Box.left, Part.bottom, Box.right, Box.bottom - S(4));
             if (Room)
                 Surface.Text(Below, Part, Style.Font(TextStyle::Caption), c.TextSecondary, DT_SINGLELINE | DT_CENTER | DT_TOP);
+        }
+        else if (Glass && !Colored)
+        {
+            Frame.GlassWrite(Surface, Name, Box, TextStyle::Body, Ink, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_END_ELLIPSIS);
         }
         else
         {
@@ -1822,6 +1944,56 @@ TextProcedure(
     return Result;
 }
 
+/* An edit control paints itself opaque, so without the focus its text is drawn here */
+static
+VOID
+PaintSearch(VOID)
+{
+    const Palette &c = Colors();
+    HWND Edit = CONTROL(ID_SEARCH);
+    WCHAR Words[80];
+    PAINTSTRUCT Paint;
+    RECT Client, Area;
+    HDC Context;
+    BOOL Empty = !GetWindowTextW(Edit, Words, ARRAYSIZE(Words));
+
+    Context = BeginPaint(Edit, &Paint);
+    GetClientRect(Edit, &Client);
+    SendMessageW(Edit, EM_GETRECT, 0, (LPARAM)&Area);
+    {
+        Canvas Surface(Context, Client);
+
+        Surface.Fill(Client, SHELLFRAME_TRANSPARENT);
+        Surface.GlassFill(Client, 0.0f, c.InputGlassFill, c.InputGlassFillOpacity);
+        Frame.GlassWrite(Surface, Empty ? Text(IDS_SEARCH) : Words, Area, TextStyle::Body, Empty ? c.TextTertiary : c.Text,
+                         DT_SINGLELINE | DT_LEFT | DT_TOP | DT_END_ELLIPSIS);
+    }
+    EndPaint(Edit, &Paint);
+}
+
+static
+LRESULT
+CALLBACK
+SearchProcedure(
+    _In_ HWND Handle,
+    _In_ UINT Message,
+    _In_ WPARAM WParam,
+    _In_ LPARAM LParam,
+    _In_ UINT_PTR Id,
+    _In_ DWORD_PTR Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+    if (Message == WM_NCDESTROY)
+        RemoveWindowSubclass(Handle, SearchProcedure, Id);
+    if ((Message == WM_PAINT || Message == WM_ERASEBKGND) && GetFocus() != Handle && Frame.FieldOnGlass())
+    {
+        if (Message == WM_PAINT)
+            PaintSearch();
+        return Message == WM_ERASEBKGND;
+    }
+    return DefSubclassProc(Handle, Message, WParam, LParam);
+}
+
 static
 BOOL
 CreateControls(VOID)
@@ -1888,6 +2060,8 @@ CreateControls(VOID)
             SetWindowSubclass(CONTROL(Id), TextProcedure, Id, 0);
         else if (IsEdit(Id))
             SendMessageW(CONTROL(Id), EM_SETCUEBANNER, TRUE, (LPARAM)Name);
+        if (Id == ID_SEARCH)
+            SetWindowSubclass(CONTROL(Id), SearchProcedure, Id, 0);
     }
     ListView.Window = CONTROL(ID_LIST);
     ThreadView.Window = CONTROL(ID_THREAD);
@@ -2133,10 +2307,23 @@ PaintField(
 
     if (IsRectEmpty(&Area))
         return;
+    if (Id == ID_SEARCH && !Focused && Frame.FieldOnGlass())
+    {
+        Surface.GlassFill(Area, (float)S(4), c.InputGlassFill, c.InputGlassFillOpacity);
+        Surface.GlassFill(Area, (float)S(4), c.InputGlassStroke, c.InputGlassStrokeOpacity, (float)max(S(1), 1));
+        return;
+    }
     Surface.FillRound(Area, (float)S(4), Focused ? c.ControlFillFocus : c.ControlFill);
     Surface.FrameRound(Area, (float)S(4), c.ControlStroke, (float)max(S(1), 1));
     SetRect(&Line, Area.left + S(3), Area.bottom - (Focused ? S(2) : max(S(1), 1)), Area.right - S(3), Area.bottom);
     Surface.Fill(Line, Focused ? c.Accent : c.ControlStrongStroke);
+    if (Id == ID_SEARCH && Frame.OnGlass())
+    {
+        Line = Area;
+        InflateRect(&Line, -S(4), -S(2));
+        Surface.Graphics().Flush(Gdiplus::FlushIntentionSync);
+        MarkGlassContent(Surface.Dc(), Line);
+    }
 }
 
 void
@@ -2145,20 +2332,24 @@ PhoneWindow::OnPaint(
     const RECT &Client)
 {
     const Palette &c = Colors();
-    RECT Caption = { 0, 0, Client.right, CaptionHeight() }, Name = { S(16), 0, Client.right, CaptionHeight() };
+    RECT Name = { S(16), 0, Client.right, CaptionHeight() }, Pane = Places.Pane;
     WCHAR Buffer[160];
 
-    Surface.Fill(Client, c.Window);
-    if (Caption.bottom)
+    Surface.Fill(Client, GlassBack());
+    if (!IsRectEmpty(&Pane))
     {
-        Surface.Fill(Caption, Glass(GlassTone::Clear));
-        Surface.Text(Text(IDS_TITLE), Name, GlassFont(TextStyle::Caption), IsActive() ? Glass(GlassTone::Text) : Glass(GlassTone::TextSecondary),
-                     DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+        /* Only the upper left corner is round, the others are outside */
+        Pane.right += PaneRadius();
+        Pane.bottom += PaneRadius();
+        Surface.FillRound(Pane, (float)PaneRadius(), PaneBack());
     }
-    Surface.Text(StatusLine, Places.Status, m_Theme.Font(TextStyle::Caption), c.TextSecondary, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
-    Surface.Text(Text(ShowCalls ? IDS_RECENT_CALLS : IDS_MESSAGES), Places.ListTitle, m_Theme.Font(TextStyle::Subtitle), c.Text,
-                 DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
-    if (Places.Wide)
+    if (Name.bottom)
+        GlassWrite(Surface, Text(IDS_TITLE), Name, TextStyle::Caption, GlassInk(!IsActive()), DT_SINGLELINE | DT_VCENTER | DT_LEFT);
+    GlassWrite(Surface, StatusLine, Places.Status, TextStyle::Caption, GlassInk(TRUE), DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_END_ELLIPSIS);
+    if (!IsRectEmpty(&Places.ListTitle))
+        GlassWrite(Surface, Text(ShowCalls ? IDS_RECENT_CALLS : IDS_MESSAGES), Places.ListTitle, TextStyle::Subtitle, GlassInk(FALSE),
+                   DT_SINGLELINE | DT_VCENTER | DT_LEFT | DT_END_ELLIPSIS);
+    if (Places.Wide && !OnGlass())
         Surface.Line(Places.Pane.left, Places.Pane.top, Places.Pane.left, Places.Pane.bottom, c.Divider);
     if (!IsRectEmpty(&Places.Title))
     {

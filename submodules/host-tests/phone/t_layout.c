@@ -40,6 +40,45 @@ static BOOL Overlap(const RECT *First, const RECT *Second)
     return First->left < Second->right && Second->left < First->right && First->top < Second->bottom && Second->top < First->bottom;
 }
 
+/* The padding is the same on every side, and the parts of the keypad end on common lines */
+static void CheckPadding(const PHONE_VIEW *View, const PHONE_PLACES *Places)
+{
+    int Edge = MulDiv(16, View->Dpi, 96), Gap = MulDiv(8, View->Dpi, 96);
+    int Bottom = View->Keyboard < View->Height ? (int)View->Keyboard : View->Height, Index;
+
+    if (!Empty(&Places->Search))
+    {
+        HOST_CHECK(Places->ListTitle.left == Edge && Places->Search.left == Edge && Places->List.left == Edge);
+        HOST_CHECK(Places->Search.right == (Places->Wide ? Places->Pane.left : View->Width) - Edge);
+        HOST_CHECK(Places->List.top == Places->Search.bottom + Gap && Places->Search.top == Places->ListTitle.bottom + Gap);
+        HOST_CHECK(Empty(&Places->List) || Places->List.bottom == Bottom - Edge);
+    }
+    if (!Empty(&Places->Title))
+    {
+        HOST_CHECK((Places->Wide ? Places->Title.left : Places->Back.left) == Places->Pane.left + Edge);
+        HOST_CHECK(Places->Title.top == Places->Pane.top + Edge);
+        HOST_CHECK(!Places->Wide || Places->Title.top == Places->ListTitle.top);
+    }
+    if (!Empty(&Places->Send))
+    {
+        HOST_CHECK(Places->Text.left == Places->Pane.left + Edge && Places->Send.right == Places->Pane.right - Edge);
+        HOST_CHECK(Places->Text.bottom == Bottom - Edge && Places->Send.bottom == Bottom - Edge);
+    }
+    if (Empty(&Places->Keys[0]))
+        return;
+    for (Index = 0; Index < PHONE_KEY_COUNT; ++Index)
+    {
+        HOST_CHECK(Index % 3 == 2 || Places->Keys[Index + 1].left - Places->Keys[Index].right == Gap);
+        HOST_CHECK(Index >= PHONE_KEY_COUNT - 3 || Places->Keys[Index + 3].top - Places->Keys[Index].bottom == Gap);
+    }
+    if (Empty(&Places->Number))
+        return;
+    HOST_CHECK(Places->Number.left == Places->Keys[0].left && Places->Number.right == Places->Keys[1].right);
+    HOST_CHECK(Places->Delete.left == Places->Keys[2].left && Places->Delete.right == Places->Keys[2].right);
+    HOST_CHECK(Places->Call.left == Places->Keys[0].left && Places->Call.right == Places->Keys[2].right);
+    HOST_CHECK(Places->Keys[0].top - Places->Number.bottom == Gap && Places->Call.top - Places->Keys[PHONE_KEY_COUNT - 1].bottom == Gap);
+}
+
 /* No two parts lie on each other, and none is outside or below the keyboard */
 static void Check(const PHONE_VIEW *View, PHONE_PLACES *Places)
 {
@@ -90,6 +129,7 @@ int main(void)
             if ((Flags & 32) && View.Keyboard - View.Caption < MulDiv(ROOM_LEAST, View.Dpi, 96) + MulDiv(80, View.Dpi, 96))
                 continue;
             Check(&View, &Places);
+            CheckPadding(&View, &Places);
             HOST_CHECK(Places.Wide == (View.Width * 96 >= TWO_SIDES_WIDTH * (int)View.Dpi));
             if (View.NewMessage && (View.Detail || Places.Wide))
             {

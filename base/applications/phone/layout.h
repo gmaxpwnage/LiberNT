@@ -9,6 +9,8 @@
 
 #define PHONE_KEY_COUNT             12
 #define PHONE_NO_KEYBOARD           MAXLONG
+/* From the edge of a tab, a row or a field to its text, in 96ths of an inch */
+#define PHONE_TEXT_INSET            12
 
 typedef struct _PHONE_VIEW
 {
@@ -35,7 +37,7 @@ typedef struct _PHONE_PLACES
     RECT ListTitle;
     RECT ListAction;
     RECT Search;
-    RECT List;
+    RECT List;                          /* Its scroll bar and that of the thread are in the padding */
     RECT Pane;                          /* All of the right side */
     RECT Back;
     RECT Title;

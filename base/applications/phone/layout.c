@@ -14,12 +14,17 @@
 #define LIST_WIDTH                  300
 #define PAD_WIDTH                   300
 #define TOP_HEIGHT                  44
+/* The same on every side of a part, and between any two controls in it */
+#define EDGE                        16
+#define GAP                         8
 #define KEY_LEAST                   30
 #define KEY_MOST                    60
 /* Less than this is not worth making room for the keyboard */
 #define ROOM_LEAST                  200
 
 #define SCALE(Value) MulDiv(Value, View->Dpi, 96)
+/* Left edge of one of the three columns of keys, which fill the width to the pixel */
+#define COLUMN(Left, Right, Index) ((Left) + (Index) * ((Right) - (Left) + SCALE(GAP)) / 3)
 
 /* Returns the lower edge of the keys, or Top if there is no room for them */
 static
@@ -32,14 +37,14 @@ ArrangeKeys(
     _In_ int Top,
     _In_ int Bottom)
 {
-    int Gap = SCALE(6), Width = (Right - Left - 2 * Gap) / 3, Height = min((Bottom - Top - 3 * Gap) / 4, SCALE(KEY_MOST)), Index;
+    int Gap = SCALE(GAP), Height = min((Bottom - Top - 3 * Gap) / 4, SCALE(KEY_MOST)), Index;
 
     if (Height < SCALE(KEY_LEAST))
         return Top;
     for (Index = 0; Index < PHONE_KEY_COUNT; ++Index)
     {
-        SetRect(&Places->Keys[Index], Left + Index % 3 * (Width + Gap), Top + Index / 3 * (Height + Gap),
-                Left + Index % 3 * (Width + Gap) + Width, Top + Index / 3 * (Height + Gap) + Height);
+        SetRect(&Places->Keys[Index], COLUMN(Left, Right, Index % 3), Top + Index / 3 * (Height + Gap),
+                COLUMN(Left, Right, Index % 3 + 1) - Gap, Top + Index / 3 * (Height + Gap) + Height);
     }
     return Top + 4 * Height + 3 * Gap;
 }
@@ -54,7 +59,7 @@ ArrangeMessages(
     _In_ int Top,
     _In_ int Bottom)
 {
-    int Gap = SCALE(8), Line = SCALE(36), State = SCALE(20), Send = SCALE(72), Room = min(SCALE(300), Right - Left);
+    int Gap = SCALE(GAP), Line = SCALE(36), State = SCALE(20), Send = SCALE(72), Room = min(SCALE(300), Right - Left);
 
     /* Next to the keyboard there is only room for a line of text */
     int Text = Bottom - Top > SCALE(360) ? SCALE(64) : Line;
@@ -64,7 +69,7 @@ ArrangeMessages(
     SetRect(&Places->SendState, Left, Places->Text.top - State - Gap / 2, Right, Places->Text.top - Gap / 2);
     if (!View->NewMessage)
     {
-        SetRect(&Places->Thread, Left, Top, Right, Places->SendState.top);
+        SetRect(&Places->Thread, Left, Top, Right + Gap, Places->SendState.top);
         return;
     }
     SetRect(&Places->To, Left, Top, Right - Send - Gap, Top + Line);
@@ -84,7 +89,7 @@ ArrangeCalls(
     _In_ int Top,
     _In_ int Bottom)
 {
-    int Gap = SCALE(8), Line = SCALE(44), Width = min(SCALE(PAD_WIDTH), Right - Left), Delete = SCALE(64), Middle;
+    int Gap = SCALE(GAP), Line = SCALE(44), Width = min(SCALE(PAD_WIDTH), Right - Left), Middle;
 
     Left = (Left + Right - Width) / 2;
     Right = Left + Width;
@@ -112,8 +117,8 @@ ArrangeCalls(
         SetRect(&Places->End, Right - (Width - Gap) / 2, Middle, Right, Middle + Line);
         return;
     }
-    SetRect(&Places->Number, Left, Top, Right - Delete - Gap, Top + Line);
-    SetRect(&Places->Delete, Right - Delete, Top, Right, Top + Line);
+    SetRect(&Places->Number, Left, Top, COLUMN(Left, Right, 2) - Gap, Top + Line);
+    SetRect(&Places->Delete, COLUMN(Left, Right, 2), Top, Right, Top + Line);
     Top = ArrangeKeys(View, Places, Left, Right, Top + Line + Gap, Bottom - Line - Gap) + Gap;
     if (IsRectEmpty(&Places->Keys[0]))
         Top += Line;
@@ -125,7 +130,7 @@ PhoneArrange(
     _In_ const PHONE_VIEW *View,
     _Out_ PPHONE_PLACES Places)
 {
-    int Gap = SCALE(8), Edge = SCALE(12), Top = View->Caption, Bottom = View->Height, Tab = SCALE(92), Line = SCALE(36);
+    int Gap = SCALE(GAP), Edge = SCALE(EDGE), Top = View->Caption, Bottom = View->Height, Tab = SCALE(92), Line = SCALE(36);
     int Left, Right, Action = SCALE(116);
     BOOLEAN ShowsCall = View->Calls && View->InCall;
 
@@ -137,32 +142,36 @@ PhoneArrange(
     if (View->Keyboard < Bottom && View->Keyboard - Top >= SCALE(ROOM_LEAST))
         Bottom = View->Keyboard;
 
-    SetRect(&Places->Tabs[0], Gap, Top, Gap + Tab, Top + SCALE(TOP_HEIGHT));
-    SetRect(&Places->Tabs[1], Gap + Tab, Top, Gap + 2 * Tab, Top + SCALE(TOP_HEIGHT));
-    SetRect(&Places->Status, Gap + 2 * Tab + Gap, Top, View->Width - Edge, Top + SCALE(TOP_HEIGHT));
+    /* The names of the tabs start at the edge, not their buttons */
+    Left = Edge - SCALE(PHONE_TEXT_INSET);
+    SetRect(&Places->Tabs[0], Left, Top, Left + Tab, Top + SCALE(TOP_HEIGHT));
+    SetRect(&Places->Tabs[1], Left + Tab, Top, Left + 2 * Tab, Top + SCALE(TOP_HEIGHT));
+    SetRect(&Places->Status, Left + 2 * Tab + Gap, Top, View->Width - Edge, Top + SCALE(TOP_HEIGHT));
     Top += SCALE(TOP_HEIGHT);
     if (View->InCall && !(ShowsCall && (Places->Wide || View->Detail)))
     {
         SetRect(&Places->CallBar, Edge, Top, View->Width - Edge, Top + Line);
         Top += Line + Gap;
     }
+    if (Places->Wide || View->Detail)
+        SetRect(&Places->Pane, Places->Wide ? SCALE(LIST_WIDTH) : 0, Top, View->Width, View->Height);
+    Top += Edge;
     Bottom -= Edge;
 
     if (Places->Wide || !View->Detail)
     {
         Left = Edge;
-        Right = Places->Wide ? SCALE(LIST_WIDTH) : View->Width - Edge;
+        Right = (Places->Wide ? SCALE(LIST_WIDTH) : View->Width) - Edge;
         SetRect(&Places->ListTitle, Left, Top, Right - Action - Gap, Top + Line);
         /* A wide window has the keys next to the list all the time */
         if (!View->Calls || !Places->Wide)
             SetRect(&Places->ListAction, Right - Action, Top, Right, Top + Line);
         SetRect(&Places->Search, Left, Top + Line + Gap, Right, Top + 2 * Line + Gap);
-        SetRect(&Places->List, Left, Places->Search.bottom + Gap, Right, max(Bottom, Places->Search.bottom + Gap));
+        SetRect(&Places->List, Left, Places->Search.bottom + Gap, Right + Gap, max(Bottom, Places->Search.bottom + Gap));
     }
     if (!Places->Wide && !View->Detail)
         return;
 
-    SetRect(&Places->Pane, Places->Wide ? SCALE(LIST_WIDTH) + Edge : 0, Top, View->Width, View->Height);
     Left = Places->Pane.left + Edge;
     Right = Places->Pane.right - Edge;
     if (!View->Calls && !View->NewMessage && !View->Conversation)
