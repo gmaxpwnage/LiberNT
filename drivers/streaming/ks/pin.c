@@ -715,6 +715,8 @@ KspPinStream(
 {
     BOOLEAN Write = ControlCode == IOCTL_KS_WRITE_STREAM;
     ULONG Flags = KSPROBE_ALLOCATEMDL | KSPROBE_PROBEANDLOCK | KSPROBE_SYSTEMADDRESS;
+    /* Without a size of the pin a read can bring any headers. The queue trusts DataUsed of a write, which is only checked with a size. */
+    ULONG HeaderSize = Write ? KspHeaderSize(Pin) : Pin->Public.StreamHeaderSize;
     NTSTATUS Status;
 
     if (Pin->Queue == NULL || Pin->Requester != NULL || Write != (Pin->Public.DataFlow == KSPIN_DATAFLOW_IN))
@@ -722,7 +724,7 @@ KspPinStream(
     if (Irp->RequestorMode != KernelMode || Irp->AssociatedIrp.SystemBuffer == NULL)
     {
         /* TODO: a write that brings a new format instead of data is refused */
-        Status = KsProbeStreamIrp(Irp, Flags | (Write ? KSPROBE_STREAMWRITE : KSPROBE_STREAMREAD), KspHeaderSize(Pin));
+        Status = KsProbeStreamIrp(Irp, Flags | (Write ? KSPROBE_STREAMWRITE : KSPROBE_STREAMREAD), HeaderSize);
         if (!NT_SUCCESS(Status))
             return Status;
     }
