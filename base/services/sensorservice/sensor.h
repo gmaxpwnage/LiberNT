@@ -46,6 +46,12 @@ SensorRead(
     _In_reads_(Count) const USAGE *Fields,
     _Out_writes_(Count) PLONG Values);
 
+/* Whether the samples have the field. SensorRead needs all fields that it is asked for. */
+BOOL
+SensorHas(
+    _In_ PSENSOR Sensor,
+    _In_ USAGE Field);
+
 /* The power of ten that the values of a field are multiplied with. */
 LONG
 SensorExponent(

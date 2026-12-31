@@ -71,7 +71,7 @@ SensorBuildInput(
     Report->SensorState = State->HaveValue ? SENSOR_STATE_READY : SENSOR_STATE_NO_DATA;
     Report->SensorEvent = Event;
     if (Sensor == QcSensorProximity)
-        Report->Present = (UCHAR)State->Values[0];
+        Report->OutOfRange = (UCHAR)State->Values[0];
     else
         RtlCopyMemory(Report->Values, State->Values, SensorInputLength(Sensor) - FIELD_OFFSET(SENSOR_INPUT_REPORT, Values));
 }

@@ -17,7 +17,7 @@
 
 static const struct { USAGE Usage, First; ULONG Count, Power; } Expected[QcSensorCount] =
 {
-    { 0x73, 0x453, 3, 0x0c }, { 0x76, 0x457, 3, 0x0c }, { 0x83, 0x485, 3, 0x0d }, { 0x31, 0x431, 1, 0x09 }, { 0x41, 0x4d1, 1, 0x0e }, { 0x11, 0x4b1, 1, 0 }
+    { 0x73, 0x453, 3, 0x0c }, { 0x76, 0x457, 3, 0x0c }, { 0x83, 0x485, 3, 0x0d }, { 0x31, 0x431, 1, 0x09 }, { 0x41, 0x4d1, 1, 0x0e }, { 0x12, 0x4b3, 1, 0 }
 };
 
 static VOID Select(PHIDP_PREPARSED_DATA Data, PCHAR Report, ULONG Length, USAGE First, USAGE Last, USAGE Wanted)
@@ -56,7 +56,7 @@ int main(void)
         HOST_CHECK(HidP_GetCaps(Data, &Caps) == HIDP_STATUS_SUCCESS && Caps.UsagePage == 0x20 && Caps.Usage == Expected[Sensor].Usage);
         HOST_CHECK(Caps.InputReportByteLength == Length && Caps.FeatureReportByteLength == sizeof(Feature));
         if (Sensor == QcSensorProximity)
-            Input.Present = 1;
+            Input.OutOfRange = 1;
         for (Axis = 0; Axis < Expected[Sensor].Count; ++Axis)
         {
             One = 1;
@@ -94,6 +94,6 @@ int main(void)
     HOST_CHECK(SensorConvert(QcSensorGyroscope, MINLONG) == -MAXLONG);
     HOST_CHECK(SensorConvert(QcSensorCompass, 480000) == 480000 && SensorConvert(QcSensorPressure, 10132500) == 10132500);
     HOST_CHECK(SensorConvert(QcSensorLight, 1519870) == 15198 && SensorConvert(QcSensorLight, -1) == 0);
-    HOST_CHECK(SensorConvert(QcSensorProximity, 10000) == 1 && SensorConvert(QcSensorProximity, 0) == 0);
+    HOST_CHECK(SensorConvert(QcSensorProximity, 10000) == 0 && SensorConvert(QcSensorProximity, 0) == 1);
     return HOST_CHECK_DONE();
 }

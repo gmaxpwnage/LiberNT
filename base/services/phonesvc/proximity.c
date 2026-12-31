@@ -38,12 +38,18 @@ VOID
 FollowSensor(
     _In_ PSENSOR Sensor)
 {
-    static const USAGE Field = HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PRESENCE;
-    DWORD Error = ERROR_SUCCESS, Milliseconds;
+    const BOOL Flag = SensorHas(Sensor, HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PROXIMITY_OUT_OF_RANGE);
+    const BOOL Range = SensorHas(Sensor, HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PROXIMITY_RANGE);
+    const LONG Exponent = Range ? SensorExponent(Sensor, HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PROXIMITY_RANGE) : 0;
+    DWORD Error = Flag || Range ? ERROR_SUCCESS : ERROR_NOT_SUPPORTED, Milliseconds;
+    USAGE Fields[2];
+    LONG Values[2];
     BOOLEAN Covered = FALSE, Covers;
     EAR_ACTION Action;
-    LONG Near;
+    BOOLEAN Near;
 
+    Fields[0] = HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PROXIMITY_OUT_OF_RANGE;
+    Fields[Flag] = HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PROXIMITY_RANGE;
     for (;;)
     {
         AcquireSRWLockExclusive(&EarLock);
@@ -66,11 +72,12 @@ FollowSensor(
         if (!Sensor)
             break;
 
-        Error = SensorRead(Sensor, Wake, Milliseconds, 1, &Field, &Near);
+        Error = SensorRead(Sensor, Wake, Milliseconds, Flag + Range, Fields, Values);
         if (Error != ERROR_SUCCESS)
             continue;
+        Near = !(Flag && Values[0]) && (!Range || EarIsNear(Values[Flag], Exponent));
         AcquireSRWLockExclusive(&EarLock);
-        Action = EarSample(&Ear, Near != 0, GetTickCount());
+        Action = EarSample(&Ear, Near, GetTickCount());
         ReleaseSRWLockExclusive(&EarLock);
         Act(Action);
     }
@@ -94,7 +101,7 @@ ProximityThread(
         ReleaseSRWLockShared(&EarLock);
         if (!Needed)
             continue;
-        Error = SensorOpen(&Sensor, HID_USAGE_SENSORS_BIOMETRIC_HUMAN_PRESENCE, SENSOR_INTERVAL, NULL, NULL);
+        Error = SensorOpen(&Sensor, HID_USAGE_SENSORS_BIOMETRIC_HUMAN_PROXIMITY, SENSOR_INTERVAL, NULL, NULL);
         if (Error)
         {
             DPRINT1("phonesvc: no proximity sensor: %lu\n", Error);

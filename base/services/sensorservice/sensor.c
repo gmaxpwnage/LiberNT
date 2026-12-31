@@ -180,6 +180,18 @@ SensorParse(
     return TRUE;
 }
 
+BOOL
+SensorHas(
+    _In_ PSENSOR Sensor,
+    _In_ USAGE Field)
+{
+    HIDP_VALUE_CAPS Caps;
+    USHORT Found = 1;
+
+    return HidP_GetSpecificValueCaps(HidP_Input, HID_USAGE_PAGE_SENSOR, 0, Field, &Caps, &Found, Sensor->Preparsed) ==
+           HIDP_STATUS_SUCCESS && Found;
+}
+
 /* The unit exponent of a HID report descriptor has four bits */
 LONG
 SensorExponent(

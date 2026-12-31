@@ -128,6 +128,12 @@ int main(void)
     HOST_CHECK(EarSample(&Ear, TRUE, START) == EarDisplayOff);
     HOST_CHECK(Leave(START) == EarDisplayOn);
 
+    /* A sensor that measures the distance, in meters, centimeters and tenths of a millimeter */
+    HOST_CHECK(EarIsNear(0, 0) && !EarIsNear(1, 0));
+    HOST_CHECK(EarIsNear(5, -2) && !EarIsNear(6, -2));
+    HOST_CHECK(EarIsNear(500, -4) && !EarIsNear(501, -4) && !EarIsNear(-1, -4));
+    HOST_CHECK(EarIsNear(5000000, -8) && !EarIsNear(5000001, -8));
+
     /* The sensor is gone, or the service stops */
     Begin();
     HOST_CHECK(EarLoseSensor(&Ear) == EarNothing);

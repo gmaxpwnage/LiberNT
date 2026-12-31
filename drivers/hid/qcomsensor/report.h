@@ -115,8 +115,8 @@ static const UCHAR SensorDescriptor[] =
     HID_SENSOR_BEGIN(QcSensorLight, HID_USAGE_SENSORS_LIGHT_AMBIENT_LIGHT),
     HID_ITEM_USAGE(HID_USAGE_SENSORS_DATA_FIELD_ILLUMINANCE), HID_SENSOR_VALUE_ITEMS(1, SENSOR_LIGHT_POWER),
 
-    HID_SENSOR_BEGIN(QcSensorProximity, HID_USAGE_SENSORS_BIOMETRIC_HUMAN_PRESENCE),
-    HID_ITEM_USAGE(HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PRESENCE), HID_ITEM_LOGICAL_MIN(0), HID_ITEM_LOGICAL_MAX(1),
+    HID_SENSOR_BEGIN(QcSensorProximity, HID_USAGE_SENSORS_BIOMETRIC_HUMAN_PROXIMITY),
+    HID_ITEM_USAGE(HID_USAGE_SENSORS_DATA_FIELD_HUMAN_PROXIMITY_OUT_OF_RANGE), HID_ITEM_LOGICAL_MIN(0), HID_ITEM_LOGICAL_MAX(1),
     HID_ITEM_REPORT_SIZE(8), HID_ITEM_REPORT_COUNT(1), HID_ITEM_INPUT(HID_MAIN_DATA_VAR_ABS), HID_ITEM_END_COLLECTION
 };
 
@@ -138,7 +138,7 @@ typedef struct _SENSOR_INPUT_REPORT
     union
     {
         LONG Values[SENSOR_AXES];
-        UCHAR Present;
+        UCHAR OutOfRange;
     };
 } SENSOR_INPUT_REPORT, *PSENSOR_INPUT_REPORT;
 #pragma pack(pop)
@@ -153,7 +153,7 @@ SensorInputLength(
     ASSERT(Sensor < QcSensorCount);
     if (Sensor <= QcSensorCompass)
         return FIELD_OFFSET(SENSOR_INPUT_REPORT, Values[SENSOR_AXES]);
-    return Sensor == QcSensorProximity ? FIELD_OFFSET(SENSOR_INPUT_REPORT, Present) + sizeof(UCHAR) : FIELD_OFFSET(SENSOR_INPUT_REPORT, Values[1]);
+    return Sensor == QcSensorProximity ? FIELD_OFFSET(SENSOR_INPUT_REPORT, OutOfRange) + sizeof(UCHAR) : FIELD_OFFSET(SENSOR_INPUT_REPORT, Values[1]);
 }
 
 /* Turns the units of QCSENSOR_SCALE into those of the descriptor */
@@ -180,7 +180,7 @@ SensorConvert(
             Result = max(Result, 0) / (QCSENSOR_SCALE / 100);
             break;
         case QcSensorProximity:
-            Result = Result != 0;
+            Result = Result == 0;
             break;
         /* A microtesla is 10 milligauss, a hectopascal is a millibar: the powers of ten in the descriptor say that */
         default:

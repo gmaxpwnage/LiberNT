@@ -9,6 +9,8 @@
 
 /* TODO: Microsoft documents that the display follows the proximity sensor, but no times. A short gap at the ear does not light the display. */
 #define EAR_LEAVE_TIME              250
+/* INFO_NEEDED: the distance at which Windows turns the display off */
+#define EAR_CENTIMETERS             5
 
 typedef enum _EAR_ACTION
 {
@@ -45,6 +47,21 @@ EarIsTalking(
         }
     }
     return FALSE;
+}
+
+/* The distance is Range * 10 ^ Exponent meters. One without a sign that is very long arrives as a negative number. */
+static inline BOOLEAN
+EarIsNear(
+    _In_ LONG Range,
+    _In_ LONG Exponent)
+{
+    LONG Limit = EAR_CENTIMETERS;
+
+    if (Exponent > -2)
+        Limit = 0;
+    for (; Exponent < -2; ++Exponent)
+        Limit *= 10;
+    return Range >= 0 && Range <= Limit;
 }
 
 static inline VOID
