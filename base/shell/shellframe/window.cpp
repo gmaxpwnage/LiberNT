@@ -238,13 +238,6 @@ FrameWindow::ApplyFrameAttributes()
     DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
 }
 
-void
-FrameWindow::UpdateGlassExtent()
-{
-    if (GlassWidth() != m_GlassWidth || GlassTop() != m_GlassTop)
-        ApplyFrameAttributes();
-}
-
 BOOL
 FrameWindow::ClientCaption() const
 {
@@ -503,7 +496,8 @@ FrameWindow::HandleMessage(UINT msg, WPARAM wParam, LPARAM lParam)
             RECT client;
             GetClientRect(m_hwnd, &client);
             OnLayout(client);
-            UpdateGlassExtent();
+            if (GlassWidth() != m_GlassWidth || GlassTop() != m_GlassTop)
+                ApplyFrameAttributes();
             Invalidate(NULL);
             break;
         }

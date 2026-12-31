@@ -293,7 +293,6 @@ protected:
     COLORREF GlassTint(BYTE opacity) const;
     HFONT GlassFont(TextStyle style) const;
     void UpdateGlassFonts();
-    void UpdateGlassExtent();
 
     HWND m_hwnd;
     Theme m_Theme;

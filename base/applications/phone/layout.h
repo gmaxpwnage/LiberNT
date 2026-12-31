@@ -23,6 +23,7 @@ typedef struct _PHONE_VIEW
     BOOLEAN Detail;                     /* A narrow window shows the right side in place of the list */
     BOOLEAN NewMessage;
     BOOLEAN Conversation;
+    BOOLEAN State;                      /* There is something to say about the message */
     BOOLEAN InCall;
     BOOLEAN Tones;                      /* The other side of the call can hear the keys */
 } PHONE_VIEW, *PPHONE_VIEW;

@@ -12,19 +12,20 @@
 /* In 96ths of an inch */
 #define TWO_SIDES_WIDTH             640
 #define LIST_WIDTH                  300
-#define PAD_WIDTH                   300
+/* The buttons of a call without keys */
+#define CALL_WIDTH                  300
 #define TOP_HEIGHT                  44
 /* The same on every side of a part, and between any two controls in it */
 #define EDGE                        16
 #define GAP                         8
 #define KEY_LEAST                   30
-#define KEY_MOST                    60
 /* Less than this is not worth making room for the keyboard */
 #define ROOM_LEAST                  200
 
 #define SCALE(Value) MulDiv(Value, View->Dpi, 96)
-/* Left edge of one of the three columns of keys, which fill the width to the pixel */
+/* Left edge of one of the three columns of keys, and upper edge of the four rows. They fill the space to the pixel. */
 #define COLUMN(Left, Right, Index) ((Left) + (Index) * ((Right) - (Left) + SCALE(GAP)) / 3)
+#define ROW(Top, Bottom, Index) ((Top) + (Index) * ((Bottom) - (Top) + SCALE(GAP)) / 4)
 
 /* Returns the lower edge of the keys, or Top if there is no room for them */
 static
@@ -37,16 +38,16 @@ ArrangeKeys(
     _In_ int Top,
     _In_ int Bottom)
 {
-    int Gap = SCALE(GAP), Height = min((Bottom - Top - 3 * Gap) / 4, SCALE(KEY_MOST)), Index;
+    int Gap = SCALE(GAP), Height = (Bottom - Top - 3 * Gap) / 4, Index;
 
     if (Height < SCALE(KEY_LEAST))
         return Top;
     for (Index = 0; Index < PHONE_KEY_COUNT; ++Index)
     {
-        SetRect(&Places->Keys[Index], COLUMN(Left, Right, Index % 3), Top + Index / 3 * (Height + Gap),
-                COLUMN(Left, Right, Index % 3 + 1) - Gap, Top + Index / 3 * (Height + Gap) + Height);
+        SetRect(&Places->Keys[Index], COLUMN(Left, Right, Index % 3), ROW(Top, Bottom, Index / 3),
+                COLUMN(Left, Right, Index % 3 + 1) - Gap, ROW(Top, Bottom, Index / 3 + 1) - Gap);
     }
-    return Top + 4 * Height + 3 * Gap;
+    return Bottom;
 }
 
 static
@@ -59,24 +60,26 @@ ArrangeMessages(
     _In_ int Top,
     _In_ int Bottom)
 {
-    int Gap = SCALE(GAP), Line = SCALE(36), State = SCALE(20), Send = SCALE(72), Room = min(SCALE(300), Right - Left);
+    int Gap = SCALE(GAP), Line = SCALE(36), State = SCALE(20), Send = SCALE(72);
 
     /* Next to the keyboard there is only room for a line of text */
     int Text = Bottom - Top > SCALE(360) ? SCALE(64) : Line;
 
     SetRect(&Places->Text, Left, Bottom - Text, Right - Send - Gap, Bottom);
-    SetRect(&Places->Send, Right - Send, Bottom - Line, Right, Bottom);
-    SetRect(&Places->SendState, Left, Places->Text.top - State - Gap / 2, Right, Places->Text.top - Gap / 2);
+    SetRect(&Places->Send, Right - Send, Bottom - Text, Right, Bottom);
+    /* The keys of a new message have the space of a state that is empty */
+    if (View->State || !View->NewMessage)
+        SetRect(&Places->SendState, Left, Places->Text.top - State - Gap / 2, Right, Places->Text.top - Gap / 2);
     if (!View->NewMessage)
     {
         SetRect(&Places->Thread, Left, Top, Right + Gap, Places->SendState.top);
         return;
     }
-    SetRect(&Places->To, Left, Top, Right - Send - Gap, Top + Line);
-    SetRect(&Places->Delete, Right - Send, Top, Right, Top + Line);
+    SetRect(&Places->To, Left, Top, COLUMN(Left, Right, 2) - Gap, Top + Line);
+    SetRect(&Places->Delete, COLUMN(Left, Right, 2), Top, Right, Top + Line);
     /* With a keyboard on the screen the number can be typed */
     if (View->Keyboard == PHONE_NO_KEYBOARD)
-        ArrangeKeys(View, Places, (Left + Right - Room) / 2, (Left + Right + Room) / 2, Top + Line + Gap, Places->SendState.top - Gap);
+        ArrangeKeys(View, Places, Left, Right, Top + Line + Gap, (View->State ? Places->SendState.top : Places->Text.top) - Gap);
 }
 
 static
@@ -89,10 +92,8 @@ ArrangeCalls(
     _In_ int Top,
     _In_ int Bottom)
 {
-    int Gap = SCALE(GAP), Line = SCALE(44), Width = min(SCALE(PAD_WIDTH), Right - Left), Middle;
+    int Gap = SCALE(GAP), Line = SCALE(44), Width = Right - Left, Middle;
 
-    Left = (Left + Right - Width) / 2;
-    Right = Left + Width;
     if (View->InCall && View->Tones)
     {
         Middle = Top + Line + 2 * SCALE(24) + Gap;
@@ -109,6 +110,9 @@ ArrangeCalls(
     }
     if (View->InCall)
     {
+        Width = min(SCALE(CALL_WIDTH), Right - Left);
+        Left = (Left + Right - Width) / 2;
+        Right = Left + Width;
         Middle = Top + (Bottom - Top) / 3;
         SetRect(&Places->CallNumber, Left, Middle - Line, Right, Middle);
         SetRect(&Places->CallState, Left, Middle, Right, Middle + SCALE(24));
@@ -119,9 +123,10 @@ ArrangeCalls(
     }
     SetRect(&Places->Number, Left, Top, COLUMN(Left, Right, 2) - Gap, Top + Line);
     SetRect(&Places->Delete, COLUMN(Left, Right, 2), Top, Right, Top + Line);
-    Top = ArrangeKeys(View, Places, Left, Right, Top + Line + Gap, Bottom - Line - Gap) + Gap;
-    if (IsRectEmpty(&Places->Keys[0]))
-        Top += Line;
+    Top += Line + Gap;
+    ArrangeKeys(View, Places, Left, Right, Top, Bottom - Line - Gap);
+    if (!IsRectEmpty(&Places->Keys[0]))
+        Top = Places->Keys[PHONE_KEY_COUNT - 1].bottom + Gap;
     SetRect(&Places->Call, Left, min(Top, Bottom - Line), Right, min(Top, Bottom - Line) + Line);
 }
 

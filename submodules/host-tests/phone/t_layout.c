@@ -62,17 +62,26 @@ static void CheckPadding(const PHONE_VIEW *View, const PHONE_PLACES *Places)
     if (!Empty(&Places->Send))
     {
         HOST_CHECK(Places->Text.left == Places->Pane.left + Edge && Places->Send.right == Places->Pane.right - Edge);
-        HOST_CHECK(Places->Text.bottom == Bottom - Edge && Places->Send.bottom == Bottom - Edge);
+        HOST_CHECK(Places->Text.bottom == Bottom - Edge && Places->Send.bottom == Bottom - Edge && Places->Send.top == Places->Text.top);
     }
     if (Empty(&Places->Keys[0]))
+    {
+        HOST_CHECK(Empty(&Places->Number) || Places->Call.top == Places->Number.bottom + Gap || Places->Call.bottom == Bottom - Edge);
         return;
+    }
+    /* The keypad fills the pane: the same padding on the left, on the right and below */
+    HOST_CHECK(Places->Keys[0].left == Places->Pane.left + Edge && Places->Keys[2].right == Places->Pane.right - Edge);
     for (Index = 0; Index < PHONE_KEY_COUNT; ++Index)
     {
         HOST_CHECK(Index % 3 == 2 || Places->Keys[Index + 1].left - Places->Keys[Index].right == Gap);
         HOST_CHECK(Index >= PHONE_KEY_COUNT - 3 || Places->Keys[Index + 3].top - Places->Keys[Index].bottom == Gap);
     }
+    HOST_CHECK(Empty(&Places->To) || View->State || Places->Text.top - Places->Keys[PHONE_KEY_COUNT - 1].bottom == Gap);
+    if (!Empty(&Places->To))
+        HOST_CHECK(Places->To.right == Places->Keys[1].right && Places->Delete.left == Places->Keys[2].left);
     if (Empty(&Places->Number))
         return;
+    HOST_CHECK(Places->Call.bottom == Bottom - Edge);
     HOST_CHECK(Places->Number.left == Places->Keys[0].left && Places->Number.right == Places->Keys[1].right);
     HOST_CHECK(Places->Delete.left == Places->Keys[2].left && Places->Delete.right == Places->Keys[2].right);
     HOST_CHECK(Places->Call.left == Places->Keys[0].left && Places->Call.right == Places->Keys[2].right);
@@ -117,13 +126,13 @@ int main(void)
 
     for (Size = 0; Size < ARRAYSIZE(Sizes); ++Size)
     {
-        for (Flags = 0; Flags < 128; ++Flags)
+        for (Flags = 0; Flags < 256; ++Flags)
         {
             memset(&View, 0, sizeof(View));
             View.Width = Sizes[Size].Width, View.Height = Sizes[Size].Height, View.Dpi = Sizes[Size].Dpi;
             View.Caption = MulDiv(32, View.Dpi, 96);
             View.Calls = Flags & 1, View.Detail = !!(Flags & 2), View.NewMessage = !!(Flags & 4) && !View.Calls;
-            View.Conversation = !!(Flags & 8), View.InCall = !!(Flags & 16), View.Tones = !!(Flags & 64);
+            View.Conversation = !!(Flags & 8), View.InCall = !!(Flags & 16), View.Tones = !!(Flags & 64), View.State = !!(Flags & 128);
             View.Keyboard = Flags & 32 ? View.Height * 6 / 10 : PHONE_NO_KEYBOARD;
             /* The smallest window has no room next to a keyboard */
             if ((Flags & 32) && View.Keyboard - View.Caption < MulDiv(ROOM_LEAST, View.Dpi, 96) + MulDiv(80, View.Dpi, 96))
