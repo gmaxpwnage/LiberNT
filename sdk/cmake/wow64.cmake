@@ -18,7 +18,6 @@ set(WOW64_I386_MESA_D3D_FILE)
 set(WOW64_I386_MESA_D3D10ZINK_FILE)
 if(TARGET mesa_gallium)
     set(WOW64_I386_MESA_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-icd/mesa_gallium.dll")
-    set(WOW64_I386_MESA_D3D10ZINK_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/d3d10zink.dll")
     if(ARCH STREQUAL "arm64")
         set(WOW64_I386_MESA_D3D_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/rpi5vc4d3d.dll")
     endif()
@@ -31,6 +30,10 @@ if(_mesa_swcore_source AND NOT MESA_LLVMPIPE_WOW64_PAYLOAD)
     mesa_stage_swcore("${_wow_payload}/source" SysWOW64 "${_wow_payload}/source/mesa-llvmpipe-wow64-licenses.zip"
                       _wow_swcore_outputs TARGET wow64_i386)
     list(APPEND WOW64_I386_TARGETS mesa-llvmpipe)
+    # Mesa builds its Direct3D driver for Vulkan only together with the software renderer
+    if(WOW64_I386_MESA_FILE)
+        set(WOW64_I386_MESA_D3D10ZINK_FILE "${WOW64_I386_BINARY_DIR}/dll/opengl/mesa_gallium/mesa-d3d/d3d10zink.dll")
+    endif()
 endif()
 
 # dxilconv.dll is loaded by the Direct3D 12 runtime of 32-bit processes too.
