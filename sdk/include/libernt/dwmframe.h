@@ -721,7 +721,6 @@ typedef struct _DWM_FRAME_HEADER
     ULONGLONG ChromeWindow;
     ULONG Displays;           /* out: displays the desktop is on, each of a duplicated group */
     ULONG ChromeContent;      /* out: DWM_READ_* parts that ChromeRequest wants besides the frame */
-    ULONG Orientation;        /* out: DMDO_* of the main display      */
     ULONG FlipWindow;         /* out: 1 + the DWM_WIN that alone covers the monitor below, 0 = none */
     ULONG FlipDirect;         /* out: a window outside this frame is shown on the monitor below without dwm */
     LONG  FlipL, FlipT;       /* out: that monitor, screen px */
@@ -764,10 +763,7 @@ typedef struct _DWM_ATTACH
 /* Registers, per output, the monitor-sized swapchain whose completed GPU
  * allocations the attached compositor is allowed to flip directly to the
  * VidPn source scanning that monitor out. Output 0 is the primary monitor.
- * A zero Window unregisters the output. Width and Height are those of the
- * swapchain. With another Rotation (D3DDDI_ROTATION) than identity its frames
- * are already turned for the monitor and have the size of the panel; the claim
- * fails when the display driver cannot scan them out. */
+ * A zero Window unregisters the output. */
 #define DWM_MAX_GPU_OUTPUTS 4
 
 typedef struct _DWM_GPU_OUTPUT
@@ -777,7 +773,6 @@ typedef struct _DWM_GPU_OUTPUT
     ULONGLONG Window;
     ULONG Width;
     ULONG Height;
-    ULONG Rotation;
     WCHAR Device[32];
 } DWM_GPU_OUTPUT, *PDWM_GPU_OUTPUT;
 

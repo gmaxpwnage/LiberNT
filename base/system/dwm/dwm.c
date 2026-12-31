@@ -1144,7 +1144,6 @@ DwmComposeLoop(HANDLE hStopEvent)
     DWM_GPU_START gpuStart = {FALSE, FALSE, FALSE, GetTickCount(), 0};
     WCHAR primaryOutput[CCHDEVICENAME] = L"";
     int outputDisplays = 0;
-    ULONG canvasOrientation = DMDO_DEFAULT;
     LONG vw, vh, primW, primH;
     ULONG ViewIndex;
 
@@ -1492,8 +1491,7 @@ DwmComposeLoop(HANDLE hStopEvent)
 
         if (DwmCanvasMoved(primW, primH, g_originX, g_originY, (LONG)hdr->ScreenW, (LONG)hdr->ScreenH,
                            GetSystemMetrics(SM_CXVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_XVIRTUALSCREEN) : 0,
-                           GetSystemMetrics(SM_CYVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0,
-                           canvasOrientation, hdr->Orientation))
+                           GetSystemMetrics(SM_CYVIRTUALSCREEN) > 0 ? GetSystemMetrics(SM_YVIRTUALSCREEN) : 0))
         {
             LONG newPrimW = (LONG)hdr->ScreenW;
             LONG newPrimH = (LONG)hdr->ScreenH;
@@ -1517,7 +1515,6 @@ DwmComposeLoop(HANDLE hStopEvent)
             primH = newPrimH;
             g_originX = newOriginX;
             g_originY = newOriginY;
-            canvasOrientation = hdr->Orientation;
             DwmShadowInit(hdcScreen);
             if (!DwmGpuComposeIsActive())
             {

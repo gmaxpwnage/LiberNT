@@ -67,7 +67,7 @@ HANDLE NTAPI PsGetProcessId(PEPROCESS Process) { return NULL; }
 PWND FASTCALL UserGetWindowObject(HWND hWnd) { return NULL; }
 
 NTSTATUS WddmBridgeSetCompositorSourceOwner(const LUID *Luid, ULONG Source, HANDLE ProcessId, ULONG_PTR Wnd,
-                                            ULONGLONG Generation, ULONG Width, ULONG Height, ULONG Rotation, BOOLEAN Own)
+                                            ULONGLONG Generation, ULONG Width, ULONG Height, BOOLEAN Own)
 {
     HOST_CHECK(!g_Flip.Stats.Scanout && !Own);
     return STATUS_SUCCESS;

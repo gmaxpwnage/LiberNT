@@ -170,16 +170,11 @@ START_TEST(SoftGpuVidPnPolicy)
             D3DKMDT_VPPS_CENTERED,
             D3DKMDT_VPPR_IDENTITY),
         "centered scaling is not implemented");
-    ok_bool_true(
-        SoftGpuVidPnActiveTransformSupported(
-            D3DKMDT_VPPS_IDENTITY,
-            D3DKMDT_VPPR_ROTATE90),
-        "active path turned by 90 degrees");
     ok_bool_false(
         SoftGpuVidPnActiveTransformSupported(
             D3DKMDT_VPPS_IDENTITY,
-            D3DKMDT_VPPR_UNPINNED),
-        "active rotation must be pinned");
+            D3DKMDT_VPPR_ROTATE90),
+        "rotation is not implemented");
 }
 
 /* EOF */

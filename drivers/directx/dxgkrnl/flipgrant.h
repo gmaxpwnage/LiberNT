@@ -74,9 +74,7 @@ DxgkpFlipRefused(const RXGK_FLIP_REQUEST *Request, PDXGKP_COMPOSITOR_SOURCE_OWNE
         Reason |= 1;
     else
         Reason |= (Owner->Flip.Reliable ? 0 : 2) | (Owner->Flip.Failed ? 4 : 0) | (Owner->Flip.Front ? 0 : 8) |
-                  (Owner->Flip.Pending ? 16 : 0) | (Owner->Flip.Phase != DxgFlipComposed ? 32 : 0) |
-                  /* Only the frames of the compositor are turned for the path */
-                  (Owner->Rotation != D3DDDI_ROTATION_IDENTITY ? 2048 : 0);
+                  (Owner->Flip.Pending ? 16 : 0) | (Owner->Flip.Phase != DxgFlipComposed ? 32 : 0);
     if (Adapter)
         Reason |= (Adapter->FlipCaps.FlipIndependent ? 0 : 64) | (Adapter->FlipCaps.FlipOnVSyncMmIo ? 0 : 128) |
                   (DxgkDisableIndependentFlip ? 256 : 0) | (DxgkpFlipMode(Adapter, &Owner->Flip) ? 0 : 512) |
@@ -86,7 +84,7 @@ DxgkpFlipRefused(const RXGK_FLIP_REQUEST *Request, PDXGKP_COMPOSITOR_SOURCE_OWNE
     Reported = Reason & ~Passing;
     DXGKRNL_ERR("Direct display: no grant for source %u, reasons 0x%03X (1 owner changed, 2 flips not confirmed, "
                 "4 a direct flip was lost, 8 nothing shown yet, 0x10 flip pending, 0x20 other state, "
-                "0x40 no independent flip, 0x80 no vsync flip, 0x100 turned off, 0x200 mode or reset, 0x400 format, 0x800 turned)\n",
+                "0x40 no independent flip, 0x80 no vsync flip, 0x100 turned off, 0x200 mode or reset, 0x400 format)\n",
                 Request->Source, Reason & 0xFFFF);
 }
 
@@ -119,8 +117,7 @@ DxgkpFlipControl(const RXGK_FLIP_REQUEST *Request)
         else if (Request->Action == RXGK_FLIP_GRANT && Owner->Process == PsGetCurrentProcess() &&
                  Process && Process != Owner->Process && Wake && Request->Window && Request->Update &&
                  Request->Frame.Set.Count >= 2 && Request->Frame.Set.Count <= RTL_NUMBER_OF(Source->Set.Shares) &&
-                 Request->Revision > Source->Revision && Source->Reliable && !Source->Failed && Owner->Device &&
-                 Owner->Rotation == D3DDDI_ROTATION_IDENTITY)
+                 Request->Revision > Source->Revision && Source->Reliable && !Source->Failed && Owner->Device)
         {
             PDXGKRNL_ADAPTER Adapter = Owner->Device->Adapter;
             PDXGKP_SOURCE_OWNER_ADAPTER_STATE State = DxgkpFindSourceOwnerAdapterLocked(Adapter);

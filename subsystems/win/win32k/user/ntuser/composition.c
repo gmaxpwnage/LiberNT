@@ -722,8 +722,6 @@ typedef struct _DWM_GPU_OUTPUT_SLOT
     volatile LONG Width;
     volatile LONG Height;
     volatile LONG VidPnSourceId;
-    /* D3DDDI_ROTATION: the sides of the window are exchanged against those of a frame that lies on its side */
-    volatile LONG Rotation;
     DWM_GPU_OUTPUT_OWNER Owner;
 } DWM_GPU_OUTPUT_SLOT;
 
@@ -740,7 +738,6 @@ IntCompositionClearGpuOutputWindow(_Inout_ DWM_GPU_OUTPUT_SLOT *Slot)
     InterlockedExchange(&Slot->Width, 0);
     InterlockedExchange(&Slot->Height, 0);
     InterlockedExchange(&Slot->VidPnSourceId, 0);
-    InterlockedExchange(&Slot->Rotation, 0);
 }
 
 static NTSTATUS
@@ -762,7 +759,7 @@ IntCompositionReleaseGpuOutput(_Inout_ DWM_GPU_OUTPUT_SLOT *Slot, _In_ BOOL Forc
                      Slot->Owner.VidPnSourceId,
                      Slot->Owner.ProcessId,
                      Slot->Owner.Window,
-                     Slot->Owner.Generation, 0, 0, 0, FALSE);
+                     Slot->Owner.Generation, 0, 0, FALSE);
         /* Device/process rundown may have retired this exact generation.
          * Ownership release never acknowledges a GPU surface read. */
         if (Status == STATUS_NOT_FOUND)
@@ -841,8 +838,7 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
     {
         if ((ULONG_PTR)Slot->Window == (ULONG_PTR)Request->Window &&
             Slot->Width == (LONG)Request->Width &&
-            Slot->Height == (LONG)Request->Height &&
-            Slot->Rotation == (LONG)Request->Rotation)
+            Slot->Height == (LONG)Request->Height)
         {
             return STATUS_SUCCESS;
         }
@@ -867,7 +863,7 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
     Status = WddmBridgeSetCompositorSourceOwner(
                  &Owner.AdapterLuid, Owner.VidPnSourceId, Owner.ProcessId,
                  Owner.Window, Owner.Generation,
-                 Request->Width, Request->Height, Request->Rotation, TRUE);
+                 Request->Width, Request->Height, TRUE);
     if (!NT_SUCCESS(Status))
         return Status;
 
@@ -877,7 +873,6 @@ IntCompositionClaimGpuOutput(_In_ const DWM_GPU_OUTPUT *Request, _In_ PWND Windo
     InterlockedExchange(&Slot->Width, (LONG)Request->Width);
     InterlockedExchange(&Slot->Height, (LONG)Request->Height);
     InterlockedExchange(&Slot->VidPnSourceId, (LONG)Owner.VidPnSourceId);
-    InterlockedExchange(&Slot->Rotation, (LONG)Request->Rotation);
     KeMemoryBarrier();
     InterlockedExchangePointer((PVOID volatile *)&Slot->Window,
                                (PVOID)Owner.Window);
@@ -5614,8 +5609,7 @@ IntCompositionIsGpuOutputPresent(_In_opt_ HWND Window,
                                  _Out_opt_ PULONG VidPnSourceId)
 {
     ULONG_PTR Registered;
-    LONG X, Y, Width, Height, Source, Rotation;
-    BOOL Swapped;
+    LONG X, Y, Width, Height, Source;
     ULONG Index;
 
     if (Window == NULL || SourceRect == NULL || DestinationRect == NULL ||
@@ -5637,8 +5631,6 @@ IntCompositionIsGpuOutputPresent(_In_opt_ HWND Window,
         Width = InterlockedCompareExchange(&Slot->Width, 0, 0);
         Height = InterlockedCompareExchange(&Slot->Height, 0, 0);
         Source = InterlockedCompareExchange(&Slot->VidPnSourceId, 0, 0);
-        Rotation = InterlockedCompareExchange(&Slot->Rotation, 0, 0);
-        Swapped = Rotation == D3DDDI_ROTATION_90 || Rotation == D3DDDI_ROTATION_270;
         if (Registered != (ULONG_PTR)InterlockedCompareExchangePointer(
                 (PVOID volatile *)&Slot->Window, NULL, NULL))
             return FALSE;
@@ -5646,8 +5638,7 @@ IntCompositionIsGpuOutputPresent(_In_opt_ HWND Window,
             SourceRect->left != 0 || SourceRect->top != 0 ||
             SourceRect->right != Width || SourceRect->bottom != Height ||
             DestinationRect->left != X || DestinationRect->top != Y ||
-            DestinationRect->right - X != (Swapped ? Height : Width) ||
-            DestinationRect->bottom - Y != (Swapped ? Width : Height))
+            DestinationRect->right - X != Width || DestinationRect->bottom - Y != Height)
             return FALSE;
         if (VidPnSourceId != NULL)
             *VidPnSourceId = (ULONG)Source;
@@ -7279,9 +7270,6 @@ IntCompositionDwmGetFrame(_In_ PVOID pUser)
         Frame.CloseProgress = (ULONG)(ULONG_PTR)UserGetProp(UserGetDesktopWindow(), AtomDwmCloseTransitionProgress, FALSE);
     Frame.ClosedCount = g_DwmClosedCount;
     Frame.Displays = gpmdev != NULL ? gpmdev->cDev : 1;
-    if (gpmdev != NULL && gpmdev->ppdevGlobal != NULL && gpmdev->ppdevGlobal->pdmwDev != NULL &&
-        (gpmdev->ppdevGlobal->pdmwDev->dmFields & DM_DISPLAYORIENTATION))
-        Frame.Orientation = gpmdev->ppdevGlobal->pdmwDev->dmDisplayOrientation;
     Frame.GlassClip = UserGetDesktopWindow() != NULL && AtomDwmGlassClip != 0 &&
                       UserGetProp(UserGetDesktopWindow(), AtomDwmGlassClip, FALSE) != NULL;
     C_ASSERT(sizeof(Frame.Shadow) == 2 * LNT_SHADOW_LAYERS * sizeof(DWM_SHADOW_LAYER));
@@ -7604,8 +7592,7 @@ IntCompositionDwmSetGpuOutput(_In_ PVOID pUser)
         return IntCompositionReleaseGpuOutput(&g_DwmGpuOutputs[Request.Output], FALSE);
     if (Request.Width == 0 || Request.Height == 0 ||
         Request.Width > MAXLONG || Request.Height > MAXLONG ||
-        Request.Window > MAXULONG_PTR ||
-        Request.Rotation < D3DDDI_ROTATION_IDENTITY || Request.Rotation > D3DDDI_ROTATION_270)
+        Request.Window > MAXULONG_PTR)
     {
         return STATUS_INVALID_PARAMETER;
     }
