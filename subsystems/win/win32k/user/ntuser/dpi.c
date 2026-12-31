@@ -903,6 +903,15 @@ UserDpiIsPhysicalDC(_In_opt_ HDC hDC)
     return Physical;
 }
 
+/* The frame of a virtualized top-level window is drawn in physical pixels */
+BOOL
+UserDpiIsFrameDC(_In_ HDC hDC)
+{
+    PWND Wnd = ValidateHwndNoErr(IntWindowFromDCEx(hDC, DCX_WINDOW));
+
+    return Wnd != NULL && UserIsDesktopWindow(Wnd->spwndParent);
+}
+
 static PWND
 UserDpiTopLevel(_In_ PWND Wnd)
 {

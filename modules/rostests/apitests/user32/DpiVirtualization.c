@@ -88,6 +88,53 @@ TestMetrics(UINT Dpi)
 }
 
 static void
+ok_system_region_(const char *file, int line, HDC hDC, const RECT *Expected, const char *What)
+{
+    HRGN Region = CreateRectRgn(0, 0, 0, 0);
+    RECT Box;
+
+    ok_(file, line)(GetRandomRgn(hDC, Region, SYSRGN) == 1, "%s: GetRandomRgn failed\n", What);
+    GetRgnBox(Region, &Box);
+    ok_(file, line)(EqualRect(&Box, Expected), "%s: system region %ld,%ld,%ld,%ld, expected %ld,%ld,%ld,%ld\n", What,
+                    Box.left, Box.top, Box.right, Box.bottom, Expected->left, Expected->top, Expected->right, Expected->bottom);
+    DeleteObject(Region);
+}
+#define ok_system_region(hDC, Expected, What) ok_system_region_(__FILE__, __LINE__, hDC, Expected, What)
+
+static void
+TestSystemRegion(HWND hWnd)
+{
+    RECT Rect;
+    HWND Child;
+    HDC hDC;
+
+    GetClientRect(hWnd, &Rect);
+    MapWindowPoints(hWnd, NULL, (POINT *)&Rect, 2);
+    hDC = GetDC(hWnd);
+    ok_system_region(hDC, &Rect, "client");
+    ReleaseDC(hWnd, hDC);
+
+    GetWindowRect(hWnd, &Rect);
+    hDC = GetWindowDC(hWnd);
+    ok_system_region(hDC, &Rect, "window");
+    ReleaseDC(hWnd, hDC);
+
+    Child = CreateWindowExW(0, L"DpiVirtualizationTest", L"", WS_CHILD | WS_VISIBLE, 31, 47, 101, 53,
+                            hWnd, NULL, GetModuleHandleW(NULL), NULL);
+    ok(Child != NULL, "CreateWindowExW failed\n");
+    if (!Child)
+        return;
+    GetWindowRect(Child, &Rect);
+    hDC = GetDC(Child);
+    ok_system_region(hDC, &Rect, "child client");
+    ReleaseDC(Child, hDC);
+    hDC = GetWindowDC(Child);
+    ok_system_region(hDC, &Rect, "child window");
+    ReleaseDC(Child, hDC);
+    DestroyWindow(Child);
+}
+
+static void
 TestWindow(UINT Dpi)
 {
     DPI_AWARENESS_CONTEXT Previous;
@@ -132,6 +179,8 @@ TestWindow(UINT Dpi)
     GetClientRect(hWnd, &Client);
     ok(Client.right == SizeCx && Client.bottom == SizeCy, "Client %ldx%ld, WM_SIZE %dx%d\n",
        Client.right, Client.bottom, SizeCx, SizeCy);
+
+    TestSystemRegion(hWnd);
 
     SetCursorPos(Origin.x + 30, Origin.y + 40);
     GetCursorPos(&Cursor);

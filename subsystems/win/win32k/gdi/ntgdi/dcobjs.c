@@ -769,6 +769,17 @@ NtGdiGetRandomRgn(
     PDC pdc;
     PREGION prgnSrc = NULL;
     PREGION prgnDest;
+    PREGION prgnLogical;
+    POINT Origin;
+    BOOL Virtual = FALSE, Physical = FALSE;
+
+    if (iCode == SYSRGN && UserDpiIsVirtualizationActive())
+    {
+        UserEnterShared();
+        Virtual = UserDpiIsVirtualWindow(ValidateHwndNoErr(IntWindowFromDC(hdc)));
+        Physical = Virtual && UserDpiIsFrameDC(hdc);
+        UserLeave();
+    }
 
     pdc = DC_LockDc(hdc);
     if (!pdc)
@@ -826,12 +837,28 @@ NtGdiGetRandomRgn(
         {
             /// \todo FIXME This is not really correct, since we already modified the region
             if (pdc->fs & DC_REDIRECTION)
-                ret = REGION_bOffsetRgn(prgnDest, pdc->erclWindow.left, pdc->erclWindow.top);
+            {
+                Origin.x = pdc->erclWindow.left;
+                Origin.y = pdc->erclWindow.top;
+                /* The backing of a DPI-unaware window has its client area in logical pixels */
+                if (Virtual && !Physical)
+                    UserDpiPointToLogical(&Origin);
+                ret = REGION_bOffsetRgn(prgnDest, Origin.x, Origin.y);
+            }
             else if (pdc->dctype == DCTYPE_DIRECT)
                 ret = REGION_bOffsetRgn(prgnDest, pdc->ptlDCOrig.x + pdc->ppdev->ptlOrigion.x,
                                         pdc->ptlDCOrig.y + pdc->ppdev->ptlOrigion.y);
             else
                 ret = REGION_bOffsetRgn(prgnDest, pdc->ptlDCOrig.x, pdc->ptlDCOrig.y);
+
+            if (ret == 1 && Virtual && (Physical || !(pdc->fs & DC_REDIRECTION)))
+            {
+                prgnLogical = UserDpiCreateLogicalRegion(prgnDest);
+                if (prgnLogical == NULL || IntGdiCombineRgn(prgnDest, prgnLogical, NULL, RGN_COPY) == ERROR)
+                    ret = -1;
+                if (prgnLogical != NULL)
+                    REGION_Delete(prgnLogical);
+            }
         }
     }
 
