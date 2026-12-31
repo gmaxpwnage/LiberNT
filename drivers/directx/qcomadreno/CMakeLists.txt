@@ -8,6 +8,7 @@ add_cd_file(TARGET qcomadreno DESTINATION libernt/system32/drivers FOR all)
 add_driver_inf(qcomadreno qcomadreno.inf)
 
 if(QCOM_ADRENO_FIRMWARE_DIR)
+    message(WARNING "QCOM_ADRENO_FIRMWARE_DIR is set: images of this build hold files that belong to others. Never share them. Without it, fwimport.exe copies the files from the phone itself.")
     file(GLOB _qcom_adreno_firmware ${QCOM_ADRENO_FIRMWARE_DIR}/a630_sqe.fw ${QCOM_ADRENO_FIRMWARE_DIR}/a630_gmu.bin
          ${QCOM_ADRENO_FIRMWARE_DIR}/a615_zap.mdt ${QCOM_ADRENO_FIRMWARE_DIR}/a615_zap.b*)
     foreach(_qcom_adreno_file ${_qcom_adreno_firmware})

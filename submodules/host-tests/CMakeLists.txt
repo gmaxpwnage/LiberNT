@@ -67,6 +67,7 @@ option(HOST_TEST_BATTERY "Build native battery driver tests" ON)
 option(HOST_TEST_CAMERA "Build native camera app tests" ON)
 option(HOST_TEST_QCOMCAM "Build native Qualcomm camera driver tests" ON)
 option(HOST_TEST_QCOMFP "Build native Qualcomm fingerprint driver tests" ON)
+option(HOST_TEST_FWIMPORT "Build native phone firmware import tests" ON)
 option(HOST_TEST_ACPI "Build native firmware table tests" ON)
 option(HOST_TEST_HALTIME "Build native HAL time arithmetic tests" ON)
 option(HOST_TEST_HALEXT "Build native HAL extension tests" ON)
@@ -645,6 +646,10 @@ endif()
 
 if(BUILD_TESTING AND HOST_TEST_QCOMFP)
     add_subdirectory(qcomfp)
+endif()
+
+if(BUILD_TESTING AND HOST_TEST_FWIMPORT)
+    add_subdirectory(fwimport)
 endif()
 
 if(BUILD_TESTING)

@@ -1,0 +1,8 @@
+; PROJECT:     LiberNT Phone Firmware Import
+; LICENSE:     GPL-2.0-or-later (https://spdx.org/licenses/GPL-2.0-or-later)
+; PURPOSE:     Copies the firmware of a phone from its Android partitions at the first start
+; COPYRIGHT:   Copyright 2026 LiberNT
+
+[AddReg]
+
+HKLM,"SYSTEM\CurrentControlSet\Control\Session Manager","BootExecute",0x00010008,"fwimport"

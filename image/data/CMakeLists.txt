@@ -18,7 +18,7 @@ add_registry_inf(
     hivebcd.inf)
 
 if(ARCH STREQUAL "arm64")
-    add_registry_inf(hivesys_arm64.inf)
+    add_registry_inf(hivesys_arm64.inf hivesys_phone.inf)
     if(RPI3_SUPPORT OR RPI4_SUPPORT OR RPI5_SUPPORT OR APPLE_SILICON_SUPPORT)
         add_registry_inf(hivesys_cyw43455.inf)
     endif()
