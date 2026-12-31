@@ -2738,11 +2738,11 @@ DriverDatabaseRecordConfiguration(
     IN PCWSTR Section,
     IN const GUID *ClassGuid)
 {
-    WCHAR Path[LINE_LEN + 32], Service[LINE_LEN], ServiceSection[LINE_LEN], Included[1024];
+    WCHAR Path[LINE_LEN + 32], Service[LINE_LEN], ServiceSection[LINE_LEN], DeviceService[LINE_LEN] = L"", Included[1024];
     DWORD IncludedLength = 0, Field, FieldCount;
     INFCONTEXT Context;
     HKEY Configuration, Services;
-    BOOL Found, Associated = FALSE;
+    BOOL Found, Finish, Associated = FALSE;
     INT Flags;
 
     swprintf(Path, ARRAY_SIZE(Path), L"Configurations\\%s", Section);
@@ -2751,11 +2751,10 @@ DriverDatabaseRecordConfiguration(
 
     DriverDatabaseSetDword(Configuration, L"ConfigScope", 0xF7F);
     swprintf(Path, ARRAY_SIZE(Path), L"%s.CoInstallers", Section);
-    DriverDatabaseSetDword(Configuration, L"ConfigFlags",
-                           (SetupFindFirstLineW(hInf, Path, NULL, &Context) ||
-                            IsEqualGUID(ClassGuid, &GUID_DEVCLASS_NET) ||
-                            IsEqualGUID(ClassGuid, &GUID_DEVCLASS_MEDIA) ||
-                            IsEqualGUID(ClassGuid, &GUID_DEVCLASS_PORTS)) ? CONFIGFLAG_FINISH_INSTALL : 0);
+    Finish = SetupFindFirstLineW(hInf, Path, NULL, &Context) ||
+             IsEqualGUID(ClassGuid, &GUID_DEVCLASS_NET) ||
+             IsEqualGUID(ClassGuid, &GUID_DEVCLASS_MEDIA) ||
+             IsEqualGUID(ClassGuid, &GUID_DEVCLASS_PORTS);
 
     Included[0] = UNICODE_NULL;
     for (Found = SetupFindFirstLineW(hInf, Section, L"Include", &Context);
@@ -2785,6 +2784,7 @@ DriverDatabaseRecordConfiguration(
             if (!Associated && SetupGetIntField(&Context, 2, &Flags) && (Flags & SPSVCINST_ASSOCSERVICE))
             {
                 DriverDatabaseSetString(Configuration, L"Service", Service);
+                lstrcpyW(DeviceService, Service);
                 Associated = TRUE;
             }
 
@@ -2805,6 +2805,10 @@ DriverDatabaseRecordConfiguration(
     swprintf(Path, ARRAY_SIZE(Path), L"%s.HW", Section);
     DriverDatabaseRecordRegistry(hInf, Configuration, L"Device", Path, Configuration);
     DriverDatabaseRecordRegistry(hInf, Configuration, L"Driver", Section, NULL);
+    /* The recording above opened the included files */
+    Finish = Finish || SETUPAPI_HasAbsoluteRegistry(hInf, Path, DeviceService) ||
+             SETUPAPI_HasAbsoluteRegistry(hInf, Section, DeviceService);
+    DriverDatabaseSetDword(Configuration, L"ConfigFlags", Finish ? CONFIGFLAG_FINISH_INSTALL : 0);
 
     RegCloseKey(Configuration);
 }

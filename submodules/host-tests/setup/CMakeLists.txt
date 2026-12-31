@@ -31,6 +31,7 @@ target_include_directories(setup_driver_generator PRIVATE ${LIBERNT_HOST_SOURCE_
 target_compile_options(setup_driver_generator PRIVATE -std=gnu99 -fshort-wchar -w)
 host_c_test(NAME setup.driver_finish SOURCE t_driver_finish.c COMPONENT setupapi
     LIBS setup_driver_generator mkhive_inflib mkhive_unicode)
+host_c_test(NAME setup.absolute_registry SOURCE t_absolute_registry.c COMPONENT setupapi)
 
 add_executable(setup_inf_buffer t_inf_buffer.c)
 target_compile_definitions(setup_inf_buffer PRIVATE INFLIB_HOST TARGET_amd64 _CRT_SECURE_NO_WARNINGS __NO_CTYPE_INLINES __LIBERNT__)

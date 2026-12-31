@@ -10,15 +10,15 @@
 #undef main
 
 unsigned long
-InboxFlags(const char *Guid, int CoInstallers)
+InboxFlags(const char *Guid, const char *Sections)
 {
-    char Text[512], *Line;
+    char Text[1024], *Line;
     unsigned long Flags = ~0UL;
     INF_FILE File = { "test.inf", "test.inf", NULL };
     ULONG ErrorLine;
 
     snprintf(Text, sizeof(Text), "[Version]\r\nSignature=\"$Windows NT$\"\r\nClassGUID=%s\r\n[Install]\r\nCopyFiles=Files\r\n%s",
-             Guid, CoInstallers ? "[Install.CoInstallers]\r\nAddReg=Values\r\n" : "");
+             Guid, Sections);
     if (InfHostOpenBufferedFile(&File.Inf, Text, strlen(Text), 0, &ErrorLine) != 0)
         return Flags;
     Out = tmpfile();

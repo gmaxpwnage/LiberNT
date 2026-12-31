@@ -65,6 +65,8 @@ static unsigned ArchNumber;
 static FILE *Out;
 static STRING_LIST BaseServices;
 static STRING_LIST DefinedServices;
+static char *DeviceService;
+static int AbsoluteEntries;
 
 static void *
 Allocate(size_t Size)
@@ -605,6 +607,24 @@ HasDirectoryId(const char *Text)
     return 0;
 }
 
+/* The kernel only copies the keys of the device. An entry anywhere else needs the installer, except for the driver's own service,
+ * since a device that the boot or the setup needs cannot wait for it */
+static void
+NoteAbsoluteEntry(PINFCONTEXT Context)
+{
+    static const char Services[] = SERVICES_KEY "\\";
+    char *SubKey = Field(Context, 2), *Service = NULL;
+    size_t Length = DeviceService ? strlen(DeviceService) : 0;
+
+    if (SubKey)
+        NormalizeKeyPath(SubKey);
+    if (SubKey && Length && EqualPrefix(SubKey, Services, sizeof(Services) - 1))
+        Service = SubKey + sizeof(Services) - 1;
+    if (!Service || !EqualPrefix(Service, DeviceService, Length) || (Service[Length] && Service[Length] != '\\'))
+        AbsoluteEntries = 1;
+    free(SubKey);
+}
+
 static void
 EmitAddRegSection(INF_SET *Set, const char *Section, const char *Prefix, const char *FriendlyNameKey)
 {
@@ -621,6 +641,8 @@ EmitAddRegSection(INF_SET *Set, const char *Section, const char *Prefix, const c
         Root = Field(Context, 1);
         if (!Root || !Equal(Root, "HKR"))
         {
+            if (Root && *Root)
+                NoteAbsoluteEntry(Context);
             free(Root);
             continue;
         }
@@ -980,6 +1002,7 @@ EmitServices(INF_SET *Set, HINF Inf, const char *Section, const char *Key, int *
         {
             PutSz(Key, "Service", Service);
             *Associated = 1;
+            DeviceService = Duplicate(Service);
         }
 
         ServiceSection = Field(Context, 3);
@@ -1003,21 +1026,20 @@ EmitConfiguration(INF_FILE *File, const char *PackageKey, const char *Section)
     INF_SET Set = { { File->Inf }, 1 };
     PINFCONTEXT Context;
     char *Key, *Path, *Needed, *Prefix, *ClassGuid;
-    int Found, Associated = 0;
+    int Found, Finish, Associated = 0;
     long Count, Index;
 
     Key = Format("%s\\Configurations\\%s", PackageKey, Section);
     PutDword(Key, "ConfigScope", 0xF7F);
     Path = Format("%s.CoInstallers", Section);
-    Found = FindFirst(File->Inf, Path, NULL, &Context);
-    if (Found)
+    Finish = FindFirst(File->Inf, Path, NULL, &Context);
+    if (Finish)
         InfHostFreeContext(Context);
     ClassGuid = LineField(File->Inf, "Version", "ClassGUID", 1);
     if (ClassGuid && (Equal(ClassGuid, NET_CLASS_GUID) || Equal(ClassGuid, MEDIA_CLASS_GUID) ||
                       Equal(ClassGuid, PORTS_CLASS_GUID)))
-        Found = 1;
+        Finish = 1;
     free(ClassGuid);
-    PutDword(Key, "ConfigFlags", Found ? CONFIGFLAG_FINISH_INSTALL : 0);
     free(Path);
 
     AddIncludes(&Set, File->Inf, Section, &Included);
@@ -1044,6 +1066,7 @@ EmitConfiguration(INF_FILE *File, const char *PackageKey, const char *Section)
         InfHostFreeContext(Context);
     }
     free(Path);
+    AbsoluteEntries = 0;
 
     Path = Format("%s.Filters", Section);
     if (FindFirst(File->Inf, Path, "AddFilter", &Context))
@@ -1076,6 +1099,9 @@ EmitConfiguration(INF_FILE *File, const char *PackageKey, const char *Section)
     Prefix = Format("%s\\Driver", Key);
     EmitRelativeRegistry(&Set, Section, Prefix);
     free(Prefix);
+    PutDword(Key, "ConfigFlags", Finish || AbsoluteEntries ? CONFIGFLAG_FINISH_INSTALL : 0);
+    free(DeviceService);
+    DeviceService = NULL;
     free(Key);
 }
 

@@ -565,6 +565,7 @@ BOOL EnumerateSectionsStartingWith(HINF hInf, LPCWSTR pStr, FIND_CALLBACK Callba
 BOOL SETUPAPI_GetRawStringField(PINFCONTEXT context, DWORD index, PWSTR buffer, DWORD size);
 
 BOOL SETUPAPI_RecordRelativeRegistry(HINF hinf, PCWSTR section, HKEY key_root, HKEY property_root);
+BOOL SETUPAPI_HasAbsoluteRegistry(HINF hinf, PCWSTR section, PCWSTR service);
 
 BOOL SETUP_InstallClassProperties(HINF InfHandle, PCWSTR SectionName);
 

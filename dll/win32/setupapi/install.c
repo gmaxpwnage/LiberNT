@@ -1866,6 +1866,58 @@ BOOL SETUPAPI_RecordRelativeRegistry( HINF hinf, PCWSTR section, HKEY key_root, 
 }
 
 
+struct absolute_callback_info
+{
+    PCWSTR service;
+    BOOL found;
+};
+
+static BOOL absolute_registry_callback( HINF hinf, PCWSTR field, void *arg )
+{
+    static const WCHAR services[] = L"SYSTEM\\CurrentControlSet\\Services\\";
+    struct absolute_callback_info *info = arg;
+    WCHAR root[8], key[MAX_INF_STRING_LENGTH], *name;
+    INFCONTEXT context;
+    BOOL ok;
+
+    for (ok = SetupFindFirstLineW( hinf, field, NULL, &context ); ok && !info->found; ok = SetupFindNextLine( &context, &context ))
+    {
+        if (!SetupGetStringFieldW( &context, 1, root, ARRAYSIZE(root), NULL ) || !root[0] || !strcmpiW( root, L"HKR" ))
+            continue;
+        if (!SetupGetStringFieldW( &context, 2, key, ARRAYSIZE(key), NULL ))
+            key[0] = 0;
+        for (name = key; *name == '\\'; name++);
+        if (info->service[0] && !strncmpiW( name, services, ARRAYSIZE(services) - 1 ))
+        {
+            name += ARRAYSIZE(services) - 1;
+            if (!strncmpiW( name, info->service, strlenW( info->service ) ))
+            {
+                name += strlenW( info->service );
+                if (!*name || *name == '\\')
+                    continue;
+            }
+        }
+        info->found = TRUE;
+    }
+    return TRUE;
+}
+
+static BOOL absolute_needs_callback( HINF hinf, PCWSTR field, void *arg )
+{
+    return iterate_section_fields( hinf, field, AddReg, absolute_registry_callback, arg );
+}
+
+/* TRUE if a section writes to the registry outside of the keys of the device and of its service, which the kernel does not do */
+BOOL SETUPAPI_HasAbsoluteRegistry( HINF hinf, PCWSTR section, PCWSTR service )
+{
+    struct absolute_callback_info info = { service, FALSE };
+
+    iterate_section_fields( hinf, section, Needs, absolute_needs_callback, &info );
+    iterate_section_fields( hinf, section, AddReg, absolute_registry_callback, &info );
+    return info.found;
+}
+
+
 static BOOL hardware_registry_callback( HINF hinf, PCWSTR field, void *arg )
 {
     struct registry_callback_info *info = arg;
