@@ -3,7 +3,7 @@ add_rc_deps(camera.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/lang/ru-RU.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/lang/zh-CN.rc
     ${CMAKE_CURRENT_SOURCE_DIR}/res/camera.exe.manifest)
-add_executable(camera window.cpp capture.c layout.c point.c shot.c turn.c camera.rc)
+add_executable(camera window.cpp capture.c layout.c list.c point.c shot.c turn.c camera.rc)
 set_property(TARGET camera PROPERTY CXX_STANDARD 17)
 set_property(TARGET camera PROPERTY CXX_STANDARD_REQUIRED ON)
 set_module_type(camera win32gui UNICODE)

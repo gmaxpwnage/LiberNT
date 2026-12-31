@@ -82,6 +82,7 @@ private:
     void PaintMessage(const DRAWITEMSTRUCT *Item);
 
     BOOL m_Created = FALSE;
+    BOOL m_AsksCamera = FALSE;
     HWND m_Tips = NULL;
     HWND m_Light = NULL;
     CAMERA_PLACES m_Places = {};
@@ -420,7 +421,9 @@ CameraWindow::ChangeCamera()
     for (Index = 0; CaptureCameraName(Index, Name, ARRAYSIZE(Name)); Index++)
         AppendMenuW(Menu, MF_STRING, Index + 1, Name);
     CheckMenuRadioItem(Menu, 1, Index, CaptureCurrentCamera() + 1, MF_BYCOMMAND);
+    m_AsksCamera = TRUE;
     Index = AskMenu(Menu, ID_CAMERA);
+    m_AsksCamera = FALSE;
     if (Index >= 0)
         CaptureChooseCamera(Index);
 }
@@ -610,6 +613,13 @@ CameraWindow::HandleMessage(UINT Message, WPARAM WParam, LPARAM LParam)
 
         case WM_APP_LIGHT:
             ShowLight((BOOL)WParam);
+            return 0;
+
+        case WM_APP_CAMERAS:
+            /* Its items are places in the list as it was */
+            if (m_AsksCamera)
+                EndMenu();
+            Arrange();
             return 0;
 
         case WM_APP_STATUS:

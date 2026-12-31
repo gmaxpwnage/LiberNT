@@ -20,6 +20,8 @@
 #define WM_APP_LIGHT    (WM_APP + 4)
 /* Autofocus moved the lens */
 #define WM_APP_FOCUS    (WM_APP + 5)
+/* Other cameras than before, the picture goes on */
+#define WM_APP_CAMERAS  (WM_APP + 6)
 
 /* The order of the strings from IDS_FOCUS_AUTO on */
 typedef enum _FOCUS_MODE

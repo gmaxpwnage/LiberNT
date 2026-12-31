@@ -23,10 +23,10 @@
 #include <cfgmgr32.h>
 #include <devpkey.h>
 #include "capture.h"
+#include "list.h"
 #include "point.h"
 #include "turn.h"
 
-#define MAX_CAMERAS     16
 #define CAMERA_RETRY_MS 1000
 #define MAX_POWER       100
 #define MARKER_SHARE    50
@@ -82,9 +82,10 @@ static CAMERA_FORMAT Formats[256];
 static LONG FormatCount;
 static LONG CurrentFormat = -1;
 static volatile LONG RequestedCamera = -1;
-static WCHAR CameraNames[MAX_CAMERAS][128];
-static LONG CameraCount;
-static LONG CurrentCamera;
+/* The frame lock protects it */
+static CAMERA_LIST Cameras;
+/* A camera came or went */
+static HANDLE CamerasChanged;
 static volatile LONG FlashMode = FlashAuto;
 static volatile LONG PhotoRequested;
 static WCHAR PhotoName[64];
@@ -726,6 +727,79 @@ HandlePhoto(SHOT *Shot, const CAMERA_FORMAT *Format, IWICImagingFactory *Factory
 }
 
 static BOOL
+LoadCameras(IMFActivate **Devices, UINT32 Count)
+{
+    LONG Index;
+    BOOL Found;
+
+    EnterCriticalSection(&FrameLock);
+    Cameras.Count = min(Count, MAX_CAMERAS);
+    for (Index = 0; Index < Cameras.Count; Index++)
+    {
+        if (FAILED(IMFActivate_GetString(Devices[Index], &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, Cameras.Names[Index], CAMERA_NAME, NULL)))
+            LoadStringW(GetModuleHandleW(NULL), IDS_TITLE, Cameras.Names[Index], CAMERA_NAME);
+        if (FAILED(IMFActivate_GetString(Devices[Index], &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK, Cameras.Links[Index], CAMERA_LINK, NULL)))
+            Cameras.Links[Index][0] = 0;
+    }
+    Found = ListUpdate(&Cameras);
+    LeaveCriticalSection(&FrameLock);
+    return Found;
+}
+
+static UINT32
+FindCameras(IMFActivate ***Devices)
+{
+    IMFAttributes *Attributes = NULL;
+    UINT32 Count = 0;
+
+    *Devices = NULL;
+    if (FAILED(MFCreateAttributes(&Attributes, 1)))
+        return 0;
+    if (FAILED(IMFAttributes_SetGUID(Attributes, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)) ||
+        FAILED(MFEnumDeviceSources(Attributes, Devices, &Count)))
+    {
+        Count = 0;
+    }
+    IMFAttributes_Release(Attributes);
+    return Count;
+}
+
+static void
+FreeCameras(IMFActivate **Devices, UINT32 Count)
+{
+    UINT32 Index;
+
+    for (Index = 0; Index < Count; Index++)
+        IMFActivate_Release(Devices[Index]);
+    CoTaskMemFree(Devices);
+}
+
+/* FALSE if the camera that streams is gone */
+static BOOL
+RefreshCameras(void)
+{
+    IMFActivate **Devices;
+    UINT32 Count = FindCameras(&Devices);
+    BOOL Found = LoadCameras(Devices, Count);
+
+    FreeCameras(Devices, Count);
+    PostMessageW(MainWindow, WM_APP_CAMERAS, 0, 0);
+    return Found;
+}
+
+static DWORD CALLBACK
+CameraNotify(HCMNOTIFICATION Notification, PVOID Context, CM_NOTIFY_ACTION Action, PCM_NOTIFY_EVENT_DATA Data, DWORD Size)
+{
+    UNREFERENCED_PARAMETER(Notification);
+    UNREFERENCED_PARAMETER(Context);
+    UNREFERENCED_PARAMETER(Data);
+    UNREFERENCED_PARAMETER(Size);
+    if (Action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL || Action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL)
+        SetEvent(CamerasChanged);
+    return ERROR_SUCCESS;
+}
+
+static BOOL
 StreamFrames(IMFSourceReader *Reader, const CAMERA_FORMAT *Format, IWICImagingFactory *Factory, BYTE *Work, SHOT *Shot)
 {
     while (!StopRequested && RequestedFormat < 0 && RequestedCamera < 0)
@@ -736,6 +810,8 @@ StreamFrames(IMFSourceReader *Reader, const CAMERA_FORMAT *Format, IWICImagingFa
         LONGLONG Time = 0;
         BYTE *Data = NULL;
 
+        if (WaitForSingleObject(CamerasChanged, 0) == WAIT_OBJECT_0 && !RefreshCameras())
+            return FALSE;
         if (FAILED(IMFSourceReader_ReadSample(Reader, FIRST_VIDEO_STREAM, 0, &Stream, &Flags, &Time, &Sample)))
             return FALSE;
         if (Flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_ENDOFSTREAM))
@@ -817,23 +893,6 @@ RunCamera(IMFMediaSource *Source, IWICImagingFactory *Factory, BYTE **Work)
     CloseTorch();
 }
 
-static void
-LoadCameras(IMFActivate **Devices, UINT32 Count)
-{
-    LONG Index;
-
-    EnterCriticalSection(&FrameLock);
-    CameraCount = min(Count, MAX_CAMERAS);
-    for (Index = 0; Index < CameraCount; Index++)
-    {
-        if (FAILED(IMFActivate_GetString(Devices[Index], &MF_DEVSOURCE_ATTRIBUTE_FRIENDLY_NAME, CameraNames[Index], ARRAYSIZE(CameraNames[Index]), NULL)))
-            LoadStringW(GetModuleHandleW(NULL), IDS_TITLE, CameraNames[Index], ARRAYSIZE(CameraNames[Index]));
-    }
-    if (CurrentCamera >= CameraCount)
-        CurrentCamera = 0;
-    LeaveCriticalSection(&FrameLock);
-}
-
 /* An interface of its own for each camera of a device that has several, otherwise the device has the location */
 static void
 LoadLocation(IMFActivate *Activate)
@@ -874,39 +933,40 @@ LoadLocation(IMFActivate *Activate)
 static DWORD WINAPI
 CaptureThread(PVOID Parameter)
 {
+    static const GUID Category = { STATIC_KSCATEGORY_VIDEO_CAMERA };
+    CM_NOTIFY_FILTER Filter = { sizeof(Filter) };
     IWICImagingFactory *Factory = NULL;
-    IMFAttributes *Attributes = NULL;
+    HCMNOTIFICATION Notification = NULL;
     BYTE *Work = NULL;
 
     UNREFERENCED_PARAMETER(Parameter);
 
     CoInitializeEx(NULL, COINIT_MULTITHREADED);
     CoCreateInstance(&CLSID_WICImagingFactory, NULL, CLSCTX_INPROC_SERVER, &IID_IWICImagingFactory, (void **)&Factory);
-
-    if (FAILED(MFCreateAttributes(&Attributes, 1)) ||
-        FAILED(IMFAttributes_SetGUID(Attributes, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE, &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_GUID)))
-    {
-        SetStatus(IDS_NO_CAMERA);
-        goto done;
-    }
+    Filter.FilterType = CM_NOTIFY_FILTER_TYPE_DEVICEINTERFACE;
+    Filter.u.DeviceInterface.ClassGuid = Category;
+    if (CM_Register_Notification(&Filter, NULL, CameraNotify, &Notification) != CR_SUCCESS)
+        Notification = NULL;
 
     while (!StopRequested)
     {
-        IMFActivate **Devices = NULL;
+        IMFActivate **Devices;
         IMFMediaSource *Source = NULL;
-        UINT32 Count = 0, Index;
         LONG Wanted = InterlockedExchange(&RequestedCamera, -1);
+        UINT32 Count = FindCameras(&Devices);
 
-        if (Wanted >= 0)
-            CurrentCamera = Wanted;
-        if (SUCCEEDED(MFEnumDeviceSources(Attributes, &Devices, &Count)))
-            LoadCameras(Devices, Count);
-        else
-            Count = 0;
-        if (Count != 0 &&
-            SUCCEEDED(IMFActivate_ActivateObject(Devices[CurrentCamera], &IID_IMFMediaSource, (void **)&Source)))
+        if (!LoadCameras(Devices, Count))
         {
-            LoadLocation(Devices[CurrentCamera]);
+            /* The number on the command line, or another camera in place of one that is gone */
+            EnterCriticalSection(&FrameLock);
+            if (ListChoose(&Cameras, Cameras.Chosen[0] ? 0 : Wanted) || ListChoose(&Cameras, 0))
+                ListUpdate(&Cameras);
+            LeaveCriticalSection(&FrameLock);
+        }
+        if (Count != 0 &&
+            SUCCEEDED(IMFActivate_ActivateObject(Devices[Cameras.Current], &IID_IMFMediaSource, (void **)&Source)))
+        {
+            LoadLocation(Devices[Cameras.Current]);
             RunCamera(Source, Factory, &Work);
             IMFMediaSource_Shutdown(Source);
             IMFMediaSource_Release(Source);
@@ -915,18 +975,14 @@ CaptureThread(PVOID Parameter)
         {
             SetStatus(IDS_NO_CAMERA);
         }
-
-        for (Index = 0; Index < Count; Index++)
-            IMFActivate_Release(Devices[Index]);
-        CoTaskMemFree(Devices);
+        FreeCameras(Devices, Count);
 
         if (!StopRequested && RequestedCamera < 0)
-            Sleep(CAMERA_RETRY_MS);
+            WaitForSingleObject(CamerasChanged, CAMERA_RETRY_MS);
     }
 
-done:
-    if (Attributes)
-        IMFAttributes_Release(Attributes);
+    if (Notification)
+        CM_Unregister_Notification(Notification);
     if (Factory)
         IWICImagingFactory_Release(Factory);
     free(Work);
@@ -957,6 +1013,9 @@ CaptureStart(HWND Window, LONG Camera, LONG Format)
     RequestedCamera = Camera;
     RequestedFormat = Format;
     if (FAILED(MFStartup(MF_VERSION, MFSTARTUP_FULL)))
+        return FALSE;
+    CamerasChanged = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!CamerasChanged)
         return FALSE;
     CaptureThreadHandle = CreateThread(NULL, 0, CaptureThread, NULL, 0, NULL);
     return CaptureThreadHandle != NULL;
@@ -1017,9 +1076,9 @@ CaptureCameraName(LONG Index, WCHAR *Name, UINT Size)
     BOOL Found;
 
     EnterCriticalSection(&FrameLock);
-    Found = Index < CameraCount;
+    Found = Index < Cameras.Count;
     if (Found)
-        lstrcpynW(Name, CameraNames[Index], Size);
+        lstrcpynW(Name, Cameras.Names[Index], Size);
     LeaveCriticalSection(&FrameLock);
     return Found;
 }
@@ -1027,13 +1086,19 @@ CaptureCameraName(LONG Index, WCHAR *Name, UINT Size)
 LONG
 CaptureCurrentCamera(void)
 {
-    return CurrentCamera;
+    return Cameras.Current;
 }
 
 void
 CaptureChooseCamera(LONG Index)
 {
-    InterlockedExchange(&RequestedCamera, Index);
+    BOOL Chosen;
+
+    EnterCriticalSection(&FrameLock);
+    Chosen = ListChoose(&Cameras, Index);
+    LeaveCriticalSection(&FrameLock);
+    if (Chosen)
+        InterlockedExchange(&RequestedCamera, Index);
 }
 
 FLASH_MODE
