@@ -203,7 +203,7 @@ QcmPollAudio(
         Device->AudioOpen = TRUE;
     }
     More = QcmLinkPoll(Link);
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
         Call |= Device->Link.Cell.Status.Calls[Index].State != 0;
     Link->Playback.Wanted = Device->SoundOn;
     QcmAudioPoll(Link, Call, Milliseconds);

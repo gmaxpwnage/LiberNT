@@ -30,3 +30,4 @@ In safe mode only the services allowed for it start.
 ## More about services
 
 - [Fingerprint sensors](biometric-sensors.md)
+- [Cellular radios](cellular-radios.md)

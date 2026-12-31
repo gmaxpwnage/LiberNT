@@ -47,11 +47,11 @@ QcnDataClass(
 {
     ULONG Class = WWAN_DATA_CLASS_NONE;
 
-    if (Radios & (1UL << QCCELL_RADIO_GSM))
+    if (Radios & (1UL << CELLRADIO_RADIO_GSM))
         Class |= WWAN_DATA_CLASS_GPRS;
-    if (Radios & (1UL << QCCELL_RADIO_UMTS))
+    if (Radios & (1UL << CELLRADIO_RADIO_UMTS))
         Class |= WWAN_DATA_CLASS_UMTS;
-    if (Radios & (1UL << QCCELL_RADIO_LTE))
+    if (Radios & (1UL << CELLRADIO_RADIO_LTE))
         Class |= WWAN_DATA_CLASS_LTE;
     return Class;
 }
@@ -67,14 +67,14 @@ QcnReadyState(
         return WwanReadyStateOff;
     switch (Modem->Status.Sim)
     {
-        case QCCELL_SIM_READY:
+        case CELLRADIO_SIM_READY:
             return Modem->Identity.SimKnown ? WwanReadyStateInitialized : WwanReadyStateOff;
-        case QCCELL_SIM_ABSENT:
+        case CELLRADIO_SIM_ABSENT:
             return WwanReadyStateSimNotInserted;
-        case QCCELL_SIM_BAD:
+        case CELLRADIO_SIM_BAD:
             return WwanReadyStateBadSim;
-        case QCCELL_SIM_PIN:
-        case QCCELL_SIM_PUK:
+        case CELLRADIO_SIM_PIN:
+        case CELLRADIO_SIM_PUK:
             return WwanReadyStateDeviceLocked;
         default:
             return WwanReadyStateOff;
@@ -105,9 +105,9 @@ QcnObstacle(
 static
 ULONG
 QcnSignalStrength(
-    _In_ const QCCELL_STATUS *Status)
+    _In_ const CELLRADIO_STATUS *Status)
 {
-    if (Status->Registration != QCCELL_REGISTERED || Status->SignalStrength >= 0)
+    if (Status->Registration != CELLRADIO_REGISTERED || Status->SignalStrength >= 0)
         return WWAN_RSSI_UNKNOWN;
     if (Status->SignalStrength <= -113)
         return WWAN_RSSI_VALID_MIN;
@@ -133,19 +133,19 @@ QcnSignalIsNews(
 static
 WWAN_REGISTER_STATE
 QcnRegisterState(
-    _In_ const QCCELL_STATUS *Status)
+    _In_ const CELLRADIO_STATUS *Status)
 {
     if (!Status->Online)
         return WwanRegisterStateDeregistered;
     switch (Status->Registration)
     {
-        case QCCELL_NOT_REGISTERED:
+        case CELLRADIO_NOT_REGISTERED:
             return WwanRegisterStateDeregistered;
-        case QCCELL_REGISTERED:
+        case CELLRADIO_REGISTERED:
             return Status->Roaming ? WwanRegisterStateRoaming : WwanRegisterStateHome;
-        case QCCELL_SEARCHING:
+        case CELLRADIO_SEARCHING:
             return WwanRegisterStateSearching;
-        case QCCELL_DENIED:
+        case CELLRADIO_DENIED:
             return WwanRegisterStateDenied;
         default:
             return WwanRegisterStateUnknown;
@@ -185,8 +185,8 @@ QcnDescribe(
     _Out_ PQCN_ANSWER Answer)
 {
     const QCCELL_IDENTITY *Identity = &Modem->Identity;
-    const QCCELL_STATUS *State = &Modem->Status;
-    BOOLEAN Registered = State->Online && State->Registration == QCCELL_REGISTERED;
+    const CELLRADIO_STATUS *State = &Modem->Status;
+    BOOLEAN Registered = State->Online && State->Registration == CELLRADIO_REGISTERED;
     ULONG Size = 0;
 
     RtlZeroMemory(Answer, sizeof(*Answer));
@@ -284,9 +284,9 @@ QcnDescribe(
         case QcnPin:
             Size = sizeof(Answer->Pin);
             Answer->Pin.uStatus = Status;
-            if (State->Sim != QCCELL_SIM_PIN && State->Sim != QCCELL_SIM_PUK)
+            if (State->Sim != CELLRADIO_SIM_PIN && State->Sim != CELLRADIO_SIM_PUK)
                 break;
-            Answer->Pin.PinInfo.PinType = State->Sim == QCCELL_SIM_PIN ? WwanPinTypePin1 : WwanPinTypePuk1;
+            Answer->Pin.PinInfo.PinType = State->Sim == CELLRADIO_SIM_PIN ? WwanPinTypePin1 : WwanPinTypePuk1;
             Answer->Pin.PinInfo.PinState = WwanPinStateEnter;
             Answer->Pin.PinInfo.AttemptsRemaining = State->SimAttempts;
             break;

@@ -10,7 +10,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <hostcheck.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 
 static BOOL ToFile(const SYSTEMTIME *Time, FILETIME *File)
 {

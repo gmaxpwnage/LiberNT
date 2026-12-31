@@ -5,7 +5,6 @@
 
 set(LNTCONFIG_PROFILE_PACKAGES
     fwimport
-    phone
     qcah4
     qcmodem
     qcomadreno

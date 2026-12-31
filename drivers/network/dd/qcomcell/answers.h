@@ -34,7 +34,7 @@ typedef enum _QCN_SUBJECT
 
 typedef struct _QCN_MODEM
 {
-    QCCELL_STATUS Status;
+    CELLRADIO_STATUS Status;
     QCCELL_IDENTITY Identity;
     ULONG ConnectionId;
     WWAN_ACTIVATION_STATE Activation;

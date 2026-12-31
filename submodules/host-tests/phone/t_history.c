@@ -11,7 +11,7 @@
 #include <string.h>
 #include <wchar.h>
 #include <hostcheck.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "base/applications/phone/history.c"
 
 static HISTORY History;
@@ -162,8 +162,8 @@ static void Unread(void)
     HOST_CHECK(!wcscmp(Key, L"bank"));
 }
 
-static QCCELL_CALL Modem[QCCELL_CALL_COUNT];
-static HISTORY_CALL Followed[QCCELL_CALL_COUNT];
+static CELLRADIO_CALL Modem[CELLRADIO_CALL_COUNT];
+static HISTORY_CALL Followed[CELLRADIO_CALL_COUNT];
 
 static ULONG Follow(ULONG Ticks)
 {
@@ -183,29 +183,29 @@ static void SetCall(ULONG Place, UCHAR Id, UCHAR State, UCHAR Incoming, const ch
 static void Calls(void)
 {
     /* Answered, while the clock runs over */
-    SetCall(0, 1, QCCELL_CALL_INCOMING, 1, "");
+    SetCall(0, 1, CELLRADIO_CALL_INCOMING, 1, "");
     HOST_CHECK(!Follow(0xfffff000));
-    SetCall(0, 1, QCCELL_CALL_ACTIVE, 1, "5550101234");
+    SetCall(0, 1, CELLRADIO_CALL_ACTIVE, 1, "5550101234");
     HOST_CHECK(!Follow(0xfffffc18));
     /* A second one waits in another place, and is missed */
-    SetCall(3, 2, QCCELL_CALL_WAITING, 0, "5550109999");
+    SetCall(3, 2, CELLRADIO_CALL_WAITING, 0, "5550109999");
     HOST_CHECK(!Follow(0));
-    SetCall(3, 2, QCCELL_CALL_ENDED, 0, "5550109999");
+    SetCall(3, 2, CELLRADIO_CALL_ENDED, 0, "5550109999");
     HOST_CHECK(Follow(1000) == 1 && History.Entries[0].Kind == HistoryMissed && !wcscmp(History.Entries[0].Number, L"5550109999"));
-    SetCall(0, 0, QCCELL_CALL_NONE, 0, "");
+    SetCall(0, 0, CELLRADIO_CALL_NONE, 0, "");
     HOST_CHECK(Follow(4000) == 1 && History.Entries[1].Kind == HistoryIncoming && History.Entries[1].Seconds == 5);
     HOST_CHECK(!wcscmp(History.Entries[1].Number, L"5550101234") && History.Entries[1].Time.wYear == 2026);
     HOST_CHECK(!Follow(5000));
     /* Nobody answers */
-    SetCall(0, 1, QCCELL_CALL_ALERTING, 0, "*100#");
+    SetCall(0, 1, CELLRADIO_CALL_ALERTING, 0, "*100#");
     HOST_CHECK(!Follow(6000));
-    SetCall(0, 0, QCCELL_CALL_NONE, 0, "");
+    SetCall(0, 0, CELLRADIO_CALL_NONE, 0, "");
     HOST_CHECK(Follow(9000) == 1 && History.Entries[2].Kind == HistoryOutgoing && !History.Entries[2].Seconds);
     /* Declined */
-    SetCall(0, 1, QCCELL_CALL_INCOMING, 1, "5550101234");
+    SetCall(0, 1, CELLRADIO_CALL_INCOMING, 1, "5550101234");
     HOST_CHECK(!Follow(9500));
     Followed[0].Declined = TRUE;
-    SetCall(0, 0, QCCELL_CALL_NONE, 0, "");
+    SetCall(0, 0, CELLRADIO_CALL_NONE, 0, "");
     HOST_CHECK(Follow(9900) == 1 && History.Entries[3].Kind == HistoryIncoming && !History.Entries[3].Seconds);
     HistoryFree(&History);
 }
@@ -216,18 +216,18 @@ static void Pick(void)
     ULONG Place;
 
     ZeroMemory(Modem, sizeof(Modem));
-    HOST_CHECK(HistoryPickCall(Modem) == QCCELL_CALL_COUNT);
-    SetCall(1, 1, QCCELL_CALL_ENDED, 1, "");
-    HOST_CHECK(HistoryPickCall(Modem) == QCCELL_CALL_COUNT);
-    SetCall(2, 2, QCCELL_CALL_ACTIVE, 1, "");
+    HOST_CHECK(HistoryPickCall(Modem) == CELLRADIO_CALL_COUNT);
+    SetCall(1, 1, CELLRADIO_CALL_ENDED, 1, "");
+    HOST_CHECK(HistoryPickCall(Modem) == CELLRADIO_CALL_COUNT);
+    SetCall(2, 2, CELLRADIO_CALL_ACTIVE, 1, "");
     HOST_CHECK(HistoryPickCall(Modem) == 2);
-    SetCall(4, 3, QCCELL_CALL_HELD, 1, "");
+    SetCall(4, 3, CELLRADIO_CALL_HELD, 1, "");
     HOST_CHECK(HistoryPickCall(Modem) == 2);
-    for (Place = 0; Place < QCCELL_CALL_COUNT; ++Place)
+    for (Place = 0; Place < CELLRADIO_CALL_COUNT; ++Place)
     {
-        QCCELL_CALL Old = Modem[Place];
+        CELLRADIO_CALL Old = Modem[Place];
 
-        SetCall(Place, 4, QCCELL_CALL_INCOMING, 1, "");
+        SetCall(Place, 4, CELLRADIO_CALL_INCOMING, 1, "");
         HOST_CHECK(HistoryPickCall(Modem) == Place);
         Modem[Place] = Old;
     }

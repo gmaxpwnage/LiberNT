@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <wchar.h>
 #include <phonesvc_c.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "pdu.h"
 #include "history.h"
 #include "client.h"
@@ -35,7 +35,7 @@ HANDLE
 PhoneOpen(VOID)
 {
     RPC_BINDING_HANDLE Binding = NULL;
-    QCCELL_STATUS Status;
+    CELLRADIO_STATUS Status;
     RPC_WSTR Text;
 
     if (RpcStringBindingComposeW(NULL, (RPC_WSTR)L"ncalrpc", NULL, (RPC_WSTR)L"phonesvc", NULL, &Text) != RPC_S_OK)
@@ -86,7 +86,7 @@ PhoneWait(
 BOOL
 PhoneGetStatus(
     _In_ HANDLE Radio,
-    _Out_ PQCCELL_STATUS Status)
+    _Out_ PCELLRADIO_STATUS Status)
 {
     DWORD Error;
 
@@ -107,18 +107,18 @@ PhoneGetStatus(
 
 UINT
 PhoneStatusString(
-    _In_ const QCCELL_STATUS *Status)
+    _In_ const CELLRADIO_STATUS *Status)
 {
-    if (Status->Sim == QCCELL_SIM_ABSENT)
+    if (Status->Sim == CELLRADIO_SIM_ABSENT)
         return IDS_NO_SIM;
-    return Status->Registration == QCCELL_REGISTERED ? IDS_STATUS : IDS_SEARCHING;
+    return Status->Registration == CELLRADIO_REGISTERED ? IDS_STATUS : IDS_SEARCHING;
 }
 
 static
 ULONG
 PhoneRequest(
     _In_ HANDLE Radio,
-    _In_ PQCCELL_REQUEST Request)
+    _In_ PCELLRADIO_REQUEST Request)
 {
     DWORD Number = 0, Error;
 
@@ -142,7 +142,7 @@ PhoneDial(
     _In_ HANDLE Radio,
     _In_z_ PCWSTR Number)
 {
-    QCCELL_REQUEST Request = { QccellDial };
+    CELLRADIO_REQUEST Request = { CellRadioDial };
     ULONG Length = 0;
 
     /* People write numbers with spaces, dashes and brackets */
@@ -150,7 +150,7 @@ PhoneDial(
     {
         if ((*Number >= L'0' && *Number <= L'9') || *Number == L'*' || *Number == L'#' || (*Number == L'+' && !Length))
         {
-            if (Length == QCCELL_NUMBER_LENGTH)
+            if (Length == CELLRADIO_NUMBER_LENGTH)
                 break;
             Request.Number[Length++] = (CHAR)*Number;
         }
@@ -172,7 +172,7 @@ PhoneAnswer(
     _In_ HANDLE Radio,
     _In_ ULONG Call)
 {
-    QCCELL_REQUEST Request = { QccellAnswer, Call };
+    CELLRADIO_REQUEST Request = { CellRadioAnswer, Call };
 
     return PhoneRequest(Radio, &Request);
 }
@@ -182,7 +182,7 @@ PhoneEnd(
     _In_ HANDLE Radio,
     _In_ ULONG Call)
 {
-    QCCELL_REQUEST Request = { QccellEnd, Call };
+    CELLRADIO_REQUEST Request = { CellRadioEnd, Call };
 
     return PhoneRequest(Radio, &Request);
 }
@@ -195,7 +195,7 @@ PhoneSendPart(
     _In_ UCHAR Reference,
     _In_ ULONG Part)
 {
-    QCCELL_REQUEST Request = { QccellSendMessage };
+    CELLRADIO_REQUEST Request = { CellRadioSendMessage };
 
     Request.Length = (UCHAR)PduEncode(Number, Text, Reference, Part, Request.Pdu);
     if (!Request.Length)
@@ -212,10 +212,10 @@ PhoneSendTones(
     _In_ ULONG Call,
     _In_z_ PCWSTR Keys)
 {
-    QCCELL_REQUEST Request = { QccellSendTones, Call };
+    CELLRADIO_REQUEST Request = { CellRadioSendTones, Call };
     ULONG Length;
 
-    for (Length = 0; Keys[Length] && Length < QCCELL_NUMBER_LENGTH; ++Length)
+    for (Length = 0; Keys[Length] && Length < CELLRADIO_NUMBER_LENGTH; ++Length)
         Request.Number[Length] = (CHAR)Keys[Length];
     return PhoneRequest(Radio, &Request);
 }

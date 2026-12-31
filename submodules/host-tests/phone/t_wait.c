@@ -22,7 +22,7 @@ static NTSTATUS Wait(PIRP Irp, PULONG Buffer, ULONG File)
     Stack = Irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)(Irp + 1);
     Stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
     Stack->FileObject = &Files[File];
-    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_QCCELL_WAIT;
+    Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_CELLRADIO_WAIT;
     Stack->Parameters.DeviceIoControl.InputBufferLength = Stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(ULONG);
     Irp->AssociatedIrp.SystemBuffer = Buffer;
     Irp->IoStatus.Status = STATUS_PENDING;

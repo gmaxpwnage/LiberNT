@@ -38,7 +38,7 @@ typedef struct _QCM_CLIENT_REQUEST
     BOOLEAN Waits;
     BOOLEAN Runs;
     ULONG Number;
-    QCCELL_REQUEST Request;
+    CELLRADIO_REQUEST Request;
 } QCM_CLIENT_REQUEST, *PQCM_CLIENT_REQUEST;
 
 typedef struct _QCM_DEVICE
@@ -48,6 +48,7 @@ typedef struct _QCM_DEVICE
     PDEVICE_OBJECT Lower;
     UNICODE_STRING InterfaceName;
     UNICODE_STRING NetworkName;
+    UNICODE_STRING RadioName;
     UNICODE_STRING SoundName;
     UNICODE_STRING SensorName;
 
@@ -86,7 +87,7 @@ typedef struct _QCM_DEVICE
     PQCCELL_PACKET_ROUTINE NetworkPacket;
     PVOID NetworkContext;
     BOOLEAN NetworkIsNew;
-    QCCELL_STATUS NetworkStatus;
+    CELLRADIO_STATUS NetworkStatus;
 
     /* The sound driver. The lock is held while its routine runs. */
     KMUTEX SoundLock;
@@ -102,19 +103,18 @@ typedef struct _QCM_DEVICE
 
     /* What user mode sees of the cellular radio */
     KSPIN_LOCK CellLock;
-    BOOLEAN CellLink;
-    QCCELL_STATUS CellStatus;
+    CELLRADIO_STATUS CellStatus;
     QCCELL_SETTINGS CellSettings;
     BOOLEAN CellSettingsAreNew;
     ULONG CellRequestNumber;
-    QCM_CLIENT_REQUEST CellRequests[QCCELL_REQUEST_CLASSES];
+    QCM_CLIENT_REQUEST CellRequests[CELLRADIO_REQUEST_CLASSES];
     ULONG FirstMessage;
     /* Requests that wait for another state than the one they name */
     ULONG StateNumber;
     IO_CSQ WaitQueue;
     LIST_ENTRY WaitList;
     KSPIN_LOCK WaitLock;
-    QCCELL_MESSAGE Messages[QCM_CELL_MESSAGE_COUNT];
+    CELLRADIO_MESSAGE Messages[QCM_CELL_MESSAGE_COUNT];
 } QCM_DEVICE, *PQCM_DEVICE;
 
 /* hardware.c */
@@ -238,11 +238,6 @@ QcmCellHandleClients(
 BOOLEAN
 QcmCellPollPackets(
     _Inout_ PQCM_DEVICE Device);
-
-VOID
-QcmCellSetLink(
-    _Inout_ PQCM_DEVICE Device,
-    _In_ BOOLEAN Create);
 
 /* Ends the waiting of one file, or of all */
 VOID

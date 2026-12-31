@@ -137,7 +137,7 @@ ProximityStop(VOID)
 
 BOOL
 ProximityFollowCalls(
-    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls)
+    _In_reads_(CELLRADIO_CALL_COUNT) const CELLRADIO_CALL *Calls)
 {
     BOOLEAN Talking = EarIsTalking(Calls), Changed, Covers;
 

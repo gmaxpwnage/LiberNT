@@ -17,16 +17,16 @@ Start(VOID)
 {
     memset(&Modem, 0, sizeof(Modem));
     Modem.Identity.DeviceKnown = Modem.Identity.SimKnown = TRUE;
-    Modem.Identity.Radios = (1 << QCCELL_RADIO_GSM) | (1 << QCCELL_RADIO_UMTS) | (1 << QCCELL_RADIO_LTE);
+    Modem.Identity.Radios = (1 << CELLRADIO_RADIO_GSM) | (1 << CELLRADIO_RADIO_UMTS) | (1 << CELLRADIO_RADIO_LTE);
     strcpy(Modem.Identity.Device, "001122334455667");
     strcpy(Modem.Identity.Subscriber, "001019876543210");
     strcpy(Modem.Identity.HomeOperator, "Home");
     Modem.Identity.HomeCountryCode = 1;
     Modem.Identity.HomeNetworkCode = 1;
-    Modem.Status.Sim = QCCELL_SIM_READY;
+    Modem.Status.Sim = CELLRADIO_SIM_READY;
     Modem.Status.Online = Modem.Status.PacketAttached = TRUE;
-    Modem.Status.Registration = QCCELL_REGISTERED;
-    Modem.Status.Radio = QCCELL_RADIO_LTE;
+    Modem.Status.Registration = CELLRADIO_REGISTERED;
+    Modem.Status.Radio = CELLRADIO_RADIO_LTE;
     Modem.Status.CountryCode = 310;
     Modem.Status.NetworkCode = 26;
     Modem.Status.SignalStrength = -71;
@@ -73,12 +73,12 @@ TestReadiness(VOID)
 {
     static const struct { UCHAR Sim; WWAN_READY_STATE State; WWAN_STATUS Obstacle; } Expected[] =
     {
-        { QCCELL_SIM_UNKNOWN, WwanReadyStateOff, WWAN_STATUS_NOT_INITIALIZED },
-        { QCCELL_SIM_ABSENT, WwanReadyStateSimNotInserted, WWAN_STATUS_SIM_NOT_INSERTED },
-        { QCCELL_SIM_READY, WwanReadyStateInitialized, WWAN_STATUS_SUCCESS },
-        { QCCELL_SIM_PIN, WwanReadyStateDeviceLocked, WWAN_STATUS_PIN_REQUIRED },
-        { QCCELL_SIM_PUK, WwanReadyStateDeviceLocked, WWAN_STATUS_PIN_REQUIRED },
-        { QCCELL_SIM_BAD, WwanReadyStateBadSim, WWAN_STATUS_BAD_SIM },
+        { CELLRADIO_SIM_UNKNOWN, WwanReadyStateOff, WWAN_STATUS_NOT_INITIALIZED },
+        { CELLRADIO_SIM_ABSENT, WwanReadyStateSimNotInserted, WWAN_STATUS_SIM_NOT_INSERTED },
+        { CELLRADIO_SIM_READY, WwanReadyStateInitialized, WWAN_STATUS_SUCCESS },
+        { CELLRADIO_SIM_PIN, WwanReadyStateDeviceLocked, WWAN_STATUS_PIN_REQUIRED },
+        { CELLRADIO_SIM_PUK, WwanReadyStateDeviceLocked, WWAN_STATUS_PIN_REQUIRED },
+        { CELLRADIO_SIM_BAD, WwanReadyStateBadSim, WWAN_STATUS_BAD_SIM },
     };
     const WWAN_READY_INFO *Ready = &Answer.Ready.Info.ReadyInfo;
     ULONG Index;
@@ -143,7 +143,7 @@ TestNetwork(VOID)
     HOST_CHECK(IsText(Answer.Home.Provider.ProviderName, "Home"));
     HOST_CHECK(Answer.Home.Provider.ProviderState == WWAN_PROVIDER_STATE_HOME);
 
-    Modem.Status.Registration = QCCELL_SEARCHING;
+    Modem.Status.Registration = CELLRADIO_SEARCHING;
     QcnDescribe(&Modem, QcnRegistration, WWAN_STATUS_SUCCESS, &Answer);
     HOST_CHECK(Registration->RegisterState == WwanRegisterStateSearching);
     HOST_CHECK(Registration->ProviderId[0] == 0);
@@ -177,7 +177,7 @@ TestSignal(VOID)
         HOST_CHECK(Answer.Signal.SignalState.Rssi == Expected[Index].Coded);
         HOST_CHECK(Answer.Signal.SignalState.ErrorRate == WWAN_ERROR_RATE_UNKNOWN);
     }
-    Modem.Status.Registration = QCCELL_SEARCHING;
+    Modem.Status.Registration = CELLRADIO_SEARCHING;
     QcnDescribe(&Modem, QcnSignal, WWAN_STATUS_SUCCESS, &Answer);
     HOST_CHECK(Answer.Signal.SignalState.Rssi == WWAN_RSSI_UNKNOWN);
 
@@ -202,7 +202,7 @@ TestPin(VOID)
     QcnDescribe(&Modem, QcnPin, WWAN_STATUS_SUCCESS, &Answer);
     HOST_CHECK(Pin->PinType == WwanPinTypeNone);
     HOST_CHECK(Pin->PinState == WwanPinStateNone);
-    Modem.Status.Sim = QCCELL_SIM_PIN;
+    Modem.Status.Sim = CELLRADIO_SIM_PIN;
     Modem.Status.SimAttempts = 3;
     QcnDescribe(&Modem, QcnPin, WWAN_STATUS_SUCCESS, &Answer);
     HOST_CHECK(Pin->PinType == WwanPinTypePin1);

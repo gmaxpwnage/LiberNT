@@ -9,7 +9,7 @@
 #include <winioctl.h>
 #include <rpc.h>
 #include <phonesvc_c.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "call.h"
 
 /* The lowest byte of the parameter of a request is its kind */
@@ -89,7 +89,7 @@ ReadCall(
     _In_ RPC_BINDING_HANDLE Binding,
     _Out_ PCALL_STATE Call)
 {
-    DWORD Error, State = QCCELL_CALL_NONE;
+    DWORD Error, State = CELLRADIO_CALL_NONE;
 
     ZeroMemory(Call, sizeof(*Call));
     PHONE_CALL(Error, PhoneSvcGetCall(Binding, &Call->Id, &State, &Call->Seconds, _countof(Call->Number), Call->Number));
@@ -103,8 +103,8 @@ ReadCall(
     Call->Number[CALL_NUMBER_LENGTH] = UNICODE_NULL;
     Call->Ticks = GetTickCount();
     Call->Present = TRUE;
-    Call->Ringing = State == QCCELL_CALL_INCOMING || State == QCCELL_CALL_WAITING;
-    Call->Answered = State == QCCELL_CALL_ACTIVE || State == QCCELL_CALL_HELD;
+    Call->Ringing = State == CELLRADIO_CALL_INCOMING || State == CELLRADIO_CALL_WAITING;
+    Call->Answered = State == CELLRADIO_CALL_ACTIVE || State == CELLRADIO_CALL_HELD;
     return ERROR_SUCCESS;
 }
 
@@ -207,7 +207,7 @@ WINAPI
 RequestWork(
     _In_ PVOID Parameter)
 {
-    QCCELL_REQUEST Request = { 0 };
+    CELLRADIO_REQUEST Request = { 0 };
     RPC_BINDING_HANDLE Binding;
     DWORD Number, Error;
 
@@ -236,7 +236,7 @@ Request(
     _In_ ULONG Kind,
     _In_ DWORD Id)
 {
-    C_ASSERT(QccellSendTones < 1 << KIND_BITS);
+    C_ASSERT(CellRadioSendTones < 1 << KIND_BITS);
     /* The modem's numbers of calls are bytes */
     ASSERT(Id <= MAXUCHAR);
     if (!QueueUserWorkItem(RequestWork, (PVOID)(((ULONG_PTR)Id << KIND_BITS) | Kind), WT_EXECUTELONGFUNCTION))
@@ -247,12 +247,12 @@ VOID
 CallAnswer(
     _In_ DWORD Id)
 {
-    Request(QccellAnswer, Id);
+    Request(CellRadioAnswer, Id);
 }
 
 VOID
 CallEnd(
     _In_ DWORD Id)
 {
-    Request(QccellEnd, Id);
+    Request(CellRadioEnd, Id);
 }

@@ -9,7 +9,7 @@
 #ifndef INFINITE
 #define INFINITE 0xffffffff
 #endif
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "base/services/phonesvc/ear.h"
 #include <hostrt.h>
 
@@ -46,17 +46,17 @@ static EAR_ACTION Leave(ULONG Ticks)
 static VOID TestCalls(VOID)
 {
     static const BOOLEAN Talking[] = { FALSE, TRUE, FALSE, TRUE, TRUE, TRUE, TRUE, FALSE, TRUE, FALSE, TRUE };
-    QCCELL_CALL Calls[QCCELL_CALL_COUNT] = { 0 };
+    CELLRADIO_CALL Calls[CELLRADIO_CALL_COUNT] = { 0 };
     ULONG State;
 
     for (State = 0; State < RTL_NUMBER_OF(Talking); ++State)
     {
-        Calls[QCCELL_CALL_COUNT - 1].State = (UCHAR)State;
+        Calls[CELLRADIO_CALL_COUNT - 1].State = (UCHAR)State;
         HOST_CHECK_MSG(EarIsTalking(Calls) == Talking[State], "state %u", State);
     }
     /* A second call rings during the first */
-    Calls[0].State = QCCELL_CALL_WAITING;
-    Calls[1].State = QCCELL_CALL_ACTIVE;
+    Calls[0].State = CELLRADIO_CALL_WAITING;
+    Calls[1].State = CELLRADIO_CALL_ACTIVE;
     HOST_CHECK(EarIsTalking(Calls));
 }
 

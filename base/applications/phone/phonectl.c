@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <stdio.h>
 #include <wchar.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "pdu.h"
 #include "history.h"
 #include "client.h"
@@ -25,16 +25,16 @@ PrintAddress(
 static
 VOID
 PrintStatus(
-    _In_ const QCCELL_STATUS *Status)
+    _In_ const CELLRADIO_STATUS *Status)
 {
     static const PCWSTR Registrations[] = { L"not registered", L"registered", L"searching", L"refused by the network", L"unknown" };
     static const PCWSTR States[] = { L"none", L"starting", L"incoming", L"active", L"in progress", L"ringing", L"held", L"waiting", L"ending", L"ended", L"being set up" };
-    const QCCELL_CALL *Call;
+    const CELLRADIO_CALL *Call;
     ULONG Index;
 
     wprintf(L"radio: %ls, %ls%ls%ls\n", Status->Online ? L"on" : L"off",
             Status->Registration < ARRAYSIZE(Registrations) ? Registrations[Status->Registration] : L"unknown",
-            Status->Radio == QCCELL_RADIO_LTE ? L", LTE" : L"", Status->Roaming ? L", roaming" : L"");
+            Status->Radio == CELLRADIO_RADIO_LTE ? L", LTE" : L"", Status->Roaming ? L", roaming" : L"");
     wprintf(L"network: %hs (%lu %02lu), signal %ld dBm\n", Status->Operator, Status->CountryCode, Status->NetworkCode, Status->SignalPower);
     wprintf(L"calls: %ls, messages: %ls, own number: %ls\n", Status->VoiceReady ? L"ready" : L"not ready",
             Status->MessagesReady ? L"ready" : L"not ready", Status->OwnNumber[0] ? L"known" : L"not known");
@@ -45,10 +45,10 @@ PrintStatus(
         PrintAddress(L"  name server", Status->Data.NameServers[0]);
         wprintf(L"  largest packet %lu\n", Status->Data.PacketMaximum);
     }
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
     {
         Call = &Status->Calls[Index];
-        if (Call->State != QCCELL_CALL_NONE)
+        if (Call->State != CELLRADIO_CALL_NONE)
         {
             wprintf(L"call %u: %ls, %ls\n", Call->Id, Call->Incoming ? L"to this phone" : L"from this phone",
                     Call->State < ARRAYSIZE(States) ? States[Call->State] : L"unknown");
@@ -78,7 +78,7 @@ WaitForRequest(
     _In_ ULONG Class,
     _In_ ULONG Request)
 {
-    QCCELL_STATUS Status;
+    CELLRADIO_STATUS Status;
     ULONG Started = GetTickCount();
 
     if (!Request)
@@ -107,7 +107,7 @@ FindNumber(
     _Out_writes_z_(Size) PWSTR Number,
     _In_ ULONG Size)
 {
-    QCCELL_STATUS Status;
+    CELLRADIO_STATUS Status;
 
     if (wcscmp(Typed, L"self"))
     {
@@ -135,11 +135,11 @@ Call(
     _In_ ULONG Seconds)
 {
     ULONG Started = GetTickCount(), Elapsed, Index;
-    QCCELL_STATUS Status, Last = { 0 };
+    CELLRADIO_STATUS Status, Last = { 0 };
     BOOL Seen = FALSE, Active;
     int Result;
 
-    Result = WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneDial(Radio, Number)) != 0;
+    Result = WaitForRequest(Radio, CELLRADIO_CLASS_CALLS, PhoneDial(Radio, Number)) != 0;
     while (!Result && PhoneGetStatus(Radio, &Status))
     {
         Elapsed = GetTickCount() - Started;
@@ -149,8 +149,8 @@ Call(
             PrintStatus(&Status);
             Last = Status;
         }
-        for (Active = FALSE, Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
-            Active |= Status.Calls[Index].State != QCCELL_CALL_NONE && Status.Calls[Index].State != QCCELL_CALL_ENDED;
+        for (Active = FALSE, Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
+            Active |= Status.Calls[Index].State != CELLRADIO_CALL_NONE && Status.Calls[Index].State != CELLRADIO_CALL_ENDED;
         if (Seen && !Active)
         {
             wprintf(L"the other side or the network ended the call\n");
@@ -159,10 +159,10 @@ Call(
         Seen |= Active;
         if (Elapsed >= Seconds * 1000)
         {
-            for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+            for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
             {
-                if (Status.Calls[Index].State != QCCELL_CALL_NONE && Status.Calls[Index].State != QCCELL_CALL_ENDED)
-                    Result |= WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneEnd(Radio, Status.Calls[Index].Id)) != 0;
+                if (Status.Calls[Index].State != CELLRADIO_CALL_NONE && Status.Calls[Index].State != CELLRADIO_CALL_ENDED)
+                    Result |= WaitForRequest(Radio, CELLRADIO_CLASS_CALLS, PhoneEnd(Radio, Status.Calls[Index].Id)) != 0;
             }
             break;
         }
@@ -188,7 +188,7 @@ SendText(
     }
     for (Part = 0; Part < Count; ++Part)
     {
-        if (WaitForRequest(Radio, QCCELL_CLASS_MESSAGES, PhoneSendPart(Radio, Number, Text, Reference, Part)))
+        if (WaitForRequest(Radio, CELLRADIO_CLASS_MESSAGES, PhoneSendPart(Radio, Number, Text, Reference, Part)))
             return 1;
     }
     return 0;
@@ -201,7 +201,7 @@ WaitUntilReady(
     _In_ ULONG Seconds)
 {
     ULONG Started = GetTickCount();
-    QCCELL_STATUS Status;
+    CELLRADIO_STATUS Status;
     BOOL Ready = FALSE;
 
     while (PhoneGetStatus(Radio, &Status))
@@ -222,8 +222,8 @@ wmain(
     WCHAR **Arguments)
 {
     PCWSTR Command = Count > 1 ? Arguments[1] : L"";
-    WCHAR Number[QCCELL_NUMBER_LENGTH + 2];
-    QCCELL_STATUS Status;
+    WCHAR Number[CELLRADIO_NUMBER_LENGTH + 2];
+    CELLRADIO_STATUS Status;
     HANDLE Radio;
     int Result = 0;
 
@@ -244,15 +244,15 @@ wmain(
     else if (!wcscmp(Command, L"read"))
         PrintItems(Radio);
     else if (!wcscmp(Command, L"dial") && Count == 3)
-        Result = WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneDial(Radio, Number)) != 0;
+        Result = WaitForRequest(Radio, CELLRADIO_CLASS_CALLS, PhoneDial(Radio, Number)) != 0;
     else if (!wcscmp(Command, L"call") && Count == 4)
         Result = Call(Radio, Number, wcstoul(Arguments[3], NULL, 10));
     else if (!wcscmp(Command, L"answer") && Count == 3)
-        Result = WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneAnswer(Radio, wcstoul(Arguments[2], NULL, 10))) != 0;
+        Result = WaitForRequest(Radio, CELLRADIO_CLASS_CALLS, PhoneAnswer(Radio, wcstoul(Arguments[2], NULL, 10))) != 0;
     else if (!wcscmp(Command, L"tones") && Count == 4)
-        Result = WaitForRequest(Radio, QCCELL_CLASS_TONES, PhoneSendTones(Radio, wcstoul(Arguments[2], NULL, 10), Arguments[3])) != 0;
+        Result = WaitForRequest(Radio, CELLRADIO_CLASS_TONES, PhoneSendTones(Radio, wcstoul(Arguments[2], NULL, 10), Arguments[3])) != 0;
     else if (!wcscmp(Command, L"end") && Count == 3)
-        Result = WaitForRequest(Radio, QCCELL_CLASS_CALLS, PhoneEnd(Radio, wcstoul(Arguments[2], NULL, 10))) != 0;
+        Result = WaitForRequest(Radio, CELLRADIO_CLASS_CALLS, PhoneEnd(Radio, wcstoul(Arguments[2], NULL, 10))) != 0;
     else
     {
         wprintf(L"phonectl status | wait SECONDS | send NUMBER|self TEXT | read | dial NUMBER|self | call NUMBER|self SECONDS | answer CALL | tones CALL KEYS | end CALL\n");

@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include <libernt/debug.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "pdu.h"
 #include "history.h"
 #include "store.h"
@@ -18,7 +18,7 @@
 #define PART_LETTER                 L'P'
 #define PART_LINE_LENGTH            (2 + 2 * PDU_MAXIMUM + 2)
 
-C_ASSERT(QCCELL_PDU_MAXIMUM == PDU_MAXIMUM);
+C_ASSERT(CELLRADIO_PDU_MAXIMUM == PDU_MAXIMUM);
 C_ASSERT(PDU_NUMBER_LENGTH + 1 <= HISTORY_NUMBER_LENGTH);
 
 VOID

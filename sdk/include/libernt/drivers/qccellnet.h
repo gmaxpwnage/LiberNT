@@ -7,13 +7,18 @@
 
 #pragma once
 
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
+
+#ifdef DEFINE_GUID
+/* The modem driver registers this GUID as a device interface and answers IRP_MN_QUERY_INTERFACE for it */
+DEFINE_GUID(GUID_QCCELL_NETWORK, 0x0b9d3c1e, 0x52a4, 0x4f0c, 0x8e, 0x37, 0x1f, 0xa2, 0x5b, 0x90, 0x6d, 0x14);
+#endif
 
 #define QCCELL_NETWORK_VERSION      2
 
 #define QCCELL_ACCESS_POINT_LENGTH  100
 
-/* Texts are empty if the modem does not tell them. The first four identify the phone and its owner: not for logs and not for IOCTL_QCCELL_GET_STATUS. */
+/* Texts are empty if the modem does not tell them. The first four identify the phone and its owner: not for logs and not for IOCTL_CELLRADIO_GET_STATUS. */
 typedef struct _QCCELL_IDENTITY
 {
     CHAR Device[17];
@@ -23,10 +28,10 @@ typedef struct _QCCELL_IDENTITY
     CHAR Manufacturer[32];
     CHAR Model[32];
     CHAR Firmware[32];
-    CHAR HomeOperator[QCCELL_NAME_LENGTH];
+    CHAR HomeOperator[CELLRADIO_NAME_LENGTH];
     ULONG HomeCountryCode;
     ULONG HomeNetworkCode;
-    ULONG Radios;                       /* Bit n: QCCELL_RADIO_* n */
+    ULONG Radios;                       /* Bit n: CELLRADIO_RADIO_* n */
     UCHAR HomeHasThreeDigits;
     UCHAR NetworkHasThreeDigits;
     UCHAR DeviceKnown;                  /* The modem has answered what it is */
@@ -43,7 +48,7 @@ typedef struct _QCCELL_SETTINGS
 } QCCELL_SETTINGS, *PQCCELL_SETTINGS;
 
 /* Both run on a thread of the modem driver, at PASSIVE_LEVEL. The memory of a packet is uncached and only valid during the call. */
-typedef VOID (NTAPI *PQCCELL_STATE_ROUTINE)(_In_ PVOID Context, _In_ const QCCELL_STATUS *Status, _In_ const QCCELL_IDENTITY *Identity);
+typedef VOID (NTAPI *PQCCELL_STATE_ROUTINE)(_In_ PVOID Context, _In_ const CELLRADIO_STATUS *Status, _In_ const QCCELL_IDENTITY *Identity);
 typedef VOID (NTAPI *PQCCELL_PACKET_ROUTINE)(_In_ PVOID Context, _In_reads_bytes_(Length) const UCHAR *Packet, _In_ ULONG Length);
 
 typedef struct _QCCELL_NETWORK_INTERFACE

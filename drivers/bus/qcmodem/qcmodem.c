@@ -42,7 +42,9 @@ QcmStartDevice(
         Status = IoSetDeviceInterfaceState(&Device->NetworkName, TRUE);
         if (!NT_SUCCESS(Status))
             DPRINT1("qcmodem: the cellular adapter cannot find this device: %lx\n", Status);
-        QcmCellSetLink(Device, TRUE);
+        Status = IoSetDeviceInterfaceState(&Device->RadioName, TRUE);
+        if (!NT_SUCCESS(Status))
+            DPRINT1("qcmodem: the Phone Service cannot find this device: %lx\n", Status);
     }
     return STATUS_SUCCESS;
 }
@@ -63,7 +65,8 @@ QcmStopDevice(
         DPRINT1("qcmodem: the sensor interface stays enabled\n");
     if (Device->Link.Cell.Enabled && !NT_SUCCESS(IoSetDeviceInterfaceState(&Device->NetworkName, FALSE)))
         DPRINT1("qcmodem: the network interface stays enabled\n");
-    QcmCellSetLink(Device, FALSE);
+    if (Device->Link.Cell.Enabled && !NT_SUCCESS(IoSetDeviceInterfaceState(&Device->RadioName, FALSE)))
+        DPRINT1("qcmodem: the radio interface stays enabled\n");
     QcmStopThread(Device);
     QcmCellStopWaiting(Device, NULL);
     QcmFreeFiles(Device);
@@ -189,6 +192,7 @@ QcmPnp(
             QcmStopDevice(Device);
             RtlFreeUnicodeString(&Device->InterfaceName);
             RtlFreeUnicodeString(&Device->NetworkName);
+            RtlFreeUnicodeString(&Device->RadioName);
             RtlFreeUnicodeString(&Device->SoundName);
             RtlFreeUnicodeString(&Device->SensorName);
             Irp->IoStatus.Status = STATUS_SUCCESS;
@@ -296,6 +300,8 @@ QcmAddDevice(
     if (NT_SUCCESS(Status))
         Status = IoRegisterDeviceInterface(Pdo, &GUID_QCCELL_NETWORK, NULL, &Device->NetworkName);
     if (NT_SUCCESS(Status))
+        Status = IoRegisterDeviceInterface(Pdo, &GUID_DEVINTERFACE_CELLRADIO, NULL, &Device->RadioName);
+    if (NT_SUCCESS(Status))
         Status = IoRegisterDeviceInterface(Pdo, &GUID_QCAUDIO_PLAYBACK, NULL, &Device->SoundName);
     if (NT_SUCCESS(Status))
         Status = IoRegisterDeviceInterface(Pdo, &GUID_QCSENSOR_SOURCE, NULL, &Device->SensorName);
@@ -303,6 +309,7 @@ QcmAddDevice(
     {
         RtlFreeUnicodeString(&Device->InterfaceName);
         RtlFreeUnicodeString(&Device->NetworkName);
+        RtlFreeUnicodeString(&Device->RadioName);
         RtlFreeUnicodeString(&Device->SoundName);
         IoDeleteDevice(Fdo);
         return Status;
@@ -312,6 +319,7 @@ QcmAddDevice(
     {
         RtlFreeUnicodeString(&Device->InterfaceName);
         RtlFreeUnicodeString(&Device->NetworkName);
+        RtlFreeUnicodeString(&Device->RadioName);
         RtlFreeUnicodeString(&Device->SoundName);
         RtlFreeUnicodeString(&Device->SensorName);
         IoDeleteDevice(Fdo);

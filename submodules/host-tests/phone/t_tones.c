@@ -9,7 +9,7 @@
 #include "drivers/bus/qcmodem/router.c"
 #include <hostrt.h>
 
-static ULONG Done[QCCELL_REQUEST_CLASSES], Errors[QCCELL_REQUEST_CLASSES];
+static ULONG Done[CELLRADIO_REQUEST_CLASSES], Errors[CELLRADIO_REQUEST_CLASSES];
 static PQCM_LINK Link;
 static const QCM_PEER Modem;
 static UCHAR Wire[512];
@@ -78,7 +78,7 @@ int main(void)
     HOST_CHECK(Link->Transaction == Number);
     QcmCellPoll(Link, 1250);
     HOST_CHECK(Link->Transaction != Number && WireLength == 3 + sizeof(Stop) && !memcmp(Wire + 3, Stop, sizeof(Stop)));
-    HOST_CHECK(!Done[QCCELL_CLASS_TONES]);
+    HOST_CHECK(!Done[CELLRADIO_CLASS_TONES]);
     Answer(0x2a, Link->Transaction, FALSE);
     Number = Link->Transaction;
     QcmCellPoll(Link, 1314);
@@ -90,23 +90,23 @@ int main(void)
     Number = Link->Transaction;
     HOST_CHECK(QcmCellEnd(Link, 7) == STATUS_SUCCESS);
     Answer(QCM_VOICE_END, Link->Transaction, FALSE);
-    HOST_CHECK(Done[QCCELL_CLASS_CALLS] == 1 && !Errors[QCCELL_CLASS_CALLS] && !Done[QCCELL_CLASS_TONES]);
+    HOST_CHECK(Done[CELLRADIO_CLASS_CALLS] == 1 && !Errors[CELLRADIO_CLASS_CALLS] && !Done[CELLRADIO_CLASS_TONES]);
     Answer(0x29, Number, TRUE);
-    HOST_CHECK(Done[QCCELL_CLASS_TONES] == 1 && Errors[QCCELL_CLASS_TONES] == 3 && Done[QCCELL_CLASS_CALLS] == 1);
+    HOST_CHECK(Done[CELLRADIO_CLASS_TONES] == 1 && Errors[CELLRADIO_CLASS_TONES] == 3 && Done[CELLRADIO_CLASS_CALLS] == 1);
 
     /* The last tone is over before the request is done */
     HOST_CHECK(QcmCellSendTones(Link, 7, "0") == STATUS_SUCCESS);
     Answer(0x29, Link->Transaction, FALSE);
-    HOST_CHECK(Done[QCCELL_CLASS_TONES] == 1);
+    HOST_CHECK(Done[CELLRADIO_CLASS_TONES] == 1);
     QcmCellPoll(Link, 2000);
     Answer(0x2a, Link->Transaction, FALSE);
-    HOST_CHECK(Done[QCCELL_CLASS_TONES] == 2 && !Errors[QCCELL_CLASS_TONES]);
+    HOST_CHECK(Done[CELLRADIO_CLASS_TONES] == 2 && !Errors[CELLRADIO_CLASS_TONES]);
 
     /* The modem fails */
     HOST_CHECK(QcmCellSendTones(Link, 7, "12") == STATUS_SUCCESS);
     Answer(0x29, Link->Transaction, FALSE);
     QcmCellStop(Link);
-    HOST_CHECK(Done[QCCELL_CLASS_TONES] == 3 && Errors[QCCELL_CLASS_TONES] == QCCELL_ERROR_NO_ANSWER && !Link->Cell.ToneKeys[0]);
+    HOST_CHECK(Done[CELLRADIO_CLASS_TONES] == 3 && Errors[CELLRADIO_CLASS_TONES] == CELLRADIO_ERROR_NO_ANSWER && !Link->Cell.ToneKeys[0]);
     free(Link);
     return HOST_CHECK_DONE();
 }

@@ -8,7 +8,7 @@
 #include <windows.h>
 #include <string.h>
 #include <hostcheck.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 
 /* In place of msgina.h */
 #define _MSGINA_H
@@ -55,10 +55,10 @@ static DWORD PhoneSvcGetCall(HANDLE Binding, DWORD *Call, DWORD *State, DWORD *S
 
 static DWORD PhoneSvcRequest(HANDLE Binding, DWORD Size, BYTE *Request, DWORD *Number)
 {
-    const QCCELL_REQUEST *What = (const QCCELL_REQUEST *)Request;
+    const CELLRADIO_REQUEST *What = (const CELLRADIO_REQUEST *)Request;
 
     (void)Binding;
-    HOST_CHECK(Size == sizeof(QCCELL_REQUEST) && !What->Number[0] && !What->Length);
+    HOST_CHECK(Size == sizeof(CELLRADIO_REQUEST) && !What->Number[0] && !What->Length);
     Asked.Kind = What->Kind;
     Asked.Call = What->Call;
     ++Asked.Count;
@@ -152,7 +152,7 @@ int main(void)
     /* What the service says is kept until the window has gone, then the thread ends */
     Service.Error = 0;
     Service.Number = 7;
-    Service.State = QCCELL_CALL_INCOMING;
+    Service.State = CELLRADIO_CALL_INCOMING;
     Service.Call = 3;
     Service.Text = L"+15550101234";
     Leave = 2;
@@ -164,25 +164,25 @@ int main(void)
     State = Run();
     HOST_CHECK(Waits == 6 && Posted.Count == 2 && !State.Present && !Watching);
 
-    State = Read(QCCELL_CALL_INCOMING);
+    State = Read(CELLRADIO_CALL_INCOMING);
     HOST_CHECK(State.Present && State.Ringing && !State.Answered && State.Id == 3 && !wcscmp(State.Number, L"+15550101234"));
-    State = Read(QCCELL_CALL_WAITING);
+    State = Read(CELLRADIO_CALL_WAITING);
     HOST_CHECK(State.Present && State.Ringing);
     Service.Seconds = 65;
-    State = Read(QCCELL_CALL_ACTIVE);
+    State = Read(CELLRADIO_CALL_ACTIVE);
     HOST_CHECK(State.Present && !State.Ringing && State.Answered && State.Seconds == 65 && State.Ticks == 5000);
-    HOST_CHECK(Read(QCCELL_CALL_HELD).Answered);
-    State = Read(QCCELL_CALL_ALERTING);
+    HOST_CHECK(Read(CELLRADIO_CALL_HELD).Answered);
+    State = Read(CELLRADIO_CALL_ALERTING);
     HOST_CHECK(State.Present && !State.Ringing && !State.Answered);
-    HOST_CHECK(!Read(QCCELL_CALL_NONE).Present);
+    HOST_CHECK(!Read(CELLRADIO_CALL_NONE).Present);
 
     /* Requests */
     CallWatch((HWND)1, 0x8042);
     Posted.Count = 0;
     CallAnswer(3);
-    HOST_CHECK(Asked.Count == 1 && Asked.Kind == QccellAnswer && Asked.Call == 3 && !Posted.Count);
+    HOST_CHECK(Asked.Count == 1 && Asked.Kind == CellRadioAnswer && Asked.Call == 3 && !Posted.Count);
     CallEnd(255);
-    HOST_CHECK(Asked.Count == 2 && Asked.Kind == QccellEnd && Asked.Call == 255 && !Posted.Count);
+    HOST_CHECK(Asked.Count == 2 && Asked.Kind == CellRadioEnd && Asked.Call == 255 && !Posted.Count);
     Asked.Error = ERROR_BUSY;
     CallAnswer(3);
     HOST_CHECK(!Posted.Count);

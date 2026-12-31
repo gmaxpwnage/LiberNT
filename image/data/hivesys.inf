@@ -3008,7 +3008,7 @@ HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\1","GUID",0x00
 HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\1","DataType0",0x00010001,0x00000002
 HKLM,"SYSTEM\CurrentControlSet\Services\SensorService\TriggerInfo\1","Data0",0x00000001,48,00,49,00,44,00,5f,00,44,00,45,00,56,00,49,00,43,00,45,00,5f,00,55,00,50,00,3a,00,30,00,30,00,32,00,30,00,5f,00,55,00,3a,00,30,00,30,00,34,00,31,00,00,00
 
-; Phone Service. It starts when the driver of a cellular radio offers its device interface, GUID_QCCELL_NETWORK.
+; Phone Service. It starts when the driver of a cellular radio offers its device interface, GUID_DEVINTERFACE_CELLRADIO.
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","DependOnService",0x00010000,"RPCSS"
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","Description",0x00000000,"Receives calls and text messages, and makes them available to programs."
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","DisplayName",0x00000000,"Phone Service"
@@ -3020,7 +3020,7 @@ HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc","Type",0x00010001,0x00000020
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\Parameters","ServiceDll",0x00020000,"%SystemRoot%\system32\phoneservice.dll"
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","Type",0x00010001,0x00000001
 HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","Action",0x00010001,0x00000001
-HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","GUID",0x00000001,1e,3c,9d,0b,a4,52,0c,4f,8e,37,1f,a2,5b,90,6d,14
+HKLM,"SYSTEM\CurrentControlSet\Services\PhoneSvc\TriggerInfo\0","GUID",0x00000001,0a,ef,2e,00,cf,be,ce,4e,80,e7,2f,69,b3,ad,98,fb
 
 ; Windows Biometric Service. It starts when a driver offers GUID_DEVINTERFACE_BIOMETRIC_READER.
 HKLM,"SYSTEM\CurrentControlSet\Services\WbioSrvc","DependOnService",0x00010000,"RPCSS"

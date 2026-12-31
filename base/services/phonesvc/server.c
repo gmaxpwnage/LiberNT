@@ -82,9 +82,9 @@ PhoneSvcGetStatus(
     DWORD Error = CheckCaller(Binding);
 
     ZeroMemory(Status, Size);
-    if (!Error && Size != sizeof(QCCELL_STATUS))
+    if (!Error && Size != sizeof(CELLRADIO_STATUS))
         Error = ERROR_BAD_LENGTH;
-    return Error ? Error : LineGetStatus((PQCCELL_STATUS)Status);
+    return Error ? Error : LineGetStatus((PCELLRADIO_STATUS)Status);
 }
 
 DWORD
@@ -98,9 +98,9 @@ PhoneSvcRequest(
     DWORD Error = CheckCaller(Binding);
 
     *Number = 0;
-    if (!Error && Size != sizeof(QCCELL_REQUEST))
+    if (!Error && Size != sizeof(CELLRADIO_REQUEST))
         Error = ERROR_BAD_LENGTH;
-    return Error ? Error : LineRequest((const QCCELL_REQUEST *)Request, Number);
+    return Error ? Error : LineRequest((const CELLRADIO_REQUEST *)Request, Number);
 }
 
 DWORD

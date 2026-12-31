@@ -13,7 +13,7 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include <libernt/debug.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 
 extern "C"
 {
@@ -156,15 +156,15 @@ static WCHAR SendState[160];
 static WCHAR StatusLine[256];
 
 static HISTORY History;
-static HISTORY_CALL Followed[QCCELL_CALL_COUNT];
+static HISTORY_CALL Followed[CELLRADIO_CALL_COUNT];
 
 static HANDLE Radio = INVALID_HANDLE_VALUE;
-static QCCELL_STATUS Status;
-static QCCELL_CALL Call;
+static CELLRADIO_STATUS Status;
+static CELLRADIO_CALL Call;
 static DWORD LastRing;
 
 /* The requests that the modem works on, 0 = none */
-static ULONG Requests[QCCELL_REQUEST_CLASSES];
+static ULONG Requests[CELLRADIO_REQUEST_CLASSES];
 /* The message that is being sent is the first */
 static OUTGOING *Outgoing;
 static ULONG SendPart, SendCount;
@@ -602,9 +602,9 @@ static
 VOID
 SendNextPart(VOID)
 {
-    ASSERT(Outgoing && !Requests[QCCELL_CLASS_MESSAGES]);
-    Requests[QCCELL_CLASS_MESSAGES] = PhoneSendPart(Radio, Outgoing->To, Outgoing->Text, SendReference, SendPart);
-    if (Requests[QCCELL_CLASS_MESSAGES])
+    ASSERT(Outgoing && !Requests[CELLRADIO_CLASS_MESSAGES]);
+    Requests[CELLRADIO_CLASS_MESSAGES] = PhoneSendPart(Radio, Outgoing->To, Outgoing->Text, SendReference, SendPart);
+    if (Requests[CELLRADIO_CLASS_MESSAGES])
         SetState(Text(IDS_SENDING));
     else
         DropMessage(Text(Radio == INVALID_HANDLE_VALUE ? IDS_NO_RADIO : IDS_BAD_MESSAGE));
@@ -656,7 +656,7 @@ FinishSend(
     WCHAR Buffer[160], Key[HISTORY_NUMBER_LENGTH + 1];
     OUTGOING *Message = Outgoing;
 
-    if (Error == QCCELL_ERROR_NO_ANSWER)
+    if (Error == CELLRADIO_ERROR_NO_ANSWER)
     {
         DropMessage(Text(IDS_NO_ANSWER));
         return;
@@ -705,11 +705,11 @@ static
 VOID
 SendTones(VOID)
 {
-    if (!TonesWaiting[0] || Requests[QCCELL_CLASS_TONES])
+    if (!TonesWaiting[0] || Requests[CELLRADIO_CLASS_TONES])
         return;
-    Requests[QCCELL_CLASS_TONES] = PhoneSendTones(Radio, Call.Id, TonesWaiting);
+    Requests[CELLRADIO_CLASS_TONES] = PhoneSendTones(Radio, Call.Id, TonesWaiting);
     TonesWaiting[0] = UNICODE_NULL;
-    if (!Requests[QCCELL_CLASS_TONES])
+    if (!Requests[CELLRADIO_CLASS_TONES])
         MessageBeep(MB_ICONWARNING);
 }
 
@@ -720,7 +720,7 @@ PressTone(
 {
     SIZE_T Length = wcslen(TonesWaiting);
 
-    if (Call.State != QCCELL_CALL_ACTIVE || Length == TONE_COUNT)
+    if (Call.State != CELLRADIO_CALL_ACTIVE || Length == TONE_COUNT)
         return;
     TonesWaiting[Length] = Key;
     TonesWaiting[Length + 1] = UNICODE_NULL;
@@ -737,23 +737,23 @@ static
 VOID
 CheckRequests(VOID)
 {
-    ULONG CallError = Status.RequestError[QCCELL_CLASS_CALLS], SendError = Status.RequestError[QCCELL_CLASS_MESSAGES];
-    BOOL CallDone = Requests[QCCELL_CLASS_CALLS] && Status.RequestDone[QCCELL_CLASS_CALLS] == Requests[QCCELL_CLASS_CALLS];
-    BOOL SendDone = Requests[QCCELL_CLASS_MESSAGES] && Status.RequestDone[QCCELL_CLASS_MESSAGES] == Requests[QCCELL_CLASS_MESSAGES];
+    ULONG CallError = Status.RequestError[CELLRADIO_CLASS_CALLS], SendError = Status.RequestError[CELLRADIO_CLASS_MESSAGES];
+    BOOL CallDone = Requests[CELLRADIO_CLASS_CALLS] && Status.RequestDone[CELLRADIO_CLASS_CALLS] == Requests[CELLRADIO_CLASS_CALLS];
+    BOOL SendDone = Requests[CELLRADIO_CLASS_MESSAGES] && Status.RequestDone[CELLRADIO_CLASS_MESSAGES] == Requests[CELLRADIO_CLASS_MESSAGES];
     WCHAR Buffer[160];
 
-    if (Requests[QCCELL_CLASS_TONES] && Status.RequestDone[QCCELL_CLASS_TONES] == Requests[QCCELL_CLASS_TONES])
+    if (Requests[CELLRADIO_CLASS_TONES] && Status.RequestDone[CELLRADIO_CLASS_TONES] == Requests[CELLRADIO_CLASS_TONES])
     {
-        Requests[QCCELL_CLASS_TONES] = 0;
-        if (Status.RequestError[QCCELL_CLASS_TONES])
+        Requests[CELLRADIO_CLASS_TONES] = 0;
+        if (Status.RequestError[CELLRADIO_CLASS_TONES])
             MessageBeep(MB_ICONWARNING);
         SendTones();
     }
     if (CallDone)
-        Requests[QCCELL_CLASS_CALLS] = 0;
+        Requests[CELLRADIO_CLASS_CALLS] = 0;
     if (SendDone)
     {
-        Requests[QCCELL_CLASS_MESSAGES] = 0;
+        Requests[CELLRADIO_CLASS_MESSAGES] = 0;
         FinishSend(SendError);
     }
     if (CallDone && CallError)
@@ -767,7 +767,7 @@ static
 BOOL
 IsRinging(VOID)
 {
-    return Call.State == QCCELL_CALL_INCOMING || Call.State == QCCELL_CALL_WAITING;
+    return Call.State == CELLRADIO_CALL_INCOMING || Call.State == CELLRADIO_CALL_WAITING;
 }
 
 static
@@ -776,7 +776,7 @@ FollowedCall(VOID)
 {
     ULONG Index;
 
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
     {
         if (Call.State && Followed[Index].Used && Followed[Index].Id == Call.Id)
             return &Followed[Index];
@@ -854,7 +854,7 @@ static
 VOID
 UpdateCall(VOID)
 {
-    QCCELL_CALL Before = Call;
+    CELLRADIO_CALL Before = Call;
     BOOL Rang = IsRinging();
     HISTORY Ended = { 0 };
     SYSTEMTIME Now;
@@ -866,7 +866,7 @@ UpdateCall(VOID)
     HistoryFree(&Ended);
     ZeroMemory(&Call, sizeof(Call));
     Index = HistoryPickCall(Status.Calls);
-    if (Index < QCCELL_CALL_COUNT)
+    if (Index < CELLRADIO_CALL_COUNT)
         Call = Status.Calls[Index];
     if (!Call.State || Before.Id != Call.Id)
         TonesShown[0] = TonesWaiting[0] = UNICODE_NULL;
@@ -879,7 +879,7 @@ UpdateCall(VOID)
         Refresh();
     Ring();
     /* Answered on the lock screen, where no window can come to the front */
-    if (Rang && Before.Id == Call.Id && Call.State == QCCELL_CALL_ACTIVE && !IsSeen())
+    if (Rang && Before.Id == Call.Id && Call.State == CELLRADIO_CALL_ACTIVE && !IsSeen())
     {
         ComeForward();
         ComeAtUnlock = !IsSeen();
@@ -907,7 +907,7 @@ static
 VOID
 EnableControls(VOID)
 {
-    BOOL Free = Radio != INVALID_HANDLE_VALUE && !Requests[QCCELL_CLASS_CALLS];
+    BOOL Free = Radio != INVALID_HANDLE_VALUE && !Requests[CELLRADIO_CLASS_CALLS];
     const struct
     {
         UINT Id;
@@ -917,7 +917,7 @@ EnableControls(VOID)
         { ID_CALL, Free && !Call.State },
         { ID_TITLE_ACTION, Free && !Call.State },
         { ID_ANSWER, Free && IsRinging() },
-        { ID_END, Call.State && Call.State != QCCELL_CALL_DISCONNECTING },
+        { ID_END, Call.State && Call.State != CELLRADIO_CALL_DISCONNECTING },
         { ID_SEND, Status.MessagesReady && !Outgoing },
     };
     ULONG Index;
@@ -933,7 +933,7 @@ static
 VOID
 Poll(VOID)
 {
-    WCHAR Buffer[256], Name[QCCELL_NAME_LENGTH + 8];
+    WCHAR Buffer[256], Name[CELLRADIO_NAME_LENGTH + 8];
 
     if (Radio == INVALID_HANDLE_VALUE)
         Radio = PhoneOpen();
@@ -956,8 +956,8 @@ Poll(VOID)
     }
     else
     {
-        MultiByteToWideChar(CP_ACP, 0, Status.Operator, -1, Name, QCCELL_NAME_LENGTH);
-        wcscat(Name, Status.Radio == QCCELL_RADIO_LTE ? L"  LTE" : L"");
+        MultiByteToWideChar(CP_ACP, 0, Status.Operator, -1, Name, CELLRADIO_NAME_LENGTH);
+        wcscat(Name, Status.Radio == CELLRADIO_RADIO_LTE ? L"  LTE" : L"");
         Format(Buffer, ARRAYSIZE(Buffer), IDS_STATUS, Name, Status.SignalPower,
                !Status.VoiceReady ? Text(IDS_NO_CALLS) : Status.Roaming ? Text(IDS_ROAMING) : L"");
     }
@@ -1024,8 +1024,8 @@ VOID
 StartCall(
     _In_z_ PCWSTR Number)
 {
-    Requests[QCCELL_CLASS_CALLS] = PhoneDial(Radio, Number);
-    if (!Requests[QCCELL_CLASS_CALLS])
+    Requests[CELLRADIO_CLASS_CALLS] = PhoneDial(Radio, Number);
+    if (!Requests[CELLRADIO_CLASS_CALLS])
         MessageBoxW(Main, Text(IDS_BAD_NUMBER), Text(IDS_TITLE), MB_ICONINFORMATION);
     Poll();
 }
@@ -1579,8 +1579,8 @@ Refresh(VOID)
     View.Detail = ShowDetail != FALSE;
     View.NewMessage = WriteNew != FALSE;
     View.Conversation = Selected[0] != UNICODE_NULL;
-    View.InCall = Call.State != QCCELL_CALL_NONE;
-    View.Tones = Call.State == QCCELL_CALL_ACTIVE;
+    View.InCall = Call.State != CELLRADIO_CALL_NONE;
+    View.Tones = Call.State == CELLRADIO_CALL_ACTIVE;
     PhoneArrange(&View, &Places);
 
     SetWindowTextW(CONTROL(ID_LIST_ACTION), Text(ShowCalls ? IDS_KEYPAD : IDS_NEW_MESSAGE));
@@ -1895,7 +1895,7 @@ CreateControls(VOID)
     /* The frame of the focus shows once the keyboard is used */
     SendMessageW(Main, WM_CHANGEUISTATE, MAKEWPARAM(UIS_SET, UISF_HIDEFOCUS), 0);
     SendMessageW(CONTROL(ID_SEARCH), EM_LIMITTEXT, 79, 0);
-    SendMessageW(CONTROL(ID_NUMBER), EM_LIMITTEXT, QCCELL_NUMBER_LENGTH, 0);
+    SendMessageW(CONTROL(ID_NUMBER), EM_LIMITTEXT, CELLRADIO_NUMBER_LENGTH, 0);
     SendMessageW(CONTROL(ID_TO), EM_LIMITTEXT, PDU_NUMBER_LENGTH + 1, 0);
     SendMessageW(CONTROL(ID_TEXT), EM_LIMITTEXT, MESSAGE_LENGTH, 0);
     return TRUE;
@@ -1948,7 +1948,7 @@ VOID
 Command(
     _In_ UINT Id)
 {
-    WCHAR Buffer[QCCELL_NUMBER_LENGTH + 1] = { 0 };
+    WCHAR Buffer[CELLRADIO_NUMBER_LENGTH + 1] = { 0 };
     HWND Edit;
 
     if (Id >= ID_KEY_FIRST && Id < ID_KEY_FIRST + PHONE_KEY_COUNT)
@@ -2006,7 +2006,7 @@ Command(
 
         case ID_ANSWER:
             if (IsRinging())
-                Requests[QCCELL_CLASS_CALLS] = PhoneAnswer(Radio, Call.Id);
+                Requests[CELLRADIO_CLASS_CALLS] = PhoneAnswer(Radio, Call.Id);
             Poll();
             break;
 
@@ -2052,12 +2052,12 @@ Notified(
 
         case ToastCalls:
             ComeForward();
-            ShowPage(TRUE, Call.State != QCCELL_CALL_NONE);
+            ShowPage(TRUE, Call.State != CELLRADIO_CALL_NONE);
             break;
 
         case ToastAnswer:
             ComeForward();
-            ShowPage(TRUE, Call.State != QCCELL_CALL_NONE);
+            ShowPage(TRUE, Call.State != CELLRADIO_CALL_NONE);
             Command(ID_ANSWER);
             break;
 
@@ -2194,7 +2194,7 @@ HasRadio(VOID)
 
     if (Radio != INVALID_HANDLE_VALUE)
         return TRUE;
-    return CM_Get_Device_Interface_List_SizeW(&Length, (LPGUID)&GUID_QCCELL_NETWORK, NULL, CM_GET_DEVICE_INTERFACE_LIST_ALL_DEVICES) == CR_SUCCESS &&
+    return CM_Get_Device_Interface_List_SizeW(&Length, (LPGUID)&GUID_DEVINTERFACE_CELLRADIO, NULL, CM_GET_DEVICE_INTERFACE_LIST_ALL_DEVICES) == CR_SUCCESS &&
            Length > 1;
 }
 

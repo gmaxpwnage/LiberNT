@@ -32,14 +32,14 @@ typedef struct _EAR
 /* TODO: not while the loudspeaker or a headset plays the call, once calls can use them */
 static inline BOOLEAN
 EarIsTalking(
-    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls)
+    _In_reads_(CELLRADIO_CALL_COUNT) const CELLRADIO_CALL *Calls)
 {
     ULONG Index;
 
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
     {
-        if (Calls[Index].State != QCCELL_CALL_NONE && Calls[Index].State != QCCELL_CALL_ENDED &&
-            Calls[Index].State != QCCELL_CALL_INCOMING && Calls[Index].State != QCCELL_CALL_WAITING)
+        if (Calls[Index].State != CELLRADIO_CALL_NONE && Calls[Index].State != CELLRADIO_CALL_ENDED &&
+            Calls[Index].State != CELLRADIO_CALL_INCOMING && Calls[Index].State != CELLRADIO_CALL_WAITING)
         {
             return TRUE;
         }

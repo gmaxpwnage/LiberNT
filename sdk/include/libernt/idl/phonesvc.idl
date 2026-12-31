@@ -27,7 +27,7 @@ interface phonesvc
         [in] DWORD Milliseconds,
         [out] DWORD *Number);
 
-    /* QCCELL_STATUS. MessageCount is the number of items. */
+    /* CELLRADIO_STATUS. MessageCount is the number of items. */
     DWORD
     __stdcall
     PhoneSvcGetStatus(
@@ -35,7 +35,7 @@ interface phonesvc
         [in, range(0, 4096)] DWORD Size,
         [out, size_is(Size)] BYTE *Status);
 
-    /* QCCELL_REQUEST */
+    /* CELLRADIO_REQUEST */
     DWORD
     __stdcall
     PhoneSvcRequest(

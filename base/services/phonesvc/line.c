@@ -20,8 +20,8 @@ static DWORD StateNumber = 1;
 static BOOL Stopped;
 static BOOL Unsaved;
 static HANDLE Radio = INVALID_HANDLE_VALUE;
-static QCCELL_STATUS Status;
-static HISTORY_CALL Followed[QCCELL_CALL_COUNT];
+static CELLRADIO_STATUS Status;
+static HISTORY_CALL Followed[CELLRADIO_CALL_COUNT];
 static STORE Store;
 
 /* Only the system, the administrators and this service can read what is in the folder */
@@ -123,9 +123,9 @@ IsRinging(VOID)
 {
     ULONG Index;
 
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
     {
-        if (Status.Calls[Index].State == QCCELL_CALL_INCOMING || Status.Calls[Index].State == QCCELL_CALL_WAITING)
+        if (Status.Calls[Index].State == CELLRADIO_CALL_INCOMING || Status.Calls[Index].State == CELLRADIO_CALL_WAITING)
             return TRUE;
     }
     return FALSE;
@@ -136,7 +136,7 @@ BOOL
 Follow(VOID)
 {
     BOOL New = Unsaved, There, Rang = IsRinging(), Show, Covered;
-    QCCELL_MESSAGE Message;
+    CELLRADIO_MESSAGE Message;
     SYSTEMTIME Now;
 
     EnterCriticalSection(&Lock);
@@ -238,7 +238,7 @@ LineWait(
 
 DWORD
 LineGetStatus(
-    _Out_ PQCCELL_STATUS Copy)
+    _Out_ PCELLRADIO_STATUS Copy)
 {
     DWORD Error;
 
@@ -258,7 +258,7 @@ NoteDeclined(
 {
     ULONG Index;
 
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
     {
         if (Followed[Index].Used && Followed[Index].Id == Id && Followed[Index].Incoming)
             Followed[Index].Declined = TRUE;
@@ -267,7 +267,7 @@ NoteDeclined(
 
 DWORD
 LineRequest(
-    _In_ const QCCELL_REQUEST *Request,
+    _In_ const CELLRADIO_REQUEST *Request,
     _Out_ PDWORD Number)
 {
     DWORD Error = ERROR_DEV_NOT_EXIST;
@@ -276,7 +276,7 @@ LineRequest(
     EnterCriticalSection(&Lock);
     if (Radio != INVALID_HANDLE_VALUE)
         Error = RadioRequest(Radio, Request, Number);
-    if (!Error && Request->Kind == QccellEnd)
+    if (!Error && Request->Kind == CellRadioEnd)
         NoteDeclined(Request->Call);
     LeaveCriticalSection(&Lock);
     return Error;
@@ -320,15 +320,15 @@ LineGetCall(
     ULONG Picked, Index;
 
     *Call = *Seconds = 0;
-    *State = QCCELL_CALL_NONE;
+    *State = CELLRADIO_CALL_NONE;
     *Number = UNICODE_NULL;
     EnterCriticalSection(&Lock);
     Picked = HistoryPickCall(Status.Calls);
-    if (Picked < QCCELL_CALL_COUNT)
+    if (Picked < CELLRADIO_CALL_COUNT)
     {
         *Call = Status.Calls[Picked].Id;
         *State = Status.Calls[Picked].State;
-        for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+        for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
         {
             if (!Followed[Index].Used || Followed[Index].Id != *Call)
                 continue;
@@ -339,5 +339,5 @@ LineGetCall(
         }
     }
     LeaveCriticalSection(&Lock);
-    return Picked < QCCELL_CALL_COUNT ? ERROR_SUCCESS : ERROR_NOT_FOUND;
+    return Picked < CELLRADIO_CALL_COUNT ? ERROR_SUCCESS : ERROR_NOT_FOUND;
 }

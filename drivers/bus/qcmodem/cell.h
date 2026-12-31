@@ -44,7 +44,7 @@ typedef struct _QCM_NETWORK
     ULONG Failures;
     /* No name leaves the choice to the modem */
     CHAR AccessPoint[QCM_ACCESS_POINT_LENGTH + 1];
-    QCCELL_ADDRESSES Addresses;
+    CELLRADIO_ADDRESSES Addresses;
 
     /* Whom of the modem's parts to tell */
     ULONG Peer;
@@ -82,7 +82,7 @@ typedef struct _QCM_CELL
     BOOLEAN PortsOpened;
     BOOLEAN FormatSet;
     QCM_NETWORK Networks[QCM_NETWORK_COUNT];
-    QCCELL_STATUS Status;
+    CELLRADIO_STATUS Status;
     QCCELL_IDENTITY Identity;
     UCHAR ModeSent;
     BOOLEAN ModeAccepted;
@@ -94,11 +94,11 @@ typedef struct _QCM_CELL
     ULONG MessagesAt;
 
     /* The requests of clients that the modem has not answered */
-    USHORT RequestTransaction[QCCELL_REQUEST_CLASSES];
-    ULONG RequestEnd[QCCELL_REQUEST_CLASSES];
+    USHORT RequestTransaction[CELLRADIO_REQUEST_CLASSES];
+    ULONG RequestEnd[CELLRADIO_REQUEST_CLASSES];
 
     /* The keys whose tones are not finished, empty if there are none */
-    CHAR ToneKeys[QCCELL_NUMBER_LENGTH + 1];
+    CHAR ToneKeys[CELLRADIO_NUMBER_LENGTH + 1];
     ULONG ToneNext;
     ULONG ToneAt;
     UCHAR ToneCall;

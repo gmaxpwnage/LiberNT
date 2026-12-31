@@ -9,7 +9,7 @@
 
 #include <windows.h>
 #include <libernt/debug.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "pdu.h"
 #include "history.h"
 #include "store.h"
@@ -34,7 +34,7 @@ ProximityStop(VOID);
 /* Returns TRUE if the telephone is at the ear, where the display should stay off */
 BOOL
 ProximityFollowCalls(
-    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls);
+    _In_reads_(CELLRADIO_CALL_COUNT) const CELLRADIO_CALL *Calls);
 
 VOID
 ProximityNoteDisplay(
@@ -65,11 +65,11 @@ LineWait(
 
 DWORD
 LineGetStatus(
-    _Out_ PQCCELL_STATUS Status);
+    _Out_ PCELLRADIO_STATUS Status);
 
 DWORD
 LineRequest(
-    _In_ const QCCELL_REQUEST *Request,
+    _In_ const CELLRADIO_REQUEST *Request,
     _Out_ PDWORD Number);
 
 DWORD

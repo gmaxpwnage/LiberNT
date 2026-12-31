@@ -24,14 +24,14 @@ PhoneWait(
 BOOL
 PhoneGetStatus(
     _In_ HANDLE Radio,
-    _Out_ PQCCELL_STATUS Status);
+    _Out_ PCELLRADIO_STATUS Status);
 
 /* The string for the state of the connection, IDS_STATUS if there is one */
 UINT
 PhoneStatusString(
-    _In_ const QCCELL_STATUS *Status);
+    _In_ const CELLRADIO_STATUS *Status);
 
-/* These return the number that QCCELL_STATUS.RequestDone will have, 0 on failure. One request of a class at a time: ERROR_BUSY. */
+/* These return the number that CELLRADIO_STATUS.RequestDone will have, 0 on failure. One request of a class at a time: ERROR_BUSY. */
 ULONG
 PhoneDial(
     _In_ HANDLE Radio,

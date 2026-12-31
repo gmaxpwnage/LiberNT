@@ -383,7 +383,7 @@ QcmNetworkConnect(
     _In_ ULONG Length)
 {
     BOOLEAN New = (Network->Family == QCM_FAMILY_IPV6);
-    PQCCELL_ADDRESSES Addresses = &Network->Addresses;
+    PCELLRADIO_ADDRESSES Addresses = &Network->Addresses;
     const UCHAR *Value;
     ULONG Mask;
 
@@ -521,7 +521,7 @@ QcmNetworkPoll(
         return;
     }
     if (!Network->Wanted || !Link->Cell.FormatSet || !Link->Cell.Ports[QcmCellData] ||
-        Link->Cell.Status.Registration != QCCELL_REGISTERED || !QcmCellIsDue(Link, Network->RetryAt))
+        Link->Cell.Status.Registration != CELLRADIO_REGISTERED || !QcmCellIsDue(Link, Network->RetryAt))
     {
         return;
     }
@@ -820,7 +820,7 @@ QcmCellReadIdentity(
 
     Link->Cell.Questions &= ~(1UL << Index);
     Identity->DeviceKnown = !(Link->Cell.Questions & QCM_QUESTIONS_DEVICE);
-    Identity->SimKnown = Link->Cell.Status.Sim == QCCELL_SIM_READY && !(Link->Cell.Questions & QCM_QUESTIONS_CARD);
+    Identity->SimKnown = Link->Cell.Status.Sim == CELLRADIO_SIM_READY && !(Link->Cell.Questions & QCM_QUESTIONS_CARD);
     QcmCellChanged(Link);
 }
 
@@ -832,9 +832,9 @@ QcmCellReadSim(
     _In_ ULONG Length)
 {
     /* What the application on the card waits for, by its state */
-    static const UCHAR States[] = { QCCELL_SIM_UNKNOWN, QCCELL_SIM_UNKNOWN, QCCELL_SIM_PIN, QCCELL_SIM_PUK, QCCELL_SIM_UNKNOWN,
-                                    QCCELL_SIM_BAD, QCCELL_SIM_BAD, QCCELL_SIM_READY };
-    UCHAR Sim = QCCELL_SIM_ABSENT, Attempts = 0;
+    static const UCHAR States[] = { CELLRADIO_SIM_UNKNOWN, CELLRADIO_SIM_UNKNOWN, CELLRADIO_SIM_PIN, CELLRADIO_SIM_PUK, CELLRADIO_SIM_UNKNOWN,
+                                    CELLRADIO_SIM_BAD, CELLRADIO_SIM_BAD, CELLRADIO_SIM_READY };
+    UCHAR Sim = CELLRADIO_SIM_ABSENT, Attempts = 0;
     ULONG Size = 0, Offset = 9, Card, Application, Retries;
     PQCM_CELL Cell = &Link->Cell;
     const UCHAR *Value;
@@ -848,10 +848,10 @@ QcmCellReadSim(
         ULONG Applications = Value[Offset + 5];
         UCHAR State = Value[Offset];
 
-        if (State == 2 && Sim == QCCELL_SIM_ABSENT)
-            Sim = QCCELL_SIM_BAD;
-        else if (State == 1 && (Sim == QCCELL_SIM_ABSENT || Card == Value[1]))
-            Sim = QCCELL_SIM_UNKNOWN;
+        if (State == 2 && Sim == CELLRADIO_SIM_ABSENT)
+            Sim = CELLRADIO_SIM_BAD;
+        else if (State == 1 && (Sim == CELLRADIO_SIM_ABSENT || Card == Value[1]))
+            Sim = CELLRADIO_SIM_UNKNOWN;
         Offset += 6;
         for (Application = 0; Application < Applications && Offset + 7 <= Size; ++Application)
         {
@@ -862,14 +862,14 @@ QcmCellReadSim(
             if (Card == Value[1] && Application == Value[0] && Value[Offset + 1] < RTL_NUMBER_OF(States))
             {
                 Sim = States[Value[Offset + 1]];
-                Attempts = (Sim == QCCELL_SIM_PIN) ? Value[Retries] : (Sim == QCCELL_SIM_PUK) ? Value[Retries + 1] : 0;
+                Attempts = (Sim == CELLRADIO_SIM_PIN) ? Value[Retries] : (Sim == CELLRADIO_SIM_PUK) ? Value[Retries + 1] : 0;
             }
             Offset = Retries + 5;
         }
     }
     /* The modem says that there is no card until it has looked */
-    if (Sim == QCCELL_SIM_ABSENT && !Cell->ModeAccepted)
-        Sim = QCCELL_SIM_UNKNOWN;
+    if (Sim == CELLRADIO_SIM_ABSENT && !Cell->ModeAccepted)
+        Sim = CELLRADIO_SIM_UNKNOWN;
     if (Cell->Status.Sim != Sim)
     {
         DPRINT1("qcmodem: SIM card state %u\n", Sim);
@@ -881,7 +881,7 @@ QcmCellReadSim(
         Cell->Identity.SimKnown = FALSE;
         Cell->Questions &= ~QCM_QUESTIONS_SIM;
         Cell->Status.Sim = Sim;
-        if (Sim == QCCELL_SIM_READY)
+        if (Sim == CELLRADIO_SIM_READY)
         {
             Cell->Questions |= QCM_QUESTIONS_SIM;
             QcmCellAskIdentity(Link);
@@ -900,7 +900,7 @@ QcmCellReadRegistration(
     _In_reads_bytes_(Length) const UCHAR *Data,
     _In_ ULONG Length)
 {
-    PQCCELL_STATUS Status = &Link->Cell.Status;
+    PCELLRADIO_STATUS Status = &Link->Cell.Status;
     ULONG Size = 0, Before = Status->Registration;
     const UCHAR *Value;
 
@@ -923,7 +923,7 @@ QcmCellReadRegistration(
     Value = QcmQmiFind(Data, Length, 0x27, 5, NULL);
     if (Value)
         Link->Cell.Identity.NetworkHasThreeDigits = (Value[4] != 0);
-    if (Status->Registration != QCCELL_REGISTERED)
+    if (Status->Registration != CELLRADIO_REGISTERED)
         Status->SignalPower = Status->SignalStrength = 0;
     if (Status->Registration != Before)
     {
@@ -942,7 +942,7 @@ QcmCellReadCalls(
     _In_reads_bytes_(Length) const UCHAR *Data,
     _In_ ULONG Length)
 {
-    PQCCELL_CALL Calls = Link->Cell.Status.Calls;
+    PCELLRADIO_CALL Calls = Link->Cell.Status.Calls;
     ULONG Size = 0, NumbersSize = 0, Index, Number, Offset, Count = 0;
     const UCHAR *List, *Numbers;
 
@@ -951,12 +951,12 @@ QcmCellReadCalls(
     if (!List || Size < 1 + List[0] * 7UL)
         return;
     RtlZeroMemory(Calls, sizeof(Link->Cell.Status.Calls));
-    for (Index = 0; Index < List[0] && Count < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < List[0] && Count < CELLRADIO_CALL_COUNT; ++Index)
     {
         const UCHAR *Entry = List + 1 + Index * 7;
 
         DPRINT1("qcmodem: call %u is in state %u\n", Entry[0], Entry[1]);
-        if (Entry[1] == QCCELL_CALL_ENDED)
+        if (Entry[1] == CELLRADIO_CALL_ENDED)
             continue;
         Calls[Count].Id = Entry[0];
         Calls[Count].State = Entry[1];
@@ -996,7 +996,7 @@ QcmCellReceiveMessage(
     if (!Value)
         return;
     Bytes = Value[6] | (Value[7] << 8);
-    if (Value[5] != QCM_MESSAGE_FORMAT_GSM || Bytes > Size - 8 || Bytes > QCCELL_PDU_MAXIMUM)
+    if (Value[5] != QCM_MESSAGE_FORMAT_GSM || Bytes > Size - 8 || Bytes > CELLRADIO_PDU_MAXIMUM)
     {
         DPRINT1("qcmodem: text message of format %u, %lu bytes not understood\n", Value[5], Bytes);
         return;
@@ -1077,10 +1077,10 @@ QcmCellRequestClass(
     _In_ USHORT Id)
 {
     if (Service == QcmCellMessages)
-        return QCCELL_CLASS_MESSAGES;
+        return CELLRADIO_CLASS_MESSAGES;
     if (Service == QcmCellVoice && (Id == QCM_VOICE_TONE_START || Id == QCM_VOICE_TONE_STOP))
-        return QCCELL_CLASS_TONES;
-    return QCCELL_CLASS_CALLS;
+        return CELLRADIO_CLASS_TONES;
+    return CELLRADIO_CLASS_CALLS;
 }
 
 static
@@ -1092,9 +1092,9 @@ QcmCellFinishRequest(
 {
     PQCM_CELL Cell = &Link->Cell;
 
-    ASSERT(Class < QCCELL_REQUEST_CLASSES);
+    ASSERT(Class < CELLRADIO_REQUEST_CLASSES);
     Cell->RequestTransaction[Class] = 0;
-    if (Class == QCCELL_CLASS_TONES)
+    if (Class == CELLRADIO_CLASS_TONES)
     {
         /* The answer to one step of the tones, the rest follows from the clock */
         if (!Error && Cell->ToneKeys[0])
@@ -1169,7 +1169,7 @@ QcmCellMessageArrived(
             {
                 Cell->Status.Online = (Cell->ModeSent == QCM_MODE_ONLINE);
                 Cell->ModeAccepted = TRUE;
-                if (Cell->Status.Sim == QCCELL_SIM_UNKNOWN)
+                if (Cell->Status.Sim == CELLRADIO_SIM_UNKNOWN)
                     QcmCellAsk(Link, QcmCellSim, QCM_SIM_STATUS);
                 DPRINT1("qcmodem: radio %s\n", Cell->Status.Online ? "on" : "off");
                 QcmCellChanged(Link);
@@ -1180,7 +1180,7 @@ QcmCellMessageArrived(
                 if (Value)
                 {
                     RtlZeroMemory(Cell->Status.OwnNumber, sizeof(Cell->Status.OwnNumber));
-                    RtlCopyMemory(Cell->Status.OwnNumber, Value, min(Size, QCCELL_NUMBER_LENGTH));
+                    RtlCopyMemory(Cell->Status.OwnNumber, Value, min(Size, CELLRADIO_NUMBER_LENGTH));
                     QcmCellChanged(Link);
                 }
             }
@@ -1246,7 +1246,7 @@ QcmCellOffer(
     if (!Cell->Enabled || !Link->Ipa.Running)
         return;
     ASSERT(!Cell->LocalPort);
-    Cell->Status.Registration = QCCELL_UNKNOWN;
+    Cell->Status.Registration = CELLRADIO_UNKNOWN;
     Cell->LocalPort = QcmRouterOpenPort(Link, QcmCellMessageArrived, NULL);
     Cell->VoiceNetworkPort = QcmRouterOpenPort(Link, QcmVoiceNetworkRequest, NULL);
     /* FIXME: IPv6 as well, where the access point has it */
@@ -1401,17 +1401,17 @@ QcmCellPoll(
         QcmCellAskIdentity(Link);
     for (Index = 0; Index < QCM_NETWORK_COUNT; ++Index)
         QcmNetworkPoll(Link, &Cell->Networks[Index]);
-    for (Index = 0; Index < QCCELL_REQUEST_CLASSES; ++Index)
+    for (Index = 0; Index < CELLRADIO_REQUEST_CLASSES; ++Index)
     {
         if (!Cell->RequestTransaction[Index] || !QcmCellIsDue(Link, Cell->RequestEnd[Index]))
             continue;
         DPRINT1("qcmodem: no answer to the request of a client\n");
-        QcmCellFinishRequest(Link, Index, QCCELL_ERROR_NO_ANSWER);
+        QcmCellFinishRequest(Link, Index, CELLRADIO_ERROR_NO_ANSWER);
     }
-    if (Cell->ToneKeys[0] && !Cell->RequestTransaction[QCCELL_CLASS_TONES] && QcmCellIsDue(Link, Cell->ToneAt) &&
+    if (Cell->ToneKeys[0] && !Cell->RequestTransaction[CELLRADIO_CLASS_TONES] && QcmCellIsDue(Link, Cell->ToneAt) &&
         !NT_SUCCESS(QcmCellNextTone(Link)))
     {
-        QcmCellFinishRequest(Link, QCCELL_CLASS_TONES, QCCELL_ERROR_NO_ANSWER);
+        QcmCellFinishRequest(Link, CELLRADIO_CLASS_TONES, CELLRADIO_ERROR_NO_ANSWER);
     }
     if (Cell->MessagesOffered && !Cell->Status.MessagesReady && QcmCellIsDue(Link, Cell->MessagesAt))
     {
@@ -1427,7 +1427,7 @@ QcmCellPoll(
         QcmQmiAdd(&Message, 0x01, &Mode, sizeof(Mode));
         QcmCellSend(Link, QcmCellDevice, &Message);
     }
-    if (Cell->Status.Registration == QCCELL_REGISTERED && QcmCellIsDue(Link, Cell->SignalAt))
+    if (Cell->Status.Registration == CELLRADIO_REGISTERED && QcmCellIsDue(Link, Cell->SignalAt))
     {
         Cell->SignalAt = Milliseconds + QCM_SIGNAL_INTERVAL;
         QcmCellAsk(Link, QcmCellRegistration, QCM_REGISTRATION_SIGNAL);
@@ -1445,7 +1445,7 @@ QcmCellDial(
 {
     ULONG Length = (ULONG)strlen(Number), Index;
 
-    if (!Length || Length > QCCELL_NUMBER_LENGTH)
+    if (!Length || Length > CELLRADIO_NUMBER_LENGTH)
         return STATUS_INVALID_PARAMETER;
     for (Index = 0; Index < Length; ++Index)
     {
@@ -1481,7 +1481,7 @@ QcmCellSendTones(
     SIZE_T Length = strlen(Keys), Index;
     NTSTATUS Status;
 
-    if (!Length || Length > QCCELL_NUMBER_LENGTH)
+    if (!Length || Length > CELLRADIO_NUMBER_LENGTH)
         return STATUS_INVALID_PARAMETER;
     for (Index = 0; Index < Length; ++Index)
     {
@@ -1506,9 +1506,9 @@ QcmCellSendMessage(
     _In_reads_bytes_(Length) const UCHAR *Pdu,
     _In_ ULONG Length)
 {
-    UCHAR Data[3 + QCCELL_PDU_MAXIMUM];
+    UCHAR Data[3 + CELLRADIO_PDU_MAXIMUM];
 
-    if (!Length || Length > QCCELL_PDU_MAXIMUM)
+    if (!Length || Length > CELLRADIO_PDU_MAXIMUM)
         return STATUS_INVALID_PARAMETER;
     Data[0] = QCM_MESSAGE_FORMAT_GSM;
     Data[1] = (UCHAR)Length;
@@ -1532,10 +1532,10 @@ QcmCellStop(
     PQCM_CELL Cell = &Link->Cell;
     ULONG Class;
 
-    for (Class = 0; Class < QCCELL_REQUEST_CLASSES; ++Class)
+    for (Class = 0; Class < CELLRADIO_REQUEST_CLASSES; ++Class)
     {
-        if (Cell->RequestTransaction[Class] || (Class == QCCELL_CLASS_TONES && Cell->ToneKeys[0]))
-            QcmCellFinishRequest(Link, Class, QCCELL_ERROR_NO_ANSWER);
+        if (Cell->RequestTransaction[Class] || (Class == CELLRADIO_CLASS_TONES && Cell->ToneKeys[0]))
+            QcmCellFinishRequest(Link, Class, CELLRADIO_ERROR_NO_ANSWER);
     }
     /* The settings of the owner stay */
     RtlZeroMemory(&Cell->LocalPort, sizeof(*Cell) - FIELD_OFFSET(QCM_CELL, LocalPort));

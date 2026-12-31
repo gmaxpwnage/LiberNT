@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <wchar.h>
 #include <libernt/debug.h>
-#include <libernt/drivers/qccell.h>
+#include <libernt/drivers/cellradio.h>
 #include "history.h"
 
 /* Shorter numbers have to be the same in full */
@@ -575,9 +575,9 @@ HistoryIsUnread(
 static
 BOOLEAN
 CallIsThere(
-    _In_ const QCCELL_CALL *Call)
+    _In_ const CELLRADIO_CALL *Call)
 {
-    return Call->State != QCCELL_CALL_NONE && Call->State != QCCELL_CALL_ENDED;
+    return Call->State != CELLRADIO_CALL_NONE && Call->State != CELLRADIO_CALL_ENDED;
 }
 
 static
@@ -600,13 +600,13 @@ AddEndedCall(
 
 ULONG
 HistoryPickCall(
-    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls)
+    _In_reads_(CELLRADIO_CALL_COUNT) const CELLRADIO_CALL *Calls)
 {
-    ULONG Index, Picked = QCCELL_CALL_COUNT;
+    ULONG Index, Picked = CELLRADIO_CALL_COUNT;
 
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
     {
-        if (CallIsThere(&Calls[Index]) && (Picked == QCCELL_CALL_COUNT || Calls[Index].State == QCCELL_CALL_INCOMING))
+        if (CallIsThere(&Calls[Index]) && (Picked == CELLRADIO_CALL_COUNT || Calls[Index].State == CELLRADIO_CALL_INCOMING))
             Picked = Index;
     }
     return Picked;
@@ -615,44 +615,44 @@ HistoryPickCall(
 ULONG
 HistoryFollowCalls(
     _Inout_ PHISTORY History,
-    _Inout_updates_(QCCELL_CALL_COUNT) PHISTORY_CALL Followed,
-    _In_reads_(QCCELL_CALL_COUNT) const QCCELL_CALL *Calls,
+    _Inout_updates_(CELLRADIO_CALL_COUNT) PHISTORY_CALL Followed,
+    _In_reads_(CELLRADIO_CALL_COUNT) const CELLRADIO_CALL *Calls,
     _In_ ULONG Ticks,
     _In_ const SYSTEMTIME *Now)
 {
     ULONG Index, Place, Character, Added = 0;
     PHISTORY_CALL Call;
 
-    for (Place = 0; Place < QCCELL_CALL_COUNT; ++Place)
+    for (Place = 0; Place < CELLRADIO_CALL_COUNT; ++Place)
     {
         Call = &Followed[Place];
-        for (Index = 0; Index < QCCELL_CALL_COUNT && (!CallIsThere(&Calls[Index]) || Calls[Index].Id != Call->Id); ++Index)
+        for (Index = 0; Index < CELLRADIO_CALL_COUNT && (!CallIsThere(&Calls[Index]) || Calls[Index].Id != Call->Id); ++Index)
             ;
-        if (!Call->Used || Index < QCCELL_CALL_COUNT)
+        if (!Call->Used || Index < CELLRADIO_CALL_COUNT)
             continue;
         Added += AddEndedCall(History, Call, Ticks);
         Call->Used = FALSE;
     }
-    for (Index = 0; Index < QCCELL_CALL_COUNT; ++Index)
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
     {
         if (!CallIsThere(&Calls[Index]))
             continue;
-        for (Place = 0; Place < QCCELL_CALL_COUNT && (!Followed[Place].Used || Followed[Place].Id != Calls[Index].Id); ++Place)
+        for (Place = 0; Place < CELLRADIO_CALL_COUNT && (!Followed[Place].Used || Followed[Place].Id != Calls[Index].Id); ++Place)
             ;
-        if (Place == QCCELL_CALL_COUNT)
+        if (Place == CELLRADIO_CALL_COUNT)
         {
-            for (Place = 0; Place < QCCELL_CALL_COUNT && Followed[Place].Used; ++Place)
+            for (Place = 0; Place < CELLRADIO_CALL_COUNT && Followed[Place].Used; ++Place)
                 ;
-            ASSERT(Place < QCCELL_CALL_COUNT);
+            ASSERT(Place < CELLRADIO_CALL_COUNT);
             ZeroMemory(&Followed[Place], sizeof(Followed[Place]));
             Followed[Place].Used = TRUE;
             Followed[Place].Id = Calls[Index].Id;
             Followed[Place].Time = *Now;
         }
         Call = &Followed[Place];
-        Call->Incoming = Calls[Index].Incoming || Calls[Index].State == QCCELL_CALL_INCOMING || Calls[Index].State == QCCELL_CALL_WAITING ||
+        Call->Incoming = Calls[Index].Incoming || Calls[Index].State == CELLRADIO_CALL_INCOMING || Calls[Index].State == CELLRADIO_CALL_WAITING ||
                          Call->Incoming;
-        if (!Call->Answered && (Calls[Index].State == QCCELL_CALL_ACTIVE || Calls[Index].State == QCCELL_CALL_HELD))
+        if (!Call->Answered && (Calls[Index].State == CELLRADIO_CALL_ACTIVE || Calls[Index].State == CELLRADIO_CALL_HELD))
         {
             Call->Answered = TRUE;
             Call->AnsweredTicks = Ticks;

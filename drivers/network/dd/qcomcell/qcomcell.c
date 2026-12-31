@@ -16,7 +16,7 @@ static
 VOID
 QcnAddressesChanged(
     _Inout_ PQCN_ADAPTER Adapter,
-    _In_ const QCCELL_ADDRESSES *Addresses)
+    _In_ const CELLRADIO_ADDRESSES *Addresses)
 {
     BOOLEAN Connected = Addresses->Connected && Addresses->PrefixLength && Addresses->PrefixLength <= 32;
     PQCN_LEASE Lease = &Adapter->Lease;
@@ -42,7 +42,7 @@ VOID
 NTAPI
 QcnStateChanged(
     _In_ PVOID Context,
-    _In_ const QCCELL_STATUS *Status,
+    _In_ const CELLRADIO_STATUS *Status,
     _In_ const QCCELL_IDENTITY *Identity)
 {
     PQCN_ADAPTER Adapter = Context;

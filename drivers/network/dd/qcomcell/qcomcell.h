@@ -146,7 +146,7 @@ QcnSendSettings(
 VOID
 QcnBroadbandChanged(
     _Inout_ PQCN_ADAPTER Adapter,
-    _In_ const QCCELL_STATUS *Status,
+    _In_ const CELLRADIO_STATUS *Status,
     _In_ const QCCELL_IDENTITY *Identity);
 
 NDIS_STATUS

@@ -7,7 +7,6 @@
 
 #include "qcmodem.h"
 
-#define QCM_CELL_LINK               L"\\DosDevices\\" QCCELL_DEVICE_NAME
 
 static
 VOID
@@ -176,7 +175,7 @@ QcmCellChanged(
     _Inout_ PQCM_LINK Link)
 {
     PQCM_DEVICE Device = Link->Owner;
-    PQCCELL_STATUS Status = &Link->Cell.Status;
+    PCELLRADIO_STATUS Status = &Link->Cell.Status;
     KIRQL Irql;
 
     KeAcquireSpinLock(&Device->CellLock, &Irql);
@@ -196,11 +195,11 @@ QcmCellMessage(
     _In_ ULONG Length)
 {
     PQCM_DEVICE Device = Link->Owner;
-    PQCCELL_MESSAGE Message;
+    PCELLRADIO_MESSAGE Message;
     BOOLEAN Kept = FALSE;
     KIRQL Irql;
 
-    ASSERT(Length <= QCCELL_PDU_MAXIMUM);
+    ASSERT(Length <= CELLRADIO_PDU_MAXIMUM);
     KeAcquireSpinLock(&Device->CellLock, &Irql);
     if (Device->CellStatus.MessageCount < QCM_CELL_MESSAGE_COUNT)
     {
@@ -225,7 +224,7 @@ QcmCellRequestDone(
     PQCM_DEVICE Device = Link->Owner;
     KIRQL Irql;
 
-    ASSERT(Class < QCCELL_REQUEST_CLASSES);
+    ASSERT(Class < CELLRADIO_REQUEST_CLASSES);
     KeAcquireSpinLock(&Device->CellLock, &Irql);
     ASSERT(Device->CellRequests[Class].Runs);
     Device->CellRequests[Class].Runs = FALSE;
@@ -257,7 +256,7 @@ QcmCellRunRequest(
     ULONG Class)
 {
     PQCM_CLIENT_REQUEST Slot = &Device->CellRequests[Class];
-    QCCELL_REQUEST Request;
+    CELLRADIO_REQUEST Request;
     NTSTATUS Status = STATUS_DEVICE_NOT_READY;
     BOOLEAN Waits;
     KIRQL Irql;
@@ -279,23 +278,23 @@ QcmCellRunRequest(
     {
         switch (Request.Kind)
         {
-            case QccellDial:
+            case CellRadioDial:
                 Status = QcmCellDial(&Device->Link, Request.Number);
                 break;
 
-            case QccellAnswer:
+            case CellRadioAnswer:
                 Status = QcmCellAnswer(&Device->Link, (UCHAR)Request.Call);
                 break;
 
-            case QccellEnd:
+            case CellRadioEnd:
                 Status = QcmCellEnd(&Device->Link, (UCHAR)Request.Call);
                 break;
 
-            case QccellSendMessage:
+            case CellRadioSendMessage:
                 Status = QcmCellSendMessage(&Device->Link, Request.Pdu, Request.Length);
                 break;
 
-            case QccellSendTones:
+            case CellRadioSendTones:
                 Status = QcmCellSendTones(&Device->Link, (UCHAR)Request.Call, Request.Number);
                 break;
         }
@@ -320,7 +319,7 @@ QcmCellHandleClients(
     KeReleaseSpinLock(&Device->CellLock, Irql);
     if (New)
         QcmCellSet(&Device->Link, &Settings);
-    for (Class = 0; Class < QCCELL_REQUEST_CLASSES; ++Class)
+    for (Class = 0; Class < CELLRADIO_REQUEST_CLASSES; ++Class)
         QcmCellRunRequest(Device, Class);
     if (!Device->NetworkIsNew)
         return;
@@ -380,42 +379,11 @@ QcmCellSetReceiver(
     Device->Link.Ipa.ReceiveContext = Device;
 }
 
-/* Gives the device a name that programs can open */
-VOID
-QcmCellSetLink(
-    _Inout_ PQCM_DEVICE Device,
-    _In_ BOOLEAN Create)
-{
-    UNICODE_STRING Link = RTL_CONSTANT_STRING(QCM_CELL_LINK), Target;
-    WCHAR Name[128];
-    NTSTATUS Status;
-    ULONG Length;
-
-    PAGED_CODE();
-    if (!Create)
-    {
-        if (Device->CellLink)
-            IoDeleteSymbolicLink(&Link);
-        Device->CellLink = FALSE;
-        return;
-    }
-    ASSERT(!Device->CellLink);
-    Status = IoGetDeviceProperty(Device->Pdo, DevicePropertyPhysicalDeviceObjectName, sizeof(Name), Name, &Length);
-    if (NT_SUCCESS(Status))
-    {
-        RtlInitUnicodeString(&Target, Name);
-        Status = IoCreateSymbolicLink(&Link, &Target);
-    }
-    Device->CellLink = NT_SUCCESS(Status);
-    if (!NT_SUCCESS(Status))
-        DPRINT1("qcmodem: programs cannot use the telephone: %lx\n", Status);
-}
-
 static
 NTSTATUS
 QcmCellTakeRequest(
     _Inout_ PQCM_DEVICE Device,
-    _In_ const QCCELL_REQUEST *Request,
+    _In_ const CELLRADIO_REQUEST *Request,
     _Out_ PULONG Number)
 {
     NTSTATUS Status = STATUS_SUCCESS;
@@ -423,11 +391,11 @@ QcmCellTakeRequest(
     KIRQL Irql;
 
     *Number = 0;
-    if (Request->Kind > QccellSendTones || Request->Number[QCCELL_NUMBER_LENGTH] || Request->Call > MAXUCHAR)
+    if (Request->Kind > CellRadioSendTones || Request->Number[CELLRADIO_NUMBER_LENGTH] || Request->Call > MAXUCHAR)
         return STATUS_INVALID_PARAMETER;
-    Slot = &Device->CellRequests[Request->Kind == QccellSendMessage ? QCCELL_CLASS_MESSAGES :
-                                 Request->Kind == QccellSendTones ? QCCELL_CLASS_TONES : QCCELL_CLASS_CALLS];
-    if (Device->Failed || (Request->Kind == QccellDial && !Device->AudioReady))
+    Slot = &Device->CellRequests[Request->Kind == CellRadioSendMessage ? CELLRADIO_CLASS_MESSAGES :
+                                 Request->Kind == CellRadioSendTones ? CELLRADIO_CLASS_TONES : CELLRADIO_CLASS_CALLS];
+    if (Device->Failed || (Request->Kind == CellRadioDial && !Device->AudioReady))
         return STATUS_DEVICE_NOT_READY;
     KeAcquireSpinLock(&Device->CellLock, &Irql);
     if (Slot->Waits || Slot->Runs)
@@ -462,19 +430,19 @@ QcmCellControl(
 
     switch (Stack->Parameters.DeviceIoControl.IoControlCode)
     {
-        case IOCTL_QCCELL_GET_STATUS:
+        case IOCTL_CELLRADIO_GET_STATUS:
             Irp->IoStatus.Information = 0;
-            if (OutputLength < sizeof(QCCELL_STATUS))
+            if (OutputLength < sizeof(CELLRADIO_STATUS))
                 return STATUS_BUFFER_TOO_SMALL;
             KeAcquireSpinLock(&Device->CellLock, &Irql);
-            RtlCopyMemory(Buffer, &Device->CellStatus, sizeof(QCCELL_STATUS));
+            RtlCopyMemory(Buffer, &Device->CellStatus, sizeof(CELLRADIO_STATUS));
             KeReleaseSpinLock(&Device->CellLock, Irql);
-            Irp->IoStatus.Information = sizeof(QCCELL_STATUS);
+            Irp->IoStatus.Information = sizeof(CELLRADIO_STATUS);
             return STATUS_SUCCESS;
 
-        case IOCTL_QCCELL_REQUEST:
+        case IOCTL_CELLRADIO_REQUEST:
             Irp->IoStatus.Information = 0;
-            if (InputLength != sizeof(QCCELL_REQUEST) || OutputLength < sizeof(ULONG))
+            if (InputLength != sizeof(CELLRADIO_REQUEST) || OutputLength < sizeof(ULONG))
                 return STATUS_INVALID_PARAMETER;
             Status = QcmCellTakeRequest(Device, Buffer, &Number);
             if (NT_SUCCESS(Status))
@@ -484,17 +452,17 @@ QcmCellControl(
             }
             return Status;
 
-        case IOCTL_QCCELL_READ_MESSAGE:
+        case IOCTL_CELLRADIO_READ_MESSAGE:
             Irp->IoStatus.Information = 0;
-            if (OutputLength < sizeof(QCCELL_MESSAGE))
+            if (OutputLength < sizeof(CELLRADIO_MESSAGE))
                 return STATUS_BUFFER_TOO_SMALL;
             KeAcquireSpinLock(&Device->CellLock, &Irql);
             if (Device->CellStatus.MessageCount)
             {
-                RtlCopyMemory(Buffer, &Device->Messages[Device->FirstMessage], sizeof(QCCELL_MESSAGE));
+                RtlCopyMemory(Buffer, &Device->Messages[Device->FirstMessage], sizeof(CELLRADIO_MESSAGE));
                 Device->FirstMessage = (Device->FirstMessage + 1) % QCM_CELL_MESSAGE_COUNT;
                 --Device->CellStatus.MessageCount;
-                Irp->IoStatus.Information = sizeof(QCCELL_MESSAGE);
+                Irp->IoStatus.Information = sizeof(CELLRADIO_MESSAGE);
             }
             else
             {
@@ -503,7 +471,7 @@ QcmCellControl(
             KeReleaseSpinLock(&Device->CellLock, Irql);
             return Status;
 
-        case IOCTL_QCCELL_WAIT:
+        case IOCTL_CELLRADIO_WAIT:
             Irp->IoStatus.Information = 0;
             if (InputLength != sizeof(ULONG) || OutputLength < sizeof(ULONG))
                 return STATUS_INVALID_PARAMETER;

@@ -100,7 +100,7 @@ QcnIsAnswered(
     _Inout_ PQCN_TRANSACTION Transaction,
     _In_ BOOLEAN IsLate)
 {
-    const QCCELL_STATUS *Status = &Adapter->Broadband.Status;
+    const CELLRADIO_STATUS *Status = &Adapter->Broadband.Status;
     BOOLEAN IsApplied = (LONG)(Status->SettingsNumber - Transaction->SettingsNumber) >= 0;
 
     if (Transaction->Status != WWAN_STATUS_SUCCESS || Transaction->Goal == QcnGoalNone)
@@ -326,7 +326,7 @@ QcnSendSettings(
 VOID
 QcnBroadbandChanged(
     _Inout_ PQCN_ADAPTER Adapter,
-    _In_ const QCCELL_STATUS *Status,
+    _In_ const CELLRADIO_STATUS *Status,
     _In_ const QCCELL_IDENTITY *Identity)
 {
     KIRQL Irql;
@@ -464,7 +464,7 @@ QcnSetContext(
         ;
     else if (!Settings->RadioOn)
         Status = WWAN_STATUS_RADIO_POWER_OFF;
-    else if (Adapter->Broadband.Status.Registration != QCCELL_REGISTERED)
+    else if (Adapter->Broadband.Status.Registration != CELLRADIO_REGISTERED)
         Status = WWAN_STATUS_NOT_REGISTERED;
     /* TODO: names and passwords, and IPv6 */
     else if (Set->UserName[0] || Set->Password[0] || Set->Compression != WwanCompressionNone || Set->IPType == WwanIPTypeIPv6)
