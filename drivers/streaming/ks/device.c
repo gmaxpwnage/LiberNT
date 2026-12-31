@@ -508,8 +508,13 @@ KspStopDevice(
 
     KspAcquireMutex(&Device->Mutex);
     KspSetInterfacesOfDevice(Device, FALSE);
+    KspReleaseMutex(&Device->Mutex);
+
+    /* The driver takes the mutex itself where it goes through its filters; it is held only for the requests that Microsoft lists */
     if (Routine != NULL)
         Routine(&Device->Public, Irp);
+
+    KspAcquireMutex(&Device->Mutex);
     Device->Public.Started = FALSE;
     for (Current = Device->Object.Children.Flink; Current != &Device->Object.Children; Current = Next)
     {
