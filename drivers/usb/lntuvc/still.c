@@ -167,7 +167,7 @@ UvcStillProcess(
     if (Index < 0)
     {
         KsStreamPointerUnlock(Leading, FALSE);
-        return STATUS_SUCCESS;
+        return STATUS_PENDING;
     }
 
     if (Used > Leading->OffsetOut.Remaining)
@@ -176,7 +176,7 @@ UvcStillProcess(
         Still->Busy = FALSE;
         KeReleaseSpinLock(&Device->StillLock, OldIrql);
         KsStreamPointerUnlock(Leading, FALSE);
-        return STATUS_SUCCESS;
+        return STATUS_PENDING;
     }
 
     RtlCopyMemory(Leading->OffsetOut.Data, Still->Buffers[Index], Used);

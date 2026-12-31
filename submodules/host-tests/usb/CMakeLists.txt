@@ -42,6 +42,7 @@ host_c_test(NAME usb.usbport_select_interface SOURCE t_usbport_select_interface.
 host_c_test(NAME usb.winusb_power SOURCE t_hidusb_select_config.c DEFINES TEST_WINUSB_POWER)
 host_c_test(NAME usb.usbport_stopped_frames SOURCE t_usbport_stopped_frames.c COMPONENT usbport)
 host_c_test(NAME usb.usbaudio_volume SOURCE t_usbaudio_volume.c COMPONENT usbaudio)
+host_c_test(NAME usb.lntuvc_process SOURCE t_lntuvc_process.c COMPONENT ks)
 host_c_test(NAME usb.usbstor_csw_residue SOURCE t_usbstor_csw_residue.c COMPONENT usbstor)
 
 # xHCI miniport start/stop unwind host regression test: compiles the real

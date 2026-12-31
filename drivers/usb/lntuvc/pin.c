@@ -847,7 +847,7 @@ UvcPinProcess(
         KIRQL OldIrql;
 
         if (!Context->Prepared || !Context->ReadySlot)
-            return STATUS_SUCCESS;
+            return STATUS_PENDING;
 
         Leading = KsPinGetLeadingEdgeStreamPointer(Pin, KSSTREAM_POINTER_STATE_LOCKED);
         if (!Leading)
@@ -863,7 +863,7 @@ UvcPinProcess(
         if (!Slot)
         {
             KsStreamPointerUnlock(Leading, FALSE);
-            return STATUS_SUCCESS;
+            return STATUS_PENDING;
         }
 
         if (Slot->Used <= Leading->OffsetOut.Remaining)
@@ -888,7 +888,7 @@ UvcPinProcess(
             KeReleaseSpinLock(&Context->Lock, OldIrql);
 
             KsStreamPointerUnlock(Leading, FALSE);
-            return STATUS_SUCCESS;
+            return STATUS_PENDING;
         }
     }
 }
