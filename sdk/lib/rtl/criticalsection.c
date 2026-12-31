@@ -108,7 +108,7 @@ RtlpAllocateDebugInfo(
     }
 
     RtlZeroMemory(DebugInfo, sizeof(*DebugInfo));
-    if (CriticalSection->SpinCount & RTL_CRITICAL_SECTION_FLAG_RESOURCE_TYPE)
+    if (ReadULongPtrNoFence(&CriticalSection->SpinCount) & RTL_CRITICAL_SECTION_FLAG_RESOURCE_TYPE)
         DebugInfo->Type = RTL_RESOURCE_TYPE;
     else
         DebugInfo->Type = RTL_CRITSECT_TYPE;
@@ -329,8 +329,12 @@ RtlpEnterContendedCriticalSection(
 
     RtlpWaitOnCriticalSection(CriticalSection);
 
+    /* A count that changed during the wait stays: RtlSetCriticalSectionSpinCount does not need the section */
     if ((SpinCount & RTL_CRITICAL_SECTION_FLAG_DYNAMIC_SPIN) && (SpinCount & CS_SPIN_MASK) != 0)
-        WriteULongPtrNoFence(&CriticalSection->SpinCount, SpinCount - 1);
+    {
+        InterlockedCompareExchangePointer((PVOID volatile *)&CriticalSection->SpinCount,
+                                          (PVOID)(SpinCount - 1), (PVOID)SpinCount);
+    }
 }
 
 NTSTATUS

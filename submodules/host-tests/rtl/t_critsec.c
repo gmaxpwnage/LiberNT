@@ -398,6 +398,47 @@ static void TestSingleThread(void)
     HOST_CHECK(RtlDeleteCriticalSection(&Lock) == STATUS_SUCCESS);
 }
 
+static void *EnterOnce(void *Argument)
+{
+    PRTL_CRITICAL_SECTION Lock = Argument;
+
+    RtlEnterCriticalSection(Lock);
+    RtlLeaveCriticalSection(Lock);
+    return NULL;
+}
+
+/* A thread that waited lowers the spin count, but not one that was set while it waited */
+static void TestSpinCount(BOOLEAN Set)
+{
+    RTL_CRITICAL_SECTION Lock;
+    unsigned long Waits;
+    pthread_t Thread;
+    ULONG Before;
+
+    HOST_CHECK(RtlInitializeCriticalSection(&Lock) == STATUS_SUCCESS);
+    Before = RtlSetCriticalSectionSpinCount(&Lock, 100);
+    HOST_CHECK(Before == CS_DEFAULT_SPIN_COUNT);
+    pthread_mutex_lock(&KeyedMutex);
+    Waits = KeyedWaits;
+    pthread_mutex_unlock(&KeyedMutex);
+
+    RtlEnterCriticalSection(&Lock);
+    if (pthread_create(&Thread, NULL, EnterOnce, &Lock) != 0)
+        abort();
+    for (BOOLEAN Waiting = FALSE; !Waiting; sched_yield())
+    {
+        pthread_mutex_lock(&KeyedMutex);
+        Waiting = KeyedWaits != Waits;
+        pthread_mutex_unlock(&KeyedMutex);
+    }
+    if (Set)
+        HOST_CHECK(RtlSetCriticalSectionSpinCount(&Lock, 4000) == 100);
+    RtlLeaveCriticalSection(&Lock);
+    pthread_join(Thread, NULL);
+    HOST_CHECK((Lock.SpinCount & CS_SPIN_MASK) == (Set ? 4000 : 99));
+    HOST_CHECK(RtlDeleteCriticalSection(&Lock) == STATUS_SUCCESS);
+}
+
 int main(int argc, char **argv)
 {
     static const int Enter4[] = { RoleEnter, RoleEnter, RoleEnter, RoleEnter };
@@ -410,6 +451,7 @@ int main(int argc, char **argv)
 
     Peb.NumberOfProcessors = (ULONG)sysconf(_SC_NPROCESSORS_ONLN);
     Peb.OSMajorVersion = 10;
+    SharedUserData->CyclesPerYield = 64;
     RtlpTimeoutDisable = TRUE;
     for (ULONG Index = 0; Index < CS_MAX_THREAD_IDS; Index++)
     {
@@ -421,6 +463,11 @@ int main(int argc, char **argv)
     setvbuf(stdout, NULL, _IONBF, 0);
     printf("critical section host test (%u CPUs, %.2f s per mix)\n", Peb.NumberOfProcessors, Seconds);
     TestSingleThread();
+    if (Peb.NumberOfProcessors > 1)
+    {
+        TestSpinCount(FALSE);
+        TestSpinCount(TRUE);
+    }
     RunMix("4 enter, default spin", Enter4, 4, -1, Seconds);
     RunMix("4 enter, no spin", Enter4, 4, 0, Seconds);
     RunMix("mixed recursive + try", Mixed, 5, -1, Seconds);
