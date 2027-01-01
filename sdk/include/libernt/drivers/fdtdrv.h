@@ -115,3 +115,43 @@ NTAPI
 FdtDriverPassStreams(
     _In_ PFDT_DRIVER_TREE Tree,
     _In_ ULONG Node);
+
+#define FDT_DRIVER_BANK_STREAMS 8
+
+/* Translations of one device in the unit of its "iommus" property */
+typedef struct _FDT_DRIVER_BANK
+{
+    PUCHAR Unit;
+    ULONG UnitSize;
+    ULONG Context;
+    ULONG EntryCount;
+    ULONG Entries[FDT_DRIVER_BANK_STREAMS];
+} FDT_DRIVER_BANK, *PFDT_DRIVER_BANK;
+
+/* Gives the device only what the caller's table has: three levels of pages of 4 KB for 39 bits of address, in the format of
+ * the processor's stage 1, in memory that is not cached. Memory of kind 0 is not cached. */
+NTSTATUS
+NTAPI
+FdtDriverOpenBank(
+    _In_ PFDT_DRIVER_TREE Tree,
+    _In_ ULONG Node,
+    _In_ ULONG64 Table,
+    _Out_ PFDT_DRIVER_BANK Bank);
+
+/* After translations were taken away */
+VOID
+NTAPI
+FdtDriverFlushBank(
+    _In_ PFDT_DRIVER_BANK Bank);
+
+/* Returns and clears the flags of the last access without a translation, or 0 */
+ULONG
+NTAPI
+FdtDriverTakeBankFault(
+    _In_ PFDT_DRIVER_BANK Bank,
+    _Out_ PULONG64 Address);
+
+VOID
+NTAPI
+FdtDriverCloseBank(
+    _Inout_ PFDT_DRIVER_BANK Bank);
