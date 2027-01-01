@@ -41,6 +41,10 @@ struct attributes
     size_t count;
 };
 
+#ifdef __LIBERNT__
+extern HRESULT dxgi_surface_buffer_copy(IMFMediaBuffer *src, IMFMediaBuffer *dst, DWORD *length);
+#endif
+
 extern HRESULT init_attributes_object(struct attributes *object, UINT32 size);
 extern void clear_attributes_object(struct attributes *object);
 extern const char *debugstr_attr(const GUID *guid);

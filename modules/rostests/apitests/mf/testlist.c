@@ -5,6 +5,7 @@ extern void func_DecoderClasses(void);
 extern void func_DecoderEnum(void);
 extern void func_DecoderSurfaces(void);
 extern void func_PMPSession(void);
+extern void func_SampleCopy(void);
 
 const struct test winetest_testlist[] =
 {
@@ -12,5 +13,6 @@ const struct test winetest_testlist[] =
     { "DecoderEnum", func_DecoderEnum },
     { "DecoderSurfaces", func_DecoderSurfaces },
     { "PMPSession", func_PMPSession },
+    { "SampleCopy", func_SampleCopy },
     { 0, 0 }
 };

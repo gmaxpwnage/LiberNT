@@ -1404,6 +1404,55 @@ static const IMFMediaBufferVtbl dxgi_surface_1d_buffer_vtbl =
     memory_buffer_GetMaxLength,
 };
 
+#ifdef __LIBERNT__
+/* Copies between two textures of one device without a detour through system memory. S_FALSE: not such a pair. */
+HRESULT dxgi_surface_buffer_copy(IMFMediaBuffer *src_iface, IMFMediaBuffer *dst_iface, DWORD *length)
+{
+    struct buffer *src = impl_from_IMFMediaBuffer(src_iface), *dst = impl_from_IMFMediaBuffer(dst_iface);
+    ID3D11Device *src_device, *dst_device;
+    D3D11_TEXTURE2D_DESC src_desc, dst_desc;
+    ID3D11DeviceContext *context;
+    BOOL locked;
+
+    if (src_iface == dst_iface || src_iface->lpVtbl != &dxgi_surface_1d_buffer_vtbl
+            || dst_iface->lpVtbl != &dxgi_surface_1d_buffer_vtbl)
+        return S_FALSE;
+
+    /* A locked buffer has its current contents in system memory. */
+    EnterCriticalSection(&src->cs);
+    locked = src->_2d.locks != 0;
+    LeaveCriticalSection(&src->cs);
+    EnterCriticalSection(&dst->cs);
+    locked |= dst->_2d.locks != 0;
+    LeaveCriticalSection(&dst->cs);
+    if (locked)
+        return S_FALSE;
+
+    ID3D11Texture2D_GetDesc(src->dxgi_surface.texture, &src_desc);
+    ID3D11Texture2D_GetDesc(dst->dxgi_surface.texture, &dst_desc);
+    if (src_desc.Format != dst_desc.Format || src_desc.Width != dst_desc.Width || src_desc.Height != dst_desc.Height
+            || src_desc.SampleDesc.Count != 1 || dst_desc.SampleDesc.Count != 1
+            || dst_desc.Usage == D3D11_USAGE_IMMUTABLE)
+        return S_FALSE;
+
+    ID3D11Texture2D_GetDevice(src->dxgi_surface.texture, &src_device);
+    ID3D11Texture2D_GetDevice(dst->dxgi_surface.texture, &dst_device);
+    if (src_device == dst_device)
+    {
+        ID3D11Device_GetImmediateContext(src_device, &context);
+        ID3D11DeviceContext_CopySubresourceRegion(context, (ID3D11Resource *)dst->dxgi_surface.texture,
+                dst->dxgi_surface.sub_resource_idx, 0, 0, 0, (ID3D11Resource *)src->dxgi_surface.texture,
+                src->dxgi_surface.sub_resource_idx, NULL);
+        ID3D11DeviceContext_Release(context);
+        *length = dst->_2d.plane_size;
+    }
+    ID3D11Device_Release(src_device);
+    ID3D11Device_Release(dst_device);
+
+    return src_device == dst_device ? S_OK : S_FALSE;
+}
+#endif
+
 static const IMF2DBuffer2Vtbl dxgi_surface_buffer_vtbl =
 {
     memory_2d_buffer_QueryInterface,

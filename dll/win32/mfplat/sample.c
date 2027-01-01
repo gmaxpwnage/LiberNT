@@ -820,6 +820,13 @@ static HRESULT WINAPI sample_CopyToBuffer(IMFSample *iface, IMFMediaBuffer *buff
     total_length = sample_get_total_length(sample);
     dst_current_length = 0;
 
+#ifdef __LIBERNT__
+    if (sample->buffer_count == 1
+            && (hr = dxgi_surface_buffer_copy(sample->buffers[0], buffer, &dst_current_length)) == S_OK)
+        goto done;
+    hr = E_FAIL;
+#endif
+
     if (sample->buffer_count == 1
             && SUCCEEDED(IMFMediaBuffer_QueryInterface(buffer, &IID_IMF2DBuffer, (void **)&buffer2d)))
     {
