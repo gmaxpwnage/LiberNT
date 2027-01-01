@@ -8,10 +8,13 @@ host_c_test(NAME msxml3.xpath_id SOURCE t_xpath_id.c DEFINES __WINESRC__ COM_NO_
                      ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine ${LIBERNT_BINARY_DIR}/sdk/include/wine
                      ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libxml2/include)
 
+# The compiler only looks at the folder with our libxslt after /usr/include, where the one of the host can be
+file(MAKE_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/include)
+file(CREATE_LINK ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs/libxslt ${CMAKE_CURRENT_BINARY_DIR}/include/libxslt SYMBOLIC)
 host_c_test(NAME msxml3.string_buffer SOURCE t_string_buffer.c
             DEFINES __WINESRC__ _WINE COM_NO_WINDOWS_H LIBXML_STATIC _WINSOCK2API_ _WINSOCKAPI_ wcsicmp=_wcsicmp
                     _WIN32_WINNT=0xA00 WINVER=0xA00
-            INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msxml3 ${LIBERNT_BINARY_DIR}/dll/win32/msxml3
+            INCLUDES ${CMAKE_CURRENT_BINARY_DIR}/include ${LIBERNT_HOST_SOURCE_ROOT}/dll/win32/msxml3 ${LIBERNT_BINARY_DIR}/dll/win32/msxml3
                      ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/wine ${LIBERNT_BINARY_DIR}/sdk/include/wine
                      ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/3rdparty/libxml2/include
                      ${LIBERNT_HOST_SOURCE_ROOT}/sdk/include/libernt/libs/libxslt)
