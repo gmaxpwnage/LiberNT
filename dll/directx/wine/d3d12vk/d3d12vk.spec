@@ -4,6 +4,7 @@
 @ cdecl vkd3d_get_device_parent(ptr)
 @ cdecl vkd3d_get_vk_device(ptr)
 @ cdecl vkd3d_get_vk_format(long)
+@ cdecl vkd3d_get_vk_image(ptr)
 @ cdecl vkd3d_get_vk_physical_device(ptr)
 @ cdecl vkd3d_get_vk_queue_family_index(ptr)
 @ cdecl vkd3d_instance_from_device(ptr)

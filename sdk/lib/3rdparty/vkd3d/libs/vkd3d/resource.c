@@ -2641,6 +2641,16 @@ HRESULT d3d12_reserved_resource_create(struct d3d12_device *device,
     return S_OK;
 }
 
+VkImage vkd3d_get_vk_image(ID3D12Resource *resource)
+{
+    struct d3d12_resource *object = impl_from_ID3D12Resource(resource);
+
+    TRACE("resource %p.\n", resource);
+    VKD3D_ASSERT(d3d12_resource_is_texture(object));
+
+    return object->u.vk_image;
+}
+
 HRESULT vkd3d_create_image_resource(ID3D12Device *device,
         const struct vkd3d_image_resource_create_info *create_info, ID3D12Resource **resource)
 {

@@ -33,7 +33,6 @@
 #endif
 #include <d3dkmthk.h>
 #include <dwmframe.h>
-#include <drivers/directx/softgpu_2d_shared.h>
 #include <libernt/dxgi_dcomp.h>
 DWORD_PTR NTAPI NtUserCallOneParam(DWORD_PTR Param, DWORD Routine);
 #endif
@@ -1856,8 +1855,6 @@ struct dxgi_vk_funcs
     PFN_vkEndCommandBuffer p_vkEndCommandBuffer;
     PFN_vkFreeMemory p_vkFreeMemory;
     PFN_vkGetImageMemoryRequirements p_vkGetImageMemoryRequirements;
-    PFN_vkGetImageSubresourceLayout p_vkGetImageSubresourceLayout;
-    PFN_vkGetMemoryHostPointerPropertiesEXT p_vkGetMemoryHostPointerPropertiesEXT;
     PFN_vkGetInstanceProcAddr p_vkGetInstanceProcAddr;
     PFN_vkGetPhysicalDeviceMemoryProperties p_vkGetPhysicalDeviceMemoryProperties;
     PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR p_vkGetPhysicalDeviceSurfaceCapabilitiesKHR;
@@ -1917,18 +1914,13 @@ struct d3d12_swapchain
     struct dxgi_frame_statistics *statistics;
 
     BOOL use_kmt_flip;
+    /* The adapter with the memory of the buffers */
     LUID kmt_luid;
-    D3DKMT_HANDLE kmt_adapter;
-    D3DKMT_HANDLE kmt_device;
     HANDLE present_done_event;
     struct
     {
-        D3DKMT_HANDLE resource;
-        D3DKMT_HANDLE allocation;
-        D3DKMT_HANDLE global_share;
+        HANDLE share;
         HANDLE release_event;
-        VkDeviceMemory vk_mem;
-        void *mapped;
     } kmt_buffers[DXGI_MAX_SWAP_CHAIN_BUFFERS];
 #else
     struct wined3d_swapchain_state *state;
@@ -1955,6 +1947,10 @@ struct d3d12_swapchain
     VkDeviceMemory vk_memory;
     VkImage vk_images[DXGI_MAX_SWAP_CHAIN_BUFFERS];
     ID3D12Resource *buffers[DXGI_MAX_SWAP_CHAIN_BUFFERS];
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
+    /* The buffers are textures with memory of their own instead of vk_images in vk_memory. */
+    BOOL shared_buffers;
+#endif
     unsigned int current_buffer_index;
     VkFormat vk_format;
 
@@ -2012,6 +2008,7 @@ struct d3d12_swapchain_op
         {
             unsigned int sync_interval;
             VkImage vk_image;
+            VkImageLayout vk_layout;
             unsigned int frame_number;
             unsigned int source_width;
             unsigned int source_height;
@@ -2024,6 +2021,9 @@ struct d3d12_swapchain_op
              * thread is done with them. */
             VkDeviceMemory vk_memory;
             VkImage vk_images[DXGI_MAX_SWAP_CHAIN_BUFFERS];
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
+            ID3D12Resource *shared_buffers[DXGI_MAX_SWAP_CHAIN_BUFFERS];
+#endif
             DXGI_SWAP_CHAIN_DESC1 desc;
         } resize_buffers;
     };
@@ -2039,7 +2039,13 @@ static void d3d12_swapchain_op_destroy(struct d3d12_swapchain *swapchain, struct
         assert(swapchain->vk_device);
 
         for (i = 0; i < DXGI_MAX_SWAP_CHAIN_BUFFERS; ++i)
+        {
             vk_funcs->p_vkDestroyImage(swapchain->vk_device, op->resize_buffers.vk_images[i], NULL);
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
+            if (op->resize_buffers.shared_buffers[i])
+                vkd3d_resource_decref(op->resize_buffers.shared_buffers[i]);
+#endif
+        }
 
         vk_funcs->p_vkFreeMemory(swapchain->vk_device, op->resize_buffers.vk_memory, NULL);
     }
@@ -2276,172 +2282,6 @@ static HRESULT d3d12_swapchain_create_user_buffers(struct d3d12_swapchain *swapc
     VkResult vr;
     HRESULT hr;
 
-#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (swapchain->use_kmt_flip)
-    {
-        VkExternalMemoryImageCreateInfo ext_info;
-
-        memset(&ext_info, 0, sizeof(ext_info));
-        ext_info.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
-        ext_info.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-
-        memset(&image_info, 0, sizeof(image_info));
-        image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
-        image_info.pNext = &ext_info;
-        image_info.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
-        image_info.imageType = VK_IMAGE_TYPE_2D;
-        image_info.format = swapchain->vk_format;
-        image_info.extent.width = swapchain->desc.Width;
-        image_info.extent.height = swapchain->desc.Height;
-        image_info.extent.depth = 1;
-        image_info.mipLevels = 1;
-        image_info.arrayLayers = 1;
-        image_info.samples = VK_SAMPLE_COUNT_1_BIT;
-        image_info.tiling = VK_IMAGE_TILING_LINEAR;
-        image_info.usage = VK_IMAGE_USAGE_TRANSFER_SRC_BIT
-                | VK_IMAGE_USAGE_TRANSFER_DST_BIT
-                | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
-        if (swapchain->desc.BufferUsage & DXGI_USAGE_SHADER_INPUT)
-            image_info.usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
-        image_info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-        image_info.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-        for (i = 0; i < swapchain->desc.BufferCount; ++i)
-        {
-            VkSubresourceLayout sub_layout = {0};
-            VkImageSubresource subres = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0 };
-            VkMemoryHostPointerPropertiesEXT host_props;
-            VkImportMemoryHostPointerInfoEXT import_info;
-            VkMemoryDedicatedAllocateInfo dedicated_info;
-            SOFTGPU_SWD3D_ALLOCATION_DATA sw_priv;
-            DWM_DX_SHARED_SURFACE_INFO rt_info;
-            D3DDDI_ALLOCATIONINFO alloc_info;
-            D3DKMT_CREATEALLOCATION create_alloc;
-            D3DKMT_LOCK lock_args;
-            uint32_t stride, aligned_h;
-            uint64_t min_bytes, total_bytes;
-
-            if ((vr = vk_funcs->p_vkCreateImage(vk_device, &image_info, NULL, &swapchain->vk_images[i])) < 0)
-            {
-                swapchain->vk_images[i] = VK_NULL_HANDLE;
-                return hresult_from_vk_result(vr);
-            }
-            vk_funcs->p_vkGetImageMemoryRequirements(vk_device, swapchain->vk_images[i], &requirements);
-            if (vk_funcs->p_vkGetImageSubresourceLayout)
-                vk_funcs->p_vkGetImageSubresourceLayout(vk_device, swapchain->vk_images[i], &subres, &sub_layout);
-
-            stride = sub_layout.rowPitch ? (uint32_t)sub_layout.rowPitch : ((swapchain->desc.Width * 4u + 63u) & ~63u);
-            aligned_h = (swapchain->desc.Height + 3u) & ~3u;
-            min_bytes = (uint64_t)stride * (uint64_t)aligned_h;
-            total_bytes = requirements.size > min_bytes ? requirements.size : min_bytes;
-            if (sub_layout.size > total_bytes)
-                total_bytes = sub_layout.size;
-            if (!total_bytes || total_bytes > SOFTGPU_MAX_SWD3D_ALLOCATION_SIZE)
-                return E_OUTOFMEMORY;
-
-            swapchain->kmt_buffers[i].release_event = CreateEventW(NULL, TRUE, TRUE, NULL);
-            if (!swapchain->kmt_buffers[i].release_event)
-                return E_OUTOFMEMORY;
-
-            memset(&rt_info, 0, sizeof(rt_info));
-            rt_info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
-            rt_info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
-            rt_info.Width = swapchain->desc.Width;
-            rt_info.Height = swapchain->desc.Height;
-            rt_info.Format = (swapchain->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM
-                    || swapchain->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
-                    ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
-
-            memset(&sw_priv, 0, sizeof(sw_priv));
-            sw_priv.Width = swapchain->desc.Width;
-            sw_priv.Height = swapchain->desc.Height;
-            sw_priv.BitsPerPixel = 32;
-            sw_priv.Magic = SOFTGPU_SWD3D_ALLOCATION_MAGIC;
-            sw_priv.Version = SOFTGPU_SWD3D_ALLOCATION_VERSION;
-            sw_priv.ByteSize = (ULONG)total_bytes;
-            sw_priv.Stride = stride;
-            sw_priv.ResourceDimension = 3u;
-            sw_priv.BindFlags = 0x28u;
-            sw_priv.MiscFlags = 0x2u;
-            sw_priv.Format = rt_info.Format;
-            sw_priv.SampleCount = 1u;
-            sw_priv.MipLevels = 1u;
-            sw_priv.ArraySize = 1u;
-            sw_priv.Depth = 1u;
-
-            memset(&alloc_info, 0, sizeof(alloc_info));
-            alloc_info.pPrivateDriverData = &sw_priv;
-            alloc_info.PrivateDriverDataSize = sizeof(sw_priv);
-            alloc_info.VidPnSourceId = D3DDDI_ID_UNINITIALIZED;
-
-            memset(&create_alloc, 0, sizeof(create_alloc));
-            create_alloc.hDevice = swapchain->kmt_device;
-            create_alloc.pPrivateRuntimeData = &rt_info;
-            create_alloc.PrivateRuntimeDataSize = sizeof(rt_info);
-            create_alloc.NumAllocations = 1;
-            create_alloc.pAllocationInfo = &alloc_info;
-            create_alloc.Flags.CreateResource = 1;
-            create_alloc.Flags.CreateShared = 1;
-            if (D3DKMTCreateAllocation(&create_alloc) < 0
-                    || !create_alloc.hResource || !create_alloc.hGlobalShare || !alloc_info.hAllocation)
-                return E_OUTOFMEMORY;
-
-            memset(&lock_args, 0, sizeof(lock_args));
-            lock_args.hDevice = swapchain->kmt_device;
-            lock_args.hAllocation = alloc_info.hAllocation;
-            lock_args.Flags.IgnoreSync = 1;
-            if (D3DKMTLock(&lock_args) < 0 || !lock_args.pData)
-            {
-                D3DKMT_DESTROYALLOCATION destroy_args = {0};
-                destroy_args.hDevice = swapchain->kmt_device;
-                destroy_args.hResource = create_alloc.hResource;
-                (void)D3DKMTDestroyAllocation(&destroy_args);
-                return E_OUTOFMEMORY;
-            }
-
-            swapchain->kmt_buffers[i].resource = create_alloc.hResource;
-            swapchain->kmt_buffers[i].allocation = alloc_info.hAllocation;
-            swapchain->kmt_buffers[i].global_share = create_alloc.hGlobalShare;
-            swapchain->kmt_buffers[i].mapped = lock_args.pData;
-
-            memset(&host_props, 0, sizeof(host_props));
-            host_props.sType = VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT;
-            memory_type_mask = requirements.memoryTypeBits;
-            if (vk_funcs->p_vkGetMemoryHostPointerPropertiesEXT(vk_device,
-                    VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT,
-                    lock_args.pData, &host_props) == VK_SUCCESS && host_props.memoryTypeBits)
-                memory_type_mask &= host_props.memoryTypeBits;
-
-            memset(&dedicated_info, 0, sizeof(dedicated_info));
-            dedicated_info.sType = VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO;
-            dedicated_info.image = swapchain->vk_images[i];
-
-            memset(&import_info, 0, sizeof(import_info));
-            import_info.sType = VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT;
-            import_info.pNext = &dedicated_info;
-            import_info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-            import_info.pHostPointer = lock_args.pData;
-
-            memset(&allocate_info, 0, sizeof(allocate_info));
-            allocate_info.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
-            allocate_info.pNext = &import_info;
-            allocate_info.allocationSize = total_bytes;
-            if (FAILED(hr = vk_select_memory_type(vk_funcs, swapchain->vk_physical_device,
-                    memory_type_mask ? memory_type_mask : requirements.memoryTypeBits,
-                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, &allocate_info.memoryTypeIndex)))
-                allocate_info.memoryTypeIndex = 0;
-
-            if ((vr = vk_funcs->p_vkAllocateMemory(vk_device, &allocate_info, NULL,
-                    &swapchain->kmt_buffers[i].vk_mem)) < 0)
-                return hresult_from_vk_result(vr);
-            if ((vr = vk_funcs->p_vkBindImageMemory(vk_device, swapchain->vk_images[i],
-                    swapchain->kmt_buffers[i].vk_mem, 0)) < 0)
-                return hresult_from_vk_result(vr);
-        }
-        return S_OK;
-    }
-#endif
-
     memset(&image_info, 0, sizeof(image_info));
     image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
     image_info.flags = VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
@@ -2578,6 +2418,12 @@ static VkResult d3d12_swapchain_record_swapchain_blit(struct d3d12_swapchain *sw
             VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
             0, VK_ACCESS_TRANSFER_WRITE_BIT,
             VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, vk_dst_image);
+    /* vkd3d ends the transition to the present state of an ordinary texture with accesses of the host. */
+    if (op->present.vk_layout == VK_IMAGE_LAYOUT_GENERAL)
+        vk_cmd_image_barrier(vk_funcs, vk_cmd_buffer,
+                VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                VK_ACCESS_MEMORY_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL, op->present.vk_image);
 
     blit.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
     blit.srcSubresource.mipLevel = 0;
@@ -2609,7 +2455,7 @@ static VkResult d3d12_swapchain_record_swapchain_blit(struct d3d12_swapchain *sw
     blit.dstOffsets[1].z = 1;
 
     vk_funcs->p_vkCmdBlitImage(vk_cmd_buffer,
-            op->present.vk_image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+            op->present.vk_image, op->present.vk_layout,
             vk_dst_image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
             1, &blit, filter);
 
@@ -2700,18 +2546,8 @@ static HRESULT d3d12_swapchain_create_image_resources(struct d3d12_swapchain *sw
     resource_info.desc.SampleDesc.Quality = 0;
     resource_info.desc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     resource_info.desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
-#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
-    if (swapchain->use_kmt_flip)
-    {
-        resource_info.flags = VKD3D_RESOURCE_INITIAL_STATE_TRANSITION;
-        resource_info.present_state = D3D12_RESOURCE_STATE_COMMON;
-    }
-    else
-#endif
-    {
-        resource_info.flags = VKD3D_RESOURCE_INITIAL_STATE_TRANSITION | VKD3D_RESOURCE_PRESENT_STATE_TRANSITION;
-        resource_info.present_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
-    }
+    resource_info.flags = VKD3D_RESOURCE_INITIAL_STATE_TRANSITION | VKD3D_RESOURCE_PRESENT_STATE_TRANSITION;
+    resource_info.present_state = D3D12_RESOURCE_STATE_COPY_SOURCE;
 
     for (i = 0; i < swapchain->desc.BufferCount; ++i)
     {
@@ -2846,30 +2682,11 @@ static void d3d12_swapchain_destroy_d3d12_resources(struct d3d12_swapchain *swap
             CloseHandle(swapchain->kmt_buffers[i].release_event);
             swapchain->kmt_buffers[i].release_event = NULL;
         }
-        if (swapchain->vk_device && swapchain->kmt_buffers[i].vk_mem)
+        if (swapchain->kmt_buffers[i].share)
         {
-            vk_funcs->p_vkFreeMemory(swapchain->vk_device, swapchain->kmt_buffers[i].vk_mem, NULL);
-            swapchain->kmt_buffers[i].vk_mem = VK_NULL_HANDLE;
+            CloseHandle(swapchain->kmt_buffers[i].share);
+            swapchain->kmt_buffers[i].share = NULL;
         }
-        if (swapchain->kmt_device && swapchain->kmt_buffers[i].allocation)
-        {
-            D3DKMT_UNLOCK unlock_args = {0};
-            unlock_args.hDevice = swapchain->kmt_device;
-            unlock_args.NumAllocations = 1;
-            unlock_args.phAllocations = &swapchain->kmt_buffers[i].allocation;
-            (void)D3DKMTUnlock(&unlock_args);
-            swapchain->kmt_buffers[i].allocation = 0;
-        }
-        if (swapchain->kmt_device && swapchain->kmt_buffers[i].resource)
-        {
-            D3DKMT_DESTROYALLOCATION destroy_args = {0};
-            destroy_args.hDevice = swapchain->kmt_device;
-            destroy_args.hResource = swapchain->kmt_buffers[i].resource;
-            (void)D3DKMTDestroyAllocation(&destroy_args);
-            swapchain->kmt_buffers[i].resource = 0;
-        }
-        swapchain->kmt_buffers[i].global_share = 0;
-        swapchain->kmt_buffers[i].mapped = NULL;
 #endif
     }
     if (swapchain->vk_device)
@@ -3032,6 +2849,70 @@ static HRESULT d3d12_swapchain_create_vulkan_resources(struct d3d12_swapchain *s
     return d3d12_swapchain_create_command_buffers(swapchain);
 }
 
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
+static BOOL d3d12_swapchain_can_share_buffers(struct d3d12_swapchain *swapchain)
+{
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 options = {0};
+
+    return SUCCEEDED(ID3D12Device_CheckFeatureSupport(swapchain->device, D3D12_FEATURE_D3D12_OPTIONS4,
+            &options, sizeof(options)))
+            && options.SharedResourceCompatibilityTier != D3D12_SHARED_RESOURCE_COMPATIBILITY_TIER_0;
+}
+
+/* Programs may share the buffers, and the compositor reads those of a flip that bypasses Vulkan. */
+static HRESULT d3d12_swapchain_create_shared_buffers(struct d3d12_swapchain *swapchain)
+{
+    D3D12_HEAP_PROPERTIES heap_properties = {0};
+    D3D12_RESOURCE_DESC desc = {0};
+    unsigned int i;
+    HRESULT hr;
+
+    heap_properties.Type = D3D12_HEAP_TYPE_DEFAULT;
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    desc.Width = swapchain->desc.Width;
+    desc.Height = swapchain->desc.Height;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = dxgi_format_from_vk_format(swapchain->vk_format);
+    desc.SampleDesc.Count = 1;
+    desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+    for (i = 0; i < swapchain->desc.BufferCount; ++i)
+    {
+        D3DKMT_GETSHAREDRESOURCEADAPTERLUID owner = {0};
+
+        assert(!swapchain->buffers[i]);
+        assert(!swapchain->kmt_buffers[i].share);
+
+        if (FAILED(hr = ID3D12Device_CreateCommittedResource(swapchain->device, &heap_properties,
+                D3D12_HEAP_FLAG_SHARED, &desc, D3D12_RESOURCE_STATE_PRESENT, NULL,
+                &IID_ID3D12Resource, (void **)&swapchain->buffers[i])))
+        {
+            WARN("Failed to create buffer %u, hr %#lx.\n", i, hr);
+            return hr;
+        }
+        vkd3d_resource_incref(swapchain->buffers[i]);
+        ID3D12Resource_Release(swapchain->buffers[i]);
+        if (!swapchain->use_kmt_flip)
+            continue;
+
+        if (FAILED(hr = ID3D12Device_CreateSharedHandle(swapchain->device, (ID3D12DeviceChild *)swapchain->buffers[i],
+                NULL, GENERIC_ALL, NULL, &swapchain->kmt_buffers[i].share)))
+        {
+            WARN("Failed to share buffer %u, hr %#lx.\n", i, hr);
+            return hr;
+        }
+        owner.hNtHandle = swapchain->kmt_buffers[i].share;
+        if (D3DKMTGetSharedResourceAdapterLuid(&owner) < 0)
+            return E_FAIL;
+        swapchain->kmt_luid = owner.AdapterLuid;
+        if (!(swapchain->kmt_buffers[i].release_event = CreateEventW(NULL, TRUE, TRUE, NULL)))
+            return HRESULT_FROM_WIN32(GetLastError());
+    }
+    return S_OK;
+}
+#endif
+
 static HRESULT d3d12_swapchain_create_d3d12_resources(struct d3d12_swapchain *swapchain)
 {
     HRESULT hr;
@@ -3042,6 +2923,16 @@ static HRESULT d3d12_swapchain_create_d3d12_resources(struct d3d12_swapchain *sw
         return DXGI_ERROR_INVALID_CALL;
     }
 
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
+    swapchain->shared_buffers = swapchain->use_kmt_flip || d3d12_swapchain_can_share_buffers(swapchain);
+    if (swapchain->shared_buffers)
+    {
+        if (SUCCEEDED(hr = d3d12_swapchain_create_shared_buffers(swapchain)) || swapchain->use_kmt_flip)
+            return hr;
+        d3d12_swapchain_destroy_d3d12_resources(swapchain);
+        swapchain->shared_buffers = FALSE;
+    }
+#endif
     if (FAILED(hr = d3d12_swapchain_create_user_buffers(swapchain)))
         return hr;
 
@@ -3139,16 +3030,6 @@ static void d3d12_swapchain_destroy(struct d3d12_swapchain *swapchain)
 #if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
     if (swapchain->present_done_event)
         CloseHandle(swapchain->present_done_event);
-    if (swapchain->kmt_device)
-    {
-        D3DKMT_DESTROYDEVICE destroy_dev = { swapchain->kmt_device };
-        (void)D3DKMTDestroyDevice(&destroy_dev);
-    }
-    if (swapchain->kmt_adapter)
-    {
-        D3DKMT_CLOSEADAPTER close_adp = { swapchain->kmt_adapter };
-        (void)D3DKMTCloseAdapter(&close_adp);
-    }
 #endif
 
     if (swapchain->vk_device)
@@ -3504,7 +3385,7 @@ static HRESULT d3d12_swapchain_publish_surface(struct d3d12_swapchain *swapchain
     exchange.Op = DWM_DCOMP_OP_SURFACE_PUBLISH;
     exchange.SurfaceToken = swapchain->surface_token;
     exchange.AdapterLuid = swapchain->kmt_luid;
-    exchange.GlobalShare = swapchain->kmt_buffers[idx].global_share;
+    exchange.GlobalShare = HandleToULong(swapchain->kmt_buffers[idx].share);
     exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
     exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
     exchange.Info.Width = swapchain->desc.Width;
@@ -3512,7 +3393,7 @@ static HRESULT d3d12_swapchain_publish_surface(struct d3d12_swapchain *swapchain
     exchange.Info.Format = swapchain->desc.Format;
     exchange.SourceWidth = swapchain->source_width;
     exchange.SourceHeight = swapchain->source_height;
-    exchange.Flags = DWM_DCOMP_SURFACE_RETAINED;
+    exchange.Flags = DWM_DCOMP_SURFACE_RETAINED | DWM_DCOMP_SURFACE_NT_HANDLE;
     if (swapchain->desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
         exchange.Flags |= DWM_DCOMP_SURFACE_PREMULTIPLIED;
     else if (swapchain->desc.AlphaMode == DXGI_ALPHA_MODE_STRAIGHT)
@@ -3615,7 +3496,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
                 exchange.Action = DWM_DX_SURFACE_PUBLISH;
                 exchange.Window = (ULONGLONG)(ULONG_PTR)swapchain->window;
                 exchange.AdapterLuid = swapchain->kmt_luid;
-                exchange.GlobalShare = swapchain->kmt_buffers[idx].global_share;
+                exchange.GlobalShare = HandleToULong(swapchain->kmt_buffers[idx].share);
                 exchange.Info.Magic = DWM_DX_SURFACE_INFO_MAGIC;
                 exchange.Info.Version = DWM_DX_SURFACE_INFO_VERSION_GPU;
                 exchange.Info.Width = swapchain->desc.Width;
@@ -3623,7 +3504,7 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
                 exchange.Info.Format = (swapchain->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM
                         || swapchain->desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
                         ? DXGI_FORMAT_R8G8B8A8_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM;
-                exchange.Flags = DWM_DX_PUBLISH_RETAINED;
+                exchange.Flags = DWM_DX_PUBLISH_RETAINED | DWM_DX_PUBLISH_NT_HANDLE;
                 if (swapchain->desc.AlphaMode == DXGI_ALPHA_MODE_PREMULTIPLIED)
                     exchange.Flags |= DWM_DX_PUBLISH_PREMULTIPLIED;
                 if (d3d12_swapchain_source_region(swapchain))
@@ -3695,6 +3576,14 @@ static HRESULT d3d12_swapchain_present(struct d3d12_swapchain *swapchain,
     op->type = D3D12_SWAPCHAIN_OP_PRESENT;
     op->present.sync_interval = sync_interval;
     op->present.vk_image = swapchain->vk_images[swapchain->current_buffer_index];
+    op->present.vk_layout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (swapchain->shared_buffers)
+    {
+        op->present.vk_image = vkd3d_get_vk_image(swapchain->buffers[swapchain->current_buffer_index]);
+        op->present.vk_layout = VK_IMAGE_LAYOUT_GENERAL;
+    }
+#endif
     op->present.frame_number = swapchain->frame_number;
     op->present.source_width = swapchain->desc.Width;
     op->present.source_height = swapchain->desc.Height;
@@ -4170,6 +4059,13 @@ static HRESULT d3d12_swapchain_resize_buffers(struct d3d12_swapchain *swapchain,
     swapchain->vk_memory = VK_NULL_HANDLE;
     memcpy(&op->resize_buffers.vk_images, &swapchain->vk_images, sizeof(swapchain->vk_images));
     memset(&swapchain->vk_images, 0, sizeof(swapchain->vk_images));
+#if defined(__LIBERNT__) && defined(LIBERNT_DXGI_D3DKMT_ADAPTER_ORDER)
+    if (swapchain->shared_buffers)
+    {
+        memcpy(op->resize_buffers.shared_buffers, swapchain->buffers, sizeof(swapchain->buffers));
+        memset(swapchain->buffers, 0, sizeof(swapchain->buffers));
+    }
+#endif
     op->resize_buffers.desc = new_desc;
 
     EnterCriticalSection(&swapchain->worker_cs);
@@ -4771,8 +4667,6 @@ static BOOL init_vk_funcs(struct dxgi_vk_funcs *dxgi, VkInstance vk_instance, Vk
     LOAD_DEVICE_PFN(vkResetFences)
     LOAD_DEVICE_PFN(vkWaitForFences)
 #undef LOAD_DEVICE_PFN
-    dxgi->p_vkGetImageSubresourceLayout = (void *)vkGetDeviceProcAddr(vk_device, "vkGetImageSubresourceLayout");
-    dxgi->p_vkGetMemoryHostPointerPropertiesEXT = (void *)vkGetDeviceProcAddr(vk_device, "vkGetMemoryHostPointerPropertiesEXT");
 
     return TRUE;
 }
@@ -4781,13 +4675,14 @@ static BOOL init_vk_funcs(struct dxgi_vk_funcs *dxgi, VkInstance vk_instance, Vk
 static void d3d12_swapchain_try_init_kmt(struct d3d12_swapchain *swapchain)
 {
     D3DKMT_OPENADAPTERFROMGDIDISPLAYNAME open_adp = {0};
-    D3DKMT_ADAPTERTYPE adp_type = {0};
     D3DKMT_QUERYADAPTERINFO query = {0};
-    D3DKMT_CREATEDEVICE create_dev = {0};
+    D3DKMT_ADAPTERTYPE adp_type = {0};
+    D3DKMT_CLOSEADAPTER close_adp;
     MONITORINFOEXW mon_info = {0};
+    NTSTATUS status;
     HMONITOR mon;
 
-    if (!swapchain->windowed || !swapchain->vk_funcs.p_vkGetMemoryHostPointerPropertiesEXT)
+    if (!swapchain->windowed || !d3d12_swapchain_can_share_buffers(swapchain))
         return;
     if (swapchain->desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM
             && swapchain->desc.Format != DXGI_FORMAT_B8G8R8A8_UNORM_SRGB
@@ -4795,17 +4690,7 @@ static void d3d12_swapchain_try_init_kmt(struct d3d12_swapchain *swapchain)
             && swapchain->desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM_SRGB)
         return;
 
-    if (swapchain->composition)
-    {
-        D3DKMT_OPENADAPTERFROMLUID open_luid = {0};
-
-        open_luid.AdapterLuid = ID3D12Device_GetAdapterLuid(swapchain->device);
-        if (D3DKMTOpenAdapterFromLuid(&open_luid) < 0 || !open_luid.hAdapter)
-            return;
-        open_adp.hAdapter = open_luid.hAdapter;
-        open_adp.AdapterLuid = open_luid.AdapterLuid;
-    }
-    else
+    if (!swapchain->composition)
     {
         mon = MonitorFromWindow(swapchain->window, MONITOR_DEFAULTTONEAREST);
         if (!mon)
@@ -4816,40 +4701,19 @@ static void d3d12_swapchain_try_init_kmt(struct d3d12_swapchain *swapchain)
         lstrcpynW(open_adp.DeviceName, mon_info.szDevice, ARRAY_SIZE(open_adp.DeviceName));
         if (D3DKMTOpenAdapterFromGdiDisplayName(&open_adp) < 0 || !open_adp.hAdapter)
             return;
-    }
-
-    query.hAdapter = open_adp.hAdapter;
-    query.Type = KMTQAITYPE_ADAPTERTYPE;
-    query.pPrivateDriverData = &adp_type;
-    query.PrivateDriverDataSize = sizeof(adp_type);
-    if (D3DKMTQueryAdapterInfo(&query) < 0 || (!swapchain->composition && !adp_type.SoftwareDevice))
-    {
-        D3DKMT_CLOSEADAPTER close_adp = { open_adp.hAdapter };
+        query.hAdapter = open_adp.hAdapter;
+        query.Type = KMTQAITYPE_ADAPTERTYPE;
+        query.pPrivateDriverData = &adp_type;
+        query.PrivateDriverDataSize = sizeof(adp_type);
+        status = D3DKMTQueryAdapterInfo(&query);
+        close_adp.hAdapter = open_adp.hAdapter;
         (void)D3DKMTCloseAdapter(&close_adp);
-        return;
+        if (status < 0 || !adp_type.SoftwareDevice)
+            return;
     }
 
-    create_dev.hAdapter = open_adp.hAdapter;
-    if (D3DKMTCreateDevice(&create_dev) < 0 || !create_dev.hDevice)
-    {
-        D3DKMT_CLOSEADAPTER close_adp = { open_adp.hAdapter };
-        (void)D3DKMTCloseAdapter(&close_adp);
+    if (!(swapchain->present_done_event = CreateEventW(NULL, FALSE, FALSE, NULL)))
         return;
-    }
-
-    swapchain->present_done_event = CreateEventW(NULL, FALSE, FALSE, NULL);
-    if (!swapchain->present_done_event)
-    {
-        D3DKMT_DESTROYDEVICE destroy_dev = { create_dev.hDevice };
-        D3DKMT_CLOSEADAPTER close_adp = { open_adp.hAdapter };
-        (void)D3DKMTDestroyDevice(&destroy_dev);
-        (void)D3DKMTCloseAdapter(&close_adp);
-        return;
-    }
-
-    swapchain->kmt_adapter = open_adp.hAdapter;
-    swapchain->kmt_device = create_dev.hDevice;
-    swapchain->kmt_luid = open_adp.AdapterLuid;
     swapchain->use_kmt_flip = TRUE;
 }
 #else
