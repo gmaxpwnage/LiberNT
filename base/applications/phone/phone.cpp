@@ -20,6 +20,7 @@ extern "C"
 #include "pdu.h"
 #include "history.h"
 #include "client.h"
+#include "hangup.h"
 #include "layout.h"
 #include "toastxml.h"
 #include "notify.h"
@@ -162,6 +163,7 @@ static HANDLE Radio = INVALID_HANDLE_VALUE;
 static CELLRADIO_STATUS Status;
 static CELLRADIO_CALL Call;
 static DWORD LastRing;
+static HANG_UP HangUp;
 
 /* The requests that the modem works on, 0 = none */
 static ULONG Requests[CELLRADIO_REQUEST_CLASSES];
@@ -893,6 +895,29 @@ UpdateCall(VOID)
         ComeAtUnlock = FALSE;
 }
 
+/* One request at a time: the next news from the service brings the other calls, and those that the radio was too busy for */
+static
+VOID
+EndCalls(VOID)
+{
+    ULONG Id = HangUpNext(&HangUp, Status.Calls, GetTickCount());
+
+    if (Id == HANG_UP_NONE || !PhoneEnd(Radio, Id))
+        return;
+    HangUpSent(&HangUp, Id);
+    /* The radio is done with an earlier request, or it would not have taken this one */
+    Requests[CELLRADIO_CLASS_CALLS] = 0;
+}
+
+/* Nobody can talk without the window. A call that only rings still has its notification. */
+static
+VOID
+EndAllCalls(VOID)
+{
+    HangUpAll(&HangUp, Status.Calls, Requests[CELLRADIO_CLASS_CALLS] != 0, GetTickCount());
+    EndCalls();
+}
+
 /* The upper edge of the on-screen keyboard, if it covers a part of the window */
 static
 LONG
@@ -977,6 +1002,7 @@ Poll(VOID)
     EnableControls();
     /* Its message box handles other messages meanwhile */
     CheckRequests();
+    EndCalls();
     EnableControls();
 }
 
@@ -1030,7 +1056,9 @@ StartCall(
     _In_z_ PCWSTR Number)
 {
     Requests[CELLRADIO_CLASS_CALLS] = PhoneDial(Radio, Number);
-    if (!Requests[CELLRADIO_CLASS_CALLS])
+    if (Requests[CELLRADIO_CLASS_CALLS])
+        HangUpNoteDial(&HangUp, GetTickCount());
+    else
         MessageBoxW(Main, Text(IDS_BAD_NUMBER), Text(IDS_TITLE), MB_ICONINFORMATION);
     Poll();
 }
@@ -1608,14 +1636,12 @@ Refresh(VOID)
     Place(ID_DELETE, Places.Delete);
     for (Index = 0; Index < PHONE_KEY_COUNT; ++Index)
         Place(ID_KEY_FIRST + Index, Places.Keys[Index]);
-    Place(ID_CALL, Places.Call);
-    /* A call that does not ring has only the one button */
+    /* During a call the button that ends it is next to the one that started it */
+    Place(ID_CALL, View.InCall && !IsRinging() ? Places.Answer : Places.Call);
     if (IsRinging())
         Place(ID_ANSWER, Places.Answer);
     else
         ShowWindow(CONTROL(ID_ANSWER), SW_HIDE);
-    if (!IsRinging() && !IsRectEmpty(&Places.End))
-        Places.End.left = Places.Answer.left;
     Place(ID_END, Places.End);
     Place(ID_THREAD, Places.Thread);
     Place(ID_TEXT, Places.Text);
@@ -2031,7 +2057,8 @@ Command(
 
         case ID_END:
             if (Call.State)
-                PhoneEnd(Radio, Call.Id);
+                HangUpCall(&HangUp, Call.Id);
+            EndCalls();
             break;
 
         case ID_SEND:
@@ -2273,6 +2300,7 @@ PhoneWindow::HandleMessage(
         case WM_CLOSE:
             SaveDraft();
             SettingsSaveWindow(m_hwnd, ShowCalls);
+            EndAllCalls();
             if (!HasRadio())
                 break;
             ShowWindow(m_hwnd, SW_HIDE);
@@ -2282,6 +2310,7 @@ PhoneWindow::HandleMessage(
             if (WParam)
             {
                 SaveDraft();
+                EndAllCalls();
                 if (IsWindowVisible(m_hwnd))
                     SettingsSaveWindow(m_hwnd, ShowCalls);
             }

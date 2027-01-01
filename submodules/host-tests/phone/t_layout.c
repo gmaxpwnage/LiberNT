@@ -149,7 +149,13 @@ int main(void)
                     HOST_CHECK(!Empty(&Places.Keys[0]) && !Empty(&Places.Keys[PHONE_KEY_COUNT - 1]));
             }
             if (View.InCall && View.Calls && (View.Detail || Places.Wide))
+            {
                 HOST_CHECK(!Empty(&Places.End) && !Empty(&Places.Answer) && Empty(&Places.CallBar));
+                /* Next to each other, of the same size */
+                HOST_CHECK(Places.End.top == Places.Answer.top && Places.End.bottom == Places.Answer.bottom);
+                HOST_CHECK(Places.End.left - Places.Answer.right == MulDiv(8, View.Dpi, 96) || Places.End.left - Places.Answer.right == MulDiv(8, View.Dpi, 96) + 1);
+                HOST_CHECK(Places.End.right - Places.End.left == Places.Answer.right - Places.Answer.left);
+            }
             else if (View.InCall)
                 HOST_CHECK(!Empty(&Places.CallBar));
             /* The keys can be pressed while the other side hears them */

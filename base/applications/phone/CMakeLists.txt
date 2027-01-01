@@ -7,7 +7,7 @@ include_directories(${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl)
 add_rpc_files(client ${LIBERNT_SOURCE_DIR}/sdk/include/libernt/idl/phonesvc.idl)
 add_rc_deps(phone.rc ${CMAKE_CURRENT_SOURCE_DIR}/resource.h ${CMAKE_CURRENT_SOURCE_DIR}/lang/en-US.rc
             ${CMAKE_CURRENT_SOURCE_DIR}/res/phone.exe.manifest)
-add_executable(phone phone.cpp client.c history.c layout.c notify.c pdu.c settings.c toastxml.c phone.rc ${CMAKE_CURRENT_BINARY_DIR}/phonesvc_c.c)
+add_executable(phone phone.cpp client.c hangup.c history.c layout.c notify.c pdu.c settings.c toastxml.c phone.rc ${CMAKE_CURRENT_BINARY_DIR}/phonesvc_c.c)
 set_property(TARGET phone PROPERTY CXX_STANDARD 17)
 set_property(TARGET phone PROPERTY CXX_STANDARD_REQUIRED ON)
 set_module_type(phone win32gui UNICODE)
