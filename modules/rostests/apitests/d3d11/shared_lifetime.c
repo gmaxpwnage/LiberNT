@@ -236,8 +236,65 @@ static void test_nt_handle(void)
     close_client(&opener);
 }
 
+static void test_released_opener(void)
+{
+    static const D3D11_TEXTURE2D_DESC desc = {SIZE, SIZE, 1, 1, DXGI_FORMAT_B8G8R8A8_UNORM, {1, 0}, D3D11_USAGE_DEFAULT,
+                                              D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET, 0,
+                                              D3D11_RESOURCE_MISC_SHARED};
+    struct client creator, opener;
+    IDXGIResource *resource;
+    HANDLE handle = NULL;
+    unsigned int attempt;
+    HRESULT hr;
+
+    if (!open_client(&creator))
+        return;
+    if (!open_client(&opener))
+    {
+        close_client(&creator);
+        return;
+    }
+    hr = ID3D11Device_CreateTexture2D(creator.device, &desc, NULL, &creator.texture);
+    ok(hr == S_OK, "CreateTexture2D returned %#lx\n", hr);
+    if (SUCCEEDED(hr) &&
+        SUCCEEDED(ID3D11Texture2D_QueryInterface(creator.texture, &IID_IDXGIResource, (void **)&resource)))
+    {
+        IDXGIResource_GetSharedHandle(resource, &handle);
+        IDXGIResource_Release(resource);
+    }
+    if (!handle)
+    {
+        skip("the adapter does not share textures\n");
+        close_client(&opener);
+        close_client(&creator);
+        return;
+    }
+    hr = open_texture(&opener, handle);
+    ok(hr == S_OK, "opening returned %#lx\n", hr);
+    close_client(&creator);
+    if (opener.texture)
+    {
+        ID3D11Texture2D_Release(opener.texture);
+        opener.texture = NULL;
+        /* Destruction is deferred. */
+        for (attempt = 0; attempt < 100; ++attempt)
+        {
+            ID3D11DeviceContext_Flush(opener.context);
+            hr = open_texture(&opener, handle);
+            if (FAILED(hr))
+                break;
+            ID3D11Texture2D_Release(opener.texture);
+            opener.texture = NULL;
+            Sleep(20);
+        }
+        ok(FAILED(hr), "the texture still exists after its last reference is gone\n");
+    }
+    close_client(&opener);
+}
+
 START_TEST(shared_lifetime)
 {
     test_global_handle();
     test_nt_handle();
+    test_released_opener();
 }
