@@ -341,14 +341,15 @@ LdrpInitializeGuard(
         return STATUS_SUCCESS;
 
     if (ConfigSize < RTL_SIZEOF_THROUGH_FIELD(IMAGE_LOAD_CONFIG_DIRECTORY, GuardCFDispatchFunctionPointer) ||
-        LoadConfig->GuardCFCheckFunctionPointer == 0 ||
-        LoadConfig->GuardCFDispatchFunctionPointer == 0)
+        LoadConfig->GuardCFCheckFunctionPointer == 0)
     {
         return STATUS_INVALID_IMAGE_FORMAT;
     }
 
     CheckSlot = (PVOID *)(ULONG_PTR)LoadConfig->GuardCFCheckFunctionPointer;
-    DispatchSlot = (PVOID *)(ULONG_PTR)LoadConfig->GuardCFDispatchFunctionPointer;
+    /* Compilers that only emit checks on ARM64 leave the dispatch pointer out */
+    DispatchSlot = LoadConfig->GuardCFDispatchFunctionPointer ?
+                   (PVOID *)(ULONG_PTR)LoadConfig->GuardCFDispatchFunctionPointer : CheckSlot;
     if (!LdrpGuardAddressInImage((ULONG_PTR)CheckSlot, LdrEntry, sizeof(*CheckSlot)) ||
         !LdrpGuardAddressInImage((ULONG_PTR)DispatchSlot, LdrEntry, sizeof(*DispatchSlot)))
     {
@@ -362,7 +363,8 @@ LdrpInitializeGuard(
         return Status;
 
     InterlockedExchangePointer((PVOID volatile *)CheckSlot, LdrpGuardCheckIcall);
-    InterlockedExchangePointer((PVOID volatile *)DispatchSlot, LdrpGuardDispatchIcall);
+    if (DispatchSlot != CheckSlot)
+        InterlockedExchangePointer((PVOID volatile *)DispatchSlot, LdrpGuardDispatchIcall);
 
     Status = NtProtectVirtualMemory(NtCurrentProcess(), &ProtectBase, &ProtectSize, OldProtection, &IgnoredProtection);
     return Status;

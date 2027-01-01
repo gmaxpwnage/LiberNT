@@ -248,6 +248,124 @@ TestProcessPolicy(void)
     trace("CFGOBS|policy|result=%u|error=%lu|flags=%08lx|settargets=%p\n", Result, GetLastError(), Policy, SetValidTargets);
 }
 
+#if defined(_M_ARM64)
+static BYTE *
+FileData(BYTE *File, DWORD FileSize, DWORD Rva, DWORD Size)
+{
+    const IMAGE_NT_HEADERS *NtHeaders = (const IMAGE_NT_HEADERS *)(File + ((const IMAGE_DOS_HEADER *)File)->e_lfanew);
+    const IMAGE_SECTION_HEADER *Section = IMAGE_FIRST_SECTION(NtHeaders);
+    WORD Index;
+
+    for (Index = 0; Index < NtHeaders->FileHeader.NumberOfSections; ++Index, ++Section)
+    {
+        if (Rva >= Section->VirtualAddress && Rva - Section->VirtualAddress < Section->SizeOfRawData &&
+            Size <= Section->SizeOfRawData - (Rva - Section->VirtualAddress) &&
+            Section->PointerToRawData <= FileSize && Section->SizeOfRawData <= FileSize - Section->PointerToRawData)
+        {
+            return File + Section->PointerToRawData + (Rva - Section->VirtualAddress);
+        }
+    }
+    return NULL;
+}
+
+/* Clears the dispatch pointer of an image file and its relocation */
+static BOOL
+RemoveDispatchSlot(BYTE *File, DWORD FileSize)
+{
+    IMAGE_NT_HEADERS *NtHeaders = (IMAGE_NT_HEADERS *)(File + ((const IMAGE_DOS_HEADER *)File)->e_lfanew);
+    const IMAGE_DATA_DIRECTORY *Config = &NtHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_LOAD_CONFIG];
+    const IMAGE_DATA_DIRECTORY *Relocations = &NtHeaders->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_BASERELOC];
+    DWORD SlotRva = Config->VirtualAddress + FIELD_OFFSET(IMAGE_LOAD_CONFIG_DIRECTORY, GuardCFDispatchFunctionPointer);
+    BYTE *Slot = FileData(File, FileSize, SlotRva, sizeof(ULONGLONG));
+    BYTE *Block = FileData(File, FileSize, Relocations->VirtualAddress, Relocations->Size);
+    DWORD Offset, Index;
+
+    if (Config->VirtualAddress == 0 || Slot == NULL || Block == NULL)
+        return FALSE;
+    ZeroMemory(Slot, sizeof(ULONGLONG));
+    NtHeaders->OptionalHeader.CheckSum = 0;
+    for (Offset = 0; Offset + sizeof(IMAGE_BASE_RELOCATION) <= Relocations->Size;)
+    {
+        IMAGE_BASE_RELOCATION *Header = (IMAGE_BASE_RELOCATION *)(Block + Offset);
+        WORD *Entries = (WORD *)(Header + 1);
+
+        if (Header->SizeOfBlock < sizeof(*Header) || Header->SizeOfBlock > Relocations->Size - Offset)
+            return FALSE;
+        for (Index = 0; Index < (Header->SizeOfBlock - sizeof(*Header)) / sizeof(WORD); ++Index)
+        {
+            if (Entries[Index] >> 12 == IMAGE_REL_BASED_DIR64 && Header->VirtualAddress + (Entries[Index] & 0xfff) == SlotRva)
+            {
+                Entries[Index] = IMAGE_REL_BASED_ABSOLUTE << 12;
+                return TRUE;
+            }
+        }
+        Offset += Header->SizeOfBlock;
+    }
+    return FALSE;
+}
+
+/* ARM64 compilers may use only the check pointer and leave the dispatch pointer out */
+static void
+TestNoDispatchSlot(HMODULE GuardedModule)
+{
+    WCHAR Source[MAX_PATH], Folder[MAX_PATH], Target[MAX_PATH] = L"";
+    DWORD (WINAPI *Function)(VOID);
+    CFG_IMAGE Original, Image;
+    DWORD Size = 0, Done = 0;
+    BYTE *File = NULL;
+    HMODULE Module;
+    HANDLE Handle;
+    BOOL Ready = FALSE;
+
+    if (GetModuleFileNameW(GuardedModule, Source, ARRAYSIZE(Source)) != 0)
+    {
+        Handle = CreateFileW(Source, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (Handle != INVALID_HANDLE_VALUE)
+        {
+            Size = GetFileSize(Handle, NULL);
+            File = Size != INVALID_FILE_SIZE ? HeapAlloc(GetProcessHeap(), 0, Size) : NULL;
+            Ready = File != NULL && ReadFile(Handle, File, Size, &Done, NULL) && Done == Size && RemoveDispatchSlot(File, Size);
+            CloseHandle(Handle);
+        }
+    }
+    if (Ready && GetTempPathW(ARRAYSIZE(Folder), Folder) != 0 && GetTempFileNameW(Folder, L"cfg", 0, Target) != 0)
+    {
+        Handle = CreateFileW(Target, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL);
+        Ready = Handle != INVALID_HANDLE_VALUE && WriteFile(Handle, File, Size, &Done, NULL) && Done == Size;
+        if (Handle != INVALID_HANDLE_VALUE)
+            CloseHandle(Handle);
+    }
+    else
+    {
+        Ready = FALSE;
+    }
+    if (File != NULL)
+        HeapFree(GetProcessHeap(), 0, File);
+    ok(Ready, "The image without a dispatch pointer could not be made: %lu\n", GetLastError());
+    if (Ready)
+    {
+        Module = LoadLibraryExW(Target, NULL, LOAD_WITH_ALTERED_SEARCH_PATH);
+        ok(Module != NULL, "An image without a dispatch pointer does not load: %lu\n", GetLastError());
+        if (Module != NULL)
+        {
+            ok(ReadImage(Module, &Image) && ReadImage(GuardedModule, &Original), "The images are not valid\n");
+            ok(Image.LoadConfig != NULL && Image.LoadConfig->GuardCFDispatchFunctionPointer == 0, "The dispatch pointer is still there\n");
+            if (Image.LoadConfig != NULL && Original.LoadConfig != NULL)
+            {
+                Image.CheckTarget = *(const void * const *)(ULONG_PTR)Image.LoadConfig->GuardCFCheckFunctionPointer;
+                Original.CheckTarget = *(const void * const *)(ULONG_PTR)Original.LoadConfig->GuardCFCheckFunctionPointer;
+                ok(Image.CheckTarget == Original.CheckTarget, "CFG check targets differ: %p versus %p\n", Image.CheckTarget, Original.CheckTarget);
+            }
+            Function = (PVOID)GetProcAddress(Module, "CfgGuardedTarget");
+            ok(Function != NULL && Function() == 0x47f, "CfgGuardedTarget does not work\n");
+            FreeLibrary(Module);
+        }
+    }
+    if (Target[0] != 0)
+        DeleteFileW(Target);
+}
+#endif
+
 START_TEST(cfg)
 {
     CFG_IMAGE MainImage, GuardedImage;
@@ -270,6 +388,10 @@ START_TEST(cfg)
     }
     if (PlainModule != NULL)
         TestPlainImage(PlainModule);
+#if defined(_M_ARM64)
+    if (GuardedModule != NULL)
+        TestNoDispatchSlot(GuardedModule);
+#endif
 
     for (Index = 0; Index < ARRAYSIZE(ChildExpectations); ++Index)
     {
