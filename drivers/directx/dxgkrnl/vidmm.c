@@ -59,12 +59,17 @@
 #include "vidsch.h"
 #include "present.h"
 #include "presenttrace.h"
+#include <libernt/drivers/namedcallback.h>
+#include <libernt/drivers/userpages.h>
 #include "debug.h"
 #include <ndk/psfuncs.h>
 #include <libernt/dwmframe.h>
 
 #define NDEBUG
 #include <debug.h>
+
+/* Set once, before the first mapping */
+static PCALLBACK_OBJECT DxgkVidMmUserPagesCallback;
 
 /* MACROS / CONSTANTS *********************************************************/
 
@@ -17673,6 +17678,33 @@ DxgkpVidMmUserMappingMatchesPlacement(
            Mapping->SystemMemory == Allocation->SystemMemory;
 }
 
+NTSTATUS
+DxgkVidMmInitializeUserPages(VOID)
+{
+    PAGED_CODE();
+    if (DxgkVidMmUserPagesCallback != NULL)
+        return STATUS_SUCCESS;
+    return OpenNamedCallback(USER_PAGES_CALLBACK, &DxgkVidMmUserPagesCallback);
+}
+
+/* Runs in the process of the mapping. The memory may be used again when this returns. */
+VOID
+DxgkVidMmUnmapUserPages(
+    _In_ PVOID Address,
+    _In_ PMDL Mdl)
+{
+    USER_PAGES_UNMAPPED Range;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(Address != NULL);
+    ASSERT(Mdl != NULL);
+    Range.Process = PsGetCurrentProcess();
+    Range.Address = (ULONG_PTR)PAGE_ALIGN(Address);
+    Range.Length = ROUND_TO_PAGES((SIZE_T)MmGetMdlByteOffset(Mdl) + MmGetMdlByteCount(Mdl));
+    MmUnmapLockedPages(Address, Mdl);
+    ExNotifyCallback(DxgkVidMmUserPagesCallback, &Range, NULL);
+}
+
 static VOID
 DxgkpVidMmDestroyUserMappingStorage(
     _In_ PDXGKVMM_USER_MAPPING Mapping)
@@ -17691,7 +17723,7 @@ DxgkpVidMmDestroyUserMappingStorage(
         Attached = TRUE;
     }
 
-    MmUnmapLockedPages(Mapping->MapBase, Mapping->Mdl);
+    DxgkVidMmUnmapUserPages(Mapping->MapBase, Mapping->Mdl);
 
     if (Attached)
         KeUnstackDetachProcess(&ApcState);
@@ -18514,7 +18546,7 @@ DxgkpVidMmUnmapAllocationUserProcess(
         Attached = TRUE;
     }
 
-    MmUnmapLockedPages(UserMapBase, Mdl);
+    DxgkVidMmUnmapUserPages(UserMapBase, Mdl);
 
     if (MappingPinHeld)
     {

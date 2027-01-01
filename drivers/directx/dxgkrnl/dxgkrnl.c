@@ -1586,6 +1586,15 @@ DriverEntry(
     DxgkpLoadTdrConfig();
     DxgkRedirectionInitialize();
 
+    Status = DxgkVidMmInitializeUserPages();
+    if (!NT_SUCCESS(Status))
+    {
+        DXGKRNL_ERR("DriverEntry: the callback for unmapped user pages failed 0x%08lX\n", Status);
+        GDxgControlDeviceStatus = Status;
+        InterlockedExchange(&GDxgControlDeviceState, 3);
+        return Status;
+    }
+
     /* --- Create the control device object ------------------------------- */
 
     RtlInitUnicodeString(&DeviceName, L"\\Device\\DxgKrnl");

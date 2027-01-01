@@ -1149,6 +1149,7 @@ WEAK PVOID MmMapLockedPagesSpecifyCache(PMDL Mdl, KPROCESSOR_MODE AccessMode, ME
     Mdl->MdlFlags |= MDL_MAPPED_TO_SYSTEM_VA;
     return Mdl->MappedSystemVa;
 }
+WEAK VOID ExNotifyCallback(PCALLBACK_OBJECT CallbackObject, PVOID Argument1, PVOID Argument2) { (void)CallbackObject; (void)Argument1; (void)Argument2; }
 WEAK VOID MmUnmapLockedPages(PVOID BaseAddress, PMDL Mdl) { (void)BaseAddress; Mdl->MdlFlags &= ~MDL_MAPPED_TO_SYSTEM_VA; }
 
 /* Objects carry no header on the host: references are counted globally */

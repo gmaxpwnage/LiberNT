@@ -88,6 +88,14 @@ DxgkContextOrderQueueDeviceWake(PDXGKRNL_DEVICE pDevice)
 {
 }
 
+VOID
+DxgkVidMmUnmapUserPages(
+    PVOID Address,
+    PMDL Mdl)
+{
+    MmUnmapLockedPages(Address, Mdl);
+}
+
 static VOID
 CheckCompletion(
     ULONG Version,

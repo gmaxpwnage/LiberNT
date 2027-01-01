@@ -372,6 +372,7 @@ AdrPnp(
         case IRP_MN_REMOVE_DEVICE:
             IoDeleteSymbolicLink(&Link);
             AdrStop(Adapter);
+            AdrForgetMemory(Adapter);
             Irp->IoStatus.Status = STATUS_SUCCESS;
             IoSkipCurrentIrpStackLocation(Irp);
             Status = IoCallDriver(Adapter->Lower, Irp);
@@ -447,7 +448,13 @@ AdrAddDevice(
         IoDeleteDevice(Fdo);
         return STATUS_NO_SUCH_DEVICE;
     }
-    Status = IoCreateSymbolicLink(&Link, &Name);
+    Status = AdrWatchMemory(Adapter);
+    if (NT_SUCCESS(Status))
+    {
+        Status = IoCreateSymbolicLink(&Link, &Name);
+        if (!NT_SUCCESS(Status))
+            AdrForgetMemory(Adapter);
+    }
     if (!NT_SUCCESS(Status))
     {
         IoDetachDevice(Adapter->Lower);

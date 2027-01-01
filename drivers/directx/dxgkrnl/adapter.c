@@ -10816,7 +10816,7 @@ DxgkpFreePhysicalMapping(
             KeStackAttachProcess((PKPROCESS)Mapping->Process, &ApcState);
             Attached = TRUE;
         }
-        MmUnmapLockedPages(Mapping->BaseAddress, Mapping->MappingMdl);
+        DxgkVidMmUnmapUserPages(Mapping->BaseAddress, Mapping->MappingMdl);
         if (Attached)
             KeUnstackDetachProcess(&ApcState);
         IoFreeMdl(Mapping->MappingMdl);
@@ -11840,7 +11840,7 @@ DxgkpFreeMapMemoryEntry(
             KeStackAttachProcess((PKPROCESS)Entry->Process, &ApcState);
             Attached = TRUE;
         }
-        MmUnmapLockedPages(Entry->BaseAddress, Entry->Mdl);
+        DxgkVidMmUnmapUserPages(Entry->BaseAddress, Entry->Mdl);
         if (Attached)
             KeUnstackDetachProcess(&ApcState);
         IoFreeMdl(Entry->Mdl);

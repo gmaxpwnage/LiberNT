@@ -119,6 +119,23 @@ AdrSpaceEntry(
     return &Table->Entries[AdrTableIndex(Address, ADR_LEVELS - 1)];
 }
 
+/* Mapping reserved addresses cannot fail */
+NTSTATUS
+AdrSpaceReserve(
+    _Inout_ PADR_SPACE Space,
+    _In_ ULONG Address,
+    _In_ ULONG Length)
+{
+    ULONG At;
+
+    for (At = 0; At < Length; At += PAGE_SIZE)
+    {
+        if (!AdrSpaceEntry(Space, Address + At, TRUE))
+            return STATUS_INSUFFICIENT_RESOURCES;
+    }
+    return STATUS_SUCCESS;
+}
+
 VOID
 AdrSpaceUnmap(
     _Inout_ PADR_SPACE Space,

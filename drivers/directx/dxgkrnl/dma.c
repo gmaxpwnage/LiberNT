@@ -79,7 +79,7 @@ DxgkContextRenderTeardown(
                                  &ApcState);
             Attached = TRUE;
         }
-        MmUnmapLockedPages(Context->RenderRingUser, Context->RenderRingMdl);
+        DxgkVidMmUnmapUserPages(Context->RenderRingUser, Context->RenderRingMdl);
         if (Attached)
             KeUnstackDetachProcess(&ApcState);
         Context->RenderRingUser = NULL;

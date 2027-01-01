@@ -170,6 +170,12 @@ typedef struct _ADR_ADAPTER
     volatile BOOLEAN Stopping;
     FAST_MUTEX Lock;
 
+    /* ImportLock covers the list of imported buffers and what their addresses lead to. It is taken before Lock */
+    FAST_MUTEX ImportLock;
+    LIST_ENTRY Imports;
+    PCALLBACK_OBJECT UnmapCallback;
+    PVOID UnmapRegistration;
+
     ADR_WINDOW Gpu;
     ADR_WINDOW Gmu;
     ADR_WINDOW Smmu;
@@ -230,6 +236,7 @@ NTSTATUS AdrSpaceCreate(_Out_ PADR_SPACE Space);
 VOID AdrSpaceDestroy(_Inout_ PADR_SPACE Space);
 NTSTATUS AdrSpaceMap(_Inout_ PADR_SPACE Space, _In_ ULONG Address, _In_ PMDL Mdl, _In_ ULONG Offset,
                      _In_ ULONG Length, _In_ ULONG64 Access);
+NTSTATUS AdrSpaceReserve(_Inout_ PADR_SPACE Space, _In_ ULONG Address, _In_ ULONG Length);
 VOID AdrSpaceUnmap(_Inout_ PADR_SPACE Space, _In_ ULONG Address, _In_ ULONG Length);
 PMDL AdrAllocatePages(_In_ SIZE_T Size, _In_ MEMORY_CACHING_TYPE Caching);
 VOID AdrFreePages(_In_ PMDL Mdl);
@@ -267,6 +274,8 @@ VOID AdrQueueClose(_Inout_ PADR_ADAPTER Adapter, _Inout_ PADR_QUEUE Queue);
 VOID AdrProtectRegisters(_Inout_ PADR_ADAPTER Adapter);
 
 /* client.c */
+NTSTATUS AdrWatchMemory(_Inout_ PADR_ADAPTER Adapter);
+VOID AdrForgetMemory(_Inout_ PADR_ADAPTER Adapter);
 DRIVER_DISPATCH AdrCreate;
 DRIVER_DISPATCH AdrCleanup;
 DRIVER_DISPATCH AdrClose;

@@ -1334,7 +1334,7 @@ DxgkpFenceStorageFreePage(
             KeStackAttachProcess((PKPROCESS)Page->UserProcess, &ApcState);
             Attached = TRUE;
         }
-        MmUnmapLockedPages(Page->UserVa, Page->Mdl);
+        DxgkVidMmUnmapUserPages(Page->UserVa, Page->Mdl);
         if (Attached)
             KeUnstackDetachProcess(&ApcState);
         Page->UserVa = NULL;
@@ -1630,8 +1630,7 @@ DxgkpSyncReleaseMonitoredPage(
             Attached = TRUE;
         }
 
-        MmUnmapLockedPages(SyncObj->MonitoredValueUserVa,
-                           SyncObj->MonitoredValueMdl);
+        DxgkVidMmUnmapUserPages(SyncObj->MonitoredValueUserVa, SyncObj->MonitoredValueMdl);
 
         if (Attached)
             KeUnstackDetachProcess(&ApcState);

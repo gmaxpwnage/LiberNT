@@ -3287,6 +3287,14 @@ DxgkVidMmMapAllocationUser(
     _In_  D3DKMT_HANDLE       DeviceHandle,
     _Out_ PVOID              *OutVa);
 
+NTSTATUS
+DxgkVidMmInitializeUserPages(VOID);
+
+VOID
+DxgkVidMmUnmapUserPages(
+    _In_ PVOID Address,
+    _In_ PMDL Mdl);
+
 VOID
 DxgkVidMmUnmapAllocationCpu(
     _In_ PDXGKVMM_ALLOCATION Allocation);

@@ -6,6 +6,8 @@
  */
 
 #include "adreno.h"
+#include <libernt/drivers/namedcallback.h>
+#include <libernt/drivers/userpages.h>
 #include <pseh/pseh2.h>
 
 #define ADR_CLIENT_BASE         0x80000000UL
@@ -25,6 +27,13 @@ typedef struct _ADR_BUFFER
     ULONG Size;
     ULONG Fence;
     BOOLEAN Imported;
+    /* Of an imported buffer, under the lock of the imports */
+    LIST_ENTRY ImportLink;
+    struct _ADR_CLIENT *Client;
+    ULONG_PTR Memory;
+    ULONG Length;
+    BOOLEAN Mapped;
+    BOOLEAN Lost;
 } ADR_BUFFER, *PADR_BUFFER;
 
 typedef struct _ADR_CLIENT
@@ -58,13 +67,148 @@ AdrBufferRelease(
 
 static
 VOID
+AdrImportAdd(
+    _Inout_ PADR_ADAPTER Adapter,
+    _Inout_ PADR_CLIENT Client,
+    _Inout_ PADR_BUFFER Buffer,
+    _In_ ULONG_PTR Memory,
+    _In_ ULONG Length)
+{
+    Buffer->Client = Client;
+    Buffer->Memory = Memory;
+    Buffer->Length = Length;
+    ExAcquireFastMutex(&Adapter->ImportLock);
+    InsertTailList(&Adapter->Imports, &Buffer->ImportLink);
+    ExReleaseFastMutex(&Adapter->ImportLock);
+}
+
+/* The engine no longer reaches the memory when this returns */
+static
+VOID
+AdrImportRemove(
+    _Inout_ PADR_ADAPTER Adapter,
+    _Inout_ PADR_BUFFER Buffer)
+{
+    ExAcquireFastMutex(&Adapter->ImportLock);
+    if (Buffer->Mapped)
+    {
+        AdrSpaceUnmap(&Buffer->Client->Queue.Space, Buffer->GpuAddress, Buffer->Size);
+        AdrQueueFlush(Adapter, &Buffer->Client->Queue);
+        Buffer->Mapped = FALSE;
+    }
+    RemoveEntryList(&Buffer->ImportLink);
+    ExReleaseFastMutex(&Adapter->ImportLock);
+}
+
+/* The addresses are reserved, so this cannot fail */
+static
+VOID
+AdrImportPad(
+    _Inout_ PADR_BUFFER Buffer,
+    _In_ ULONG Start,
+    _In_ ULONG End)
+{
+    NTSTATUS Status;
+    ULONG At;
+
+    for (At = Start; At < End; At += PAGE_SIZE)
+    {
+        Status = AdrSpaceMap(&Buffer->Client->Queue.Space, Buffer->GpuAddress + At, Buffer->Client->Padding, 0,
+                             PAGE_SIZE, ADR_PTE_READ_WRITE | ADR_PTE_COHERENT);
+        ASSERT(NT_SUCCESS(Status));
+        DBG_UNREFERENCED_LOCAL_VARIABLE(Status);
+    }
+}
+
+/* A program lost memory that somebody else may get next. Work that still uses it goes on with the padding */
+static
+VOID
+NTAPI
+AdrMemoryUnmapped(
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    const USER_PAGES_UNMAPPED *Range = Argument1;
+    PADR_ADAPTER Adapter = Context;
+    PLIST_ENTRY Entry;
+    PADR_BUFFER Buffer;
+
+    UNREFERENCED_PARAMETER(Argument2);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ExAcquireFastMutex(&Adapter->ImportLock);
+    for (Entry = Adapter->Imports.Flink; Entry != &Adapter->Imports; Entry = Entry->Flink)
+    {
+        Buffer = CONTAINING_RECORD(Entry, ADR_BUFFER, ImportLink);
+        if (Buffer->Lost || Buffer->Client->Process != Range->Process ||
+            Buffer->Memory >= Range->Address + Range->Length || Range->Address >= Buffer->Memory + Buffer->Length)
+        {
+            continue;
+        }
+        Buffer->Lost = TRUE;
+        if (!Buffer->Mapped)
+            continue;
+        AdrImportPad(Buffer, 0, Buffer->Length);
+        AdrQueueFlush(Adapter, &Buffer->Client->Queue);
+    }
+    ExReleaseFastMutex(&Adapter->ImportLock);
+}
+
+static
+NTSTATUS
+AdrListen(
+    _Inout_ PADR_ADAPTER Adapter,
+    _In_z_ PCWSTR Name,
+    _In_ PCALLBACK_FUNCTION Function,
+    _Out_ PCALLBACK_OBJECT *Callback,
+    _Out_ PVOID *Registration)
+{
+    NTSTATUS Status;
+
+    Status = OpenNamedCallback(Name, Callback);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    *Registration = ExRegisterCallback(*Callback, Function, Adapter);
+    if (*Registration)
+        return STATUS_SUCCESS;
+    ObDereferenceObject(*Callback);
+    return STATUS_INSUFFICIENT_RESOURCES;
+}
+
+NTSTATUS
+AdrWatchMemory(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    ExInitializeFastMutex(&Adapter->ImportLock);
+    InitializeListHead(&Adapter->Imports);
+    return AdrListen(Adapter, USER_PAGES_CALLBACK, AdrMemoryUnmapped, &Adapter->UnmapCallback,
+                     &Adapter->UnmapRegistration);
+}
+
+VOID
+AdrForgetMemory(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    ExUnregisterCallback(Adapter->UnmapRegistration);
+    ObDereferenceObject(Adapter->UnmapCallback);
+}
+
+static
+VOID
 AdrBufferFree(
     _Inout_ PADR_ADAPTER Adapter,
     _Inout_ PADR_CLIENT Client,
     _In_ PADR_BUFFER Buffer)
 {
-    AdrSpaceUnmap(&Client->Queue.Space, Buffer->GpuAddress, Buffer->Size);
-    AdrQueueFlush(Adapter, &Client->Queue);
+    if (Buffer->Imported)
+    {
+        AdrImportRemove(Adapter, Buffer);
+    }
+    else
+    {
+        AdrSpaceUnmap(&Client->Queue.Space, Buffer->GpuAddress, Buffer->Size);
+        AdrQueueFlush(Adapter, &Client->Queue);
+    }
     RtlClearBits(&Client->Pages, (Buffer->GpuAddress - ADR_CLIENT_BASE) >> PAGE_SHIFT, Buffer->Size >> PAGE_SHIFT);
     AdrBufferRelease(Buffer);
     ExFreePoolWithTag(Buffer, ADR_TAG);
@@ -203,24 +347,33 @@ AdrBufferImport(
     return Status;
 }
 
+/* The program may lose the memory at any time, and then it must not become reachable */
 static
 NTSTATUS
-AdrBufferMap(
+AdrImportMap(
+    _Inout_ PADR_ADAPTER Adapter,
     _Inout_ PADR_CLIENT Client,
-    _In_ PADR_BUFFER Buffer,
-    _In_ ULONG Length,
-    _In_ ULONG64 Access)
+    _Inout_ PADR_BUFFER Buffer)
 {
-    ULONG At;
     NTSTATUS Status;
 
-    Status = AdrSpaceMap(&Client->Queue.Space, Buffer->GpuAddress, Buffer->Mdl, 0, Length, Access);
-    for (At = Length; NT_SUCCESS(Status) && At < Buffer->Size; At += PAGE_SIZE)
+    Status = AdrSpaceReserve(&Client->Queue.Space, Buffer->GpuAddress, Buffer->Size);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    ExAcquireFastMutex(&Adapter->ImportLock);
+    if (Buffer->Lost)
     {
-        Status = AdrSpaceMap(&Client->Queue.Space, Buffer->GpuAddress + At, Client->Padding, 0, PAGE_SIZE, Access);
-        if (!NT_SUCCESS(Status))
-            AdrSpaceUnmap(&Client->Queue.Space, Buffer->GpuAddress, At);
+        Status = STATUS_ACCESS_VIOLATION;
     }
+    else
+    {
+        Status = AdrSpaceMap(&Client->Queue.Space, Buffer->GpuAddress, Buffer->Mdl, 0, Buffer->Length,
+                             ADR_PTE_READ_WRITE | ADR_PTE_COHERENT);
+        ASSERT(NT_SUCCESS(Status));
+        AdrImportPad(Buffer, Buffer->Length, Buffer->Size);
+        Buffer->Mapped = TRUE;
+    }
+    ExReleaseFastMutex(&Adapter->ImportLock);
     return Status;
 }
 
@@ -266,12 +419,21 @@ AdrBufferCreate(
     Buffer->GpuAddress = ADR_CLIENT_BASE + (Page << PAGE_SHIFT);
     Buffer->Imported = Import;
     if (Import)
+    {
+        AdrImportAdd(Adapter, Client, Buffer, (ULONG_PTR)Request->CpuAddress, Length);
         Status = AdrBufferImport(Buffer, (PVOID)(ULONG_PTR)Request->CpuAddress, Length);
+    }
     else
+    {
         Status = AdrBufferAllocate(Buffer, Coherent ? MmCached : MmWriteCombined);
+    }
     if (!NT_SUCCESS(Status))
         goto Failed;
-    Status = AdrBufferMap(Client, Buffer, Length, ADR_PTE_READ_WRITE | (Coherent ? ADR_PTE_COHERENT : 0));
+    if (Import)
+        Status = AdrImportMap(Adapter, Client, Buffer);
+    else
+        Status = AdrSpaceMap(&Client->Queue.Space, Buffer->GpuAddress, Buffer->Mdl, 0, Length,
+                             ADR_PTE_READ_WRITE | (Coherent ? ADR_PTE_COHERENT : 0));
     if (!NT_SUCCESS(Status))
     {
         if (Buffer->UserAddress)
@@ -288,6 +450,8 @@ AdrBufferCreate(
     return STATUS_SUCCESS;
 
 Failed:
+    if (Import)
+        AdrImportRemove(Adapter, Buffer);
     RtlClearBits(&Client->Pages, Page, Buffer->Size >> PAGE_SHIFT);
     ExFreePoolWithTag(Buffer, ADR_TAG);
     return Status;
