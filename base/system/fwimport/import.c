@@ -44,6 +44,8 @@ static const FWI_ITEM FwiItems[] =
     { FwiVendor, FwiSingle, "firmware/a630_sqe.fw", "qcom" },
     { FwiVendor, FwiSingle, "firmware/a630_gmu.bin", "qcom" },
     { FwiVendor, FwiProgram, "firmware/a615_zap", "qcom" },
+    /* Video decoder */
+    { FwiVendor, FwiProgram, "firmware/venus", "qcom\\video" },
     /* Modem, packet engine, audio processor and Wi-Fi */
     { FwiModem, FwiSingle, "image/mba.mbn", "qcom\\modem" },
     { FwiModem, FwiProgram, "image/modem", "qcom\\modem" },

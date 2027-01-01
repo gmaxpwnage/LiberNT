@@ -15,7 +15,8 @@
 #include <debug.h>
 
 #define FWI_DRIVERS                 L"\\SystemRoot\\System32\\drivers\\"
-#define FWI_DONE_NAME               FWI_DRIVERS L"qcom\\imported"
+/* With a new number when the list of files grows: an installation that has the old ones then gets the new ones */
+#define FWI_DONE_NAME               FWI_DRIVERS L"qcom\\imported2"
 #define FWI_BUSY_NAME               FWI_DRIVERS L"qcom\\importing"
 #define FWI_DISK_LIMIT              8
 #define FWI_PATH_LIMIT              (sizeof(FWI_DRIVERS) / sizeof(WCHAR) + 2 * FWI_NAME_LENGTH)

@@ -255,6 +255,7 @@ static VOID MakeVendor(PCSTR Properties)
     AddFile("a630_sqe.fw", 0x7d88, 10);
     AddFile("a630_gmu.bin", 0x8000, 11);
     AddProgram("a615_zap", FALSE, 148, 1984);
+    AddProgram("venus", FALSE, 212, 2048);
     AddProgram("ipa_fws", FALSE, 212, 320);
     AddProgram("adsp", FALSE, 1044, 236);
     AddFile("wlanmdsp.mbn", 7000, 12);
@@ -373,13 +374,14 @@ static BOOLEAN Exists(PCSTR Path)
 }
 static VOID Restore(VOID) { memcpy(Disk, Saved, sizeof(Disk)); FailAt = 0; FullAfter = 0; Kept = FALSE; }
 
-#define ALL_FILES   32
+#define ALL_FILES   35
 
 static VOID CheckAll(VOID)
 {
     HOST_CHECK(Has("qcom\\a630_sqe.fw", 0x7d88, 10));
     HOST_CHECK(Has("qcom\\a630_gmu.bin", 0x8000, 11));
     HOST_CHECK(Has("qcom\\a615_zap.b00", 148, 1) && Has("qcom\\a615_zap.b02", 1984, 3) && Exists("qcom\\a615_zap.mdt") && !Exists("qcom\\a615_zap.b01"));
+    HOST_CHECK(Has("qcom\\video\\venus.b00", 212, 1) && Has("qcom\\video\\venus.b02", 2048, 3) && Exists("qcom\\video\\venus.mdt"));
     HOST_CHECK(Has("qcom\\modem\\mba.mbn", 9000, 4));
     HOST_CHECK(Has("qcom\\modem\\modem.b00", 5000, 1) && Has("qcom\\modem\\modem.b02", 20000, 3) && Exists("qcom\\modem\\modem.mdt"));
     HOST_CHECK(Has("qcom\\modem\\modemr.jsn", 405, 5) && Has("qcom\\modem\\version.cfg", 31, 6));
