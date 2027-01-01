@@ -22,3 +22,9 @@ host_extract(${CMAKE_CURRENT_BINARY_DIR}/cm_attach_hive.h SOURCE ${LIBERNT_HOST_
     FUNCTIONS CmpAttachHiveFile)
 host_c_test(NAME config.attach_recovered_hive SOURCE t_attach_recovered_hive.c COMPONENT ntoskrnl
     SOURCES ${CMAKE_CURRENT_BINARY_DIR}/cm_attach_hive.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+
+file(GLOB CONFIG_COPY_CMLIB CONFIGURE_DEPENDS ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib/*.c)
+host_c_test(NAME config.copy_key SOURCE t_copy_key.c COMPONENT ntoskrnl INCLUDES ${LIBERNT_HOST_SOURCE_ROOT}/sdk/lib/cmlib
+    SOURCES ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmmerge.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeysecurity.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmsecurecache.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmbackend.c
+            ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmbigdata.c ${LIBERNT_HOST_SOURCE_ROOT}/ntos/config/cmkeyapi.c ${CONFIG_COPY_CMLIB})
