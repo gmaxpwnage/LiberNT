@@ -1310,6 +1310,10 @@ static struct stream_response * media_stream_detach_response(struct source_reade
     return response;
 }
 
+#ifdef __LIBERNT__
+static HRESULT source_reader_setup_sample_allocator(struct source_reader *reader, unsigned int index);
+
+#endif
 static struct stream_response *media_stream_pop_response(struct source_reader *reader, struct media_stream *stream)
 {
     struct stream_response *response;
@@ -1326,6 +1330,13 @@ static struct stream_response *media_stream_pop_response(struct source_reader *r
 
         if (response->sample && stream->allocator)
         {
+#ifdef __LIBERNT__
+            /* From this sample on they have the new type, the allocator still has the old one. */
+            if ((response->stream_flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED)
+                    && FAILED(hr = source_reader_setup_sample_allocator(reader, stream->index)))
+                WARN("Failed to update the sample allocator, hr %#lx.\n", hr);
+
+#endif
             /* Return allocation error to the caller, while keeping original response sample in for later. */
             if (SUCCEEDED(hr = IMFVideoSampleAllocatorEx_AllocateSample(stream->allocator, &sample)))
             {

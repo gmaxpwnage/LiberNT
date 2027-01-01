@@ -4398,6 +4398,168 @@ skip_tests:
     expect_dxgi_manager = NULL;
 }
 
+#ifdef __LIBERNT__
+static void check_sample_texture_(unsigned int line, IMFSourceReader *reader, DWORD expect_flags, UINT size)
+{
+    D3D11_TEXTURE2D_DESC desc = {0};
+    DWORD index = ~0u, flags = ~0u;
+    IMFDXGIBuffer *dxgi_buffer;
+    ID3D11Texture2D *texture;
+    IMFMediaBuffer *buffer;
+    IMFSample *sample = NULL;
+    LONGLONG timestamp;
+    HRESULT hr;
+
+    hr = IMFSourceReader_ReadSample(reader, 0, 0, &index, &flags, &timestamp, &sample);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok_(__FILE__, line)(flags == expect_flags, "Unexpected flags %#lx.\n", flags);
+    ok_(__FILE__, line)(!!sample, "Missing sample.\n");
+    if (!sample)
+        return;
+
+    hr = IMFSample_GetBufferByIndex(sample, 0, &buffer);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IMFMediaBuffer_QueryInterface(buffer, &IID_IMFDXGIBuffer, (void **)&dxgi_buffer);
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    if (hr == S_OK)
+    {
+        hr = IMFDXGIBuffer_GetResource(dxgi_buffer, &IID_ID3D11Texture2D, (void **)&texture);
+        ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ID3D11Texture2D_GetDesc(texture, &desc);
+        ok_(__FILE__, line)(desc.Width == size && desc.Height == size, "Unexpected size %ux%u.\n",
+                desc.Width, desc.Height);
+        ID3D11Texture2D_Release(texture);
+        IMFDXGIBuffer_Release(dxgi_buffer);
+    }
+    IMFMediaBuffer_Release(buffer);
+    IMFSample_Release(sample);
+}
+#define check_sample_texture(a, b, c) check_sample_texture_(__LINE__, a, b, c)
+
+/* The textures have to follow a decoder that changes the size of its output */
+static void test_source_reader_stream_change_d3d11(void)
+{
+    static const struct attribute_desc test_stream_type_desc[] =
+    {
+        ATTR_GUID(MF_MT_MAJOR_TYPE, MFMediaType_Video),
+        ATTR_GUID(MF_MT_SUBTYPE, MFVideoFormat_TEST),
+        ATTR_RATIO(MF_MT_FRAME_SIZE, 96, 96),
+        {0},
+    };
+    static const struct attribute_desc nv12_stream_type_desc[] =
+    {
+        ATTR_GUID(MF_MT_MAJOR_TYPE, MFMediaType_Video),
+        ATTR_GUID(MF_MT_SUBTYPE, MFVideoFormat_NV12),
+        {0},
+    };
+    const MFT_REGISTER_TYPE_INFO output_info[] = {{MFMediaType_Video, MFVideoFormat_NV12}};
+    const MFT_REGISTER_TYPE_INFO input_info[] = {{MFMediaType_Video, MFVideoFormat_TEST}};
+    MFVIDEOFORMAT output_format = {.dwSize = sizeof(output_format)};
+    IClassFactory factory = {.lpVtbl = &test_mft_factory_vtbl};
+    IMFStreamDescriptor *video_stream;
+    ID3D11Multithread *multithread;
+    IMFDXGIDeviceManager *manager;
+    IMFSourceReaderEx *reader_ex;
+    IMFTransform *test_decoder;
+    IMFAttributes *attributes;
+    IMFMediaType *media_type;
+    IMFSourceReader *reader;
+    IMFMediaSource *source;
+    ID3D11Device *d3d11;
+    UINT token, support;
+    HRESULT hr;
+
+    hr = D3D11CreateDevice(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, D3D11_CREATE_DEVICE_VIDEO_SUPPORT, NULL, 0,
+            D3D11_SDK_VERSION, &d3d11, NULL, NULL);
+    if (FAILED(hr))
+    {
+        skip("D3D11 device creation failed, skipping tests.\n");
+        return;
+    }
+    if (FAILED(ID3D11Device_CheckFormatSupport(d3d11, DXGI_FORMAT_NV12, &support))
+            || !(support & D3D11_FORMAT_SUPPORT_TEXTURE2D))
+    {
+        skip("No NV12 textures, skipping tests.\n");
+        ID3D11Device_Release(d3d11);
+        return;
+    }
+
+    hr = ID3D11Device_QueryInterface(d3d11, &IID_ID3D11Multithread, (void **)&multithread);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ID3D11Multithread_SetMultithreadProtected(multithread, TRUE);
+    ID3D11Multithread_Release(multithread);
+    hr = pMFCreateDXGIDeviceManager(&token, &manager);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IMFDXGIDeviceManager_ResetDevice(manager, (IUnknown *)d3d11, token);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ID3D11Device_Release(d3d11);
+
+    test_decoder_d3d11_aware = TRUE;
+    expect_dxgi_manager = manager;
+    hr = MFTRegisterLocal(&factory, &MFT_CATEGORY_VIDEO_DECODER, L"Test Decoder", 0,
+            ARRAY_SIZE(input_info), input_info, ARRAY_SIZE(output_info), output_info);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    hr = MFCreateAttributes(&attributes, 1);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IMFAttributes_SetUnknown(attributes, &MF_SOURCE_READER_D3D_MANAGER, (IUnknown *)manager);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = MFCreateMediaType(&media_type);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    init_media_type(media_type, test_stream_type_desc, -1);
+    hr = MFCreateStreamDescriptor(0, 1, &media_type, &video_stream);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IMFMediaType_Release(media_type);
+    source = create_test_source(&video_stream, 1);
+    ok(!!source, "Failed to create test source.\n");
+    IMFStreamDescriptor_Release(video_stream);
+    hr = MFCreateSourceReaderFromMediaSource(source, attributes, &reader);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IMFAttributes_Release(attributes);
+    IMFMediaSource_Release(source);
+
+    hr = IMFSourceReader_SetStreamSelection(reader, 0, TRUE);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = MFCreateMediaType(&media_type);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    init_media_type(media_type, nv12_stream_type_desc, -1);
+    hr = IMFSourceReader_SetCurrentMediaType(reader, 0, NULL, media_type);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IMFMediaType_Release(media_type);
+
+    hr = IMFSourceReader_QueryInterface(reader, &IID_IMFSourceReaderEx, (void **)&reader_ex);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IMFSourceReaderEx_GetTransformForStream(reader_ex, 0, 0, NULL, &test_decoder);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok(test_decoder->lpVtbl == &test_decoder_vtbl, "got unexpected transform\n");
+    IMFSourceReaderEx_Release(reader_ex);
+
+    fail_request_sample = FALSE;
+
+    test_decoder_set_next_output(test_decoder, S_OK);
+    check_sample_texture(reader, 0, 96);
+
+    output_format.videoInfo.dwWidth = output_format.videoInfo.dwHeight = 128;
+    test_decoder_set_output_format(test_decoder, &output_format);
+    test_decoder_set_next_output(test_decoder, MF_E_TRANSFORM_STREAM_CHANGE);
+    check_sample_texture(reader, MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED, 128);
+
+    test_decoder_set_next_output(test_decoder, S_OK);
+    check_sample_texture(reader, 0, 128);
+
+    fail_request_sample = TRUE;
+
+    IMFTransform_Release(test_decoder);
+    IMFSourceReader_Release(reader);
+    hr = MFTUnregisterLocal(&factory);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IMFDXGIDeviceManager_Release(manager);
+    test_decoder_got_d3d_manager = FALSE;
+    test_decoder_d3d11_aware = FALSE;
+    expect_dxgi_manager = NULL;
+}
+#endif
+
 START_TEST(mfplat)
 {
     HRESULT hr;
@@ -4418,6 +4580,10 @@ START_TEST(mfplat)
     test_source_reader_transform_stream_change();
     test_source_reader_transforms_d3d9();
     test_source_reader_transforms_d3d11();
+#ifdef __LIBERNT__
+    if (pMFCreateDXGIDeviceManager)
+        test_source_reader_stream_change_d3d11();
+#endif
     test_source_reader_release();
     test_reader_d3d9();
     test_sink_writer_create();
