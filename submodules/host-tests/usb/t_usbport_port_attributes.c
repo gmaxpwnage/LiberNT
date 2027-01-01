@@ -58,7 +58,7 @@ static const ULONG FirmwareAttributes[PORTS] =
     0,
     0,
 };
-static BOOLEAN HasFirmware, IsPending, IsAnswerCut;
+static BOOLEAN HasFirmware, IsPending, IsAnswerCut, IsAnswerMissing;
 static ULONG FillerCount, ListCalls;
 
 static struct
@@ -194,6 +194,8 @@ NTSTATUS FASTCALL IofCallDriver(PDEVICE_OBJECT DeviceObject, PIRP Irp)
         Status = ListObjects();
     else if (HasFirmware && Request.Code == IOCTL_ACPI_EVAL_METHOD_EX)
         Status = EvaluateMethod();
+    else if (IsAnswerMissing)
+        Status = STATUS_SUCCESS;
     Request.IoStatus->Status = Status;
     Request.Event->Header.SignalState = 1;
     return IsPending ? STATUS_PENDING : Status;
@@ -361,7 +363,7 @@ static VOID Start(ULONG MiniportFlags)
     Companion.Extension.CommonExtension.LowerPdoDevice = &CompanionPdo;
     Companion.Extension.MiniPortInterface = &Interface;
     Companion.Extension.RootHubPdo = &CompanionHub;
-    HasFirmware = IsPending = IsAnswerCut = IsRouted = FALSE;
+    HasFirmware = IsPending = IsAnswerCut = IsAnswerMissing = IsRouted = FALSE;
     FillerCount = ListCalls = RegistryCount = OwnedPorts = 0;
     References = 0;
     Hub = QueryHubInterface(&RootHubPdo);
@@ -428,6 +430,12 @@ static VOID TestFirmware(VOID)
     IsAnswerCut = TRUE;
     Query("an answer without its values");
     CheckPorts("an answer without its values", NULL, 0);
+
+    /* The driver below knows no ACPI and succeeds without an answer: what is in the memory is not a list */
+    Start(0);
+    IsAnswerMissing = TRUE;
+    Query("no answer");
+    CheckPorts("no answer", NULL, 0);
 
     Start(USB_MINIPORT_FLAGS_USB2);
     HasFirmware = TRUE;

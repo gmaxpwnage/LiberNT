@@ -246,8 +246,11 @@ USBPORT_ListAcpiObjects(
         if (!List)
             return NULL;
 
+        /* A controller that ACPI does not describe can have a bus driver that succeeds without an answer */
+        RtlZeroMemory(List, sizeof(*List));
+
         Status = USBPORT_CallAcpi(AcpiDevice, IOCTL_ACPI_ENUM_CHILDREN, &Input, sizeof(Input), List, Length);
-        if (NT_SUCCESS(Status))
+        if (NT_SUCCESS(Status) && List->Signature == ACPI_ENUM_CHILDREN_OUTPUT_BUFFER_SIGNATURE)
             return List;
 
         /* The number is the length that the list needs */
