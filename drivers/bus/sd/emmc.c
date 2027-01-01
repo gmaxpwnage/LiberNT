@@ -53,12 +53,16 @@ SdBusEmmcWaitReadyByRca(
     ULONG Retry;
     NTSTATUS CmdStatus;
     NTSTATUS LastStatus = STATUS_IO_TIMEOUT;
+    ULONGLONG Deadline = KeQueryInterruptTime() + TimeoutMs * 10000ULL;
+    BOOLEAN FinalPoll = FALSE;
     LARGE_INTEGER Delay;
 
     Delay.QuadPart = -10000LL;
 
-    for (Retry = 0; Retry < TimeoutMs; Retry++)
+    /* A card that does not answer makes each try far longer than 1 ms, so the time counts as well */
+    for (Retry = 0; Retry < TimeoutMs && !FinalPoll; Retry++)
     {
+        FinalPoll = KeQueryInterruptTime() >= Deadline;
         Status = 0;
         CmdStatus = SdBusSendCommand(FdoExtension,
                                      SDCMD_SEND_STATUS,
