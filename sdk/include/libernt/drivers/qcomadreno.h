@@ -66,7 +66,9 @@ typedef struct _QCOM_ADRENO_QUERY
     ULONG Restarts;
     /* Restarts that cost this client its unfinished work */
     ULONG ClientRestarts;
+    /* 0 while the graphics block is switched off */
     ULONG CurrentFrequency;
+    ULONG Sleeps;
 } QCOM_ADRENO_QUERY, *PQCOM_ADRENO_QUERY;
 
 typedef struct _QCOM_ADRENO_BO

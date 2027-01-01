@@ -241,6 +241,8 @@ AdrQueueSubmit(
             InsertTailList(&Adapter->SharedJobs, &Job->SharedLink);
         *Fence = ++Queue->Submitted;
         AdrFeedEngine(Adapter);
+        if (Adapter->Paused)
+            KeSetEvent(&Adapter->WorkEvent, IO_NO_INCREMENT, FALSE);
     }
     KeReleaseSpinLock(&Adapter->QueueLock, Irql);
     return Status;

@@ -209,7 +209,11 @@ typedef struct _ADR_ADAPTER
     BOOLEAN Working;
     BOOLEAN Paused;
 
+    /* No access to the registers of the graphics block then. Changes under Lock, with the interrupt's lock held */
+    volatile BOOLEAN PoweredDown;
+
     /* Of the thread that watches the engine */
+    BOOLEAN StaysOn;
     ULONG Level;
     LONGLONG SliceStart;
     LONGLONG SliceWork;
@@ -232,6 +236,10 @@ NTSTATUS AdrStartManager(_Inout_ PADR_ADAPTER Adapter);
 NTSTATUS AdrSetLevel(_Inout_ PADR_ADAPTER Adapter, _In_ ULONG Level);
 NTSTATUS AdrKeepAwake(_Inout_ PADR_ADAPTER Adapter);
 NTSTATUS AdrShadersOn(_Inout_ PADR_ADAPTER Adapter);
+NTSTATUS AdrPowerDown(_Inout_ PADR_ADAPTER Adapter);
+NTSTATUS AdrPowerUp(_Inout_ PADR_ADAPTER Adapter);
+NTSTATUS AdrPowerCycle(_Inout_ PADR_ADAPTER Adapter);
+ULONG64 AdrReadTime(_In_ PADR_ADAPTER Adapter);
 
 /* memory.c */
 NTSTATUS AdrSpaceCreate(_Out_ PADR_SPACE Space);

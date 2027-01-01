@@ -34,6 +34,8 @@
 #define ADR_ALONE_TIMEOUT_MS        10000
 #define ADR_CHECK_MS                20
 #define ADR_IDLE_MS                 250
+/* Shorter than the pause between two blinks of a caret, and many times the few milliseconds of a start */
+#define ADR_POWER_DOWN_MS           200
 #define ADR_HALT_TIMEOUT_MS         100
 #define ADR_RESET_US                100
 #define ADR_START_TIMEOUT_MS        500
@@ -369,9 +371,12 @@ AdrInterrupt(
     _In_ PVOID Context)
 {
     PADR_ADAPTER Adapter = Context;
-    ULONG Status = AdrGpuRead(Adapter, ADR_RBBM_INT_0_STATUS);
+    ULONG Status;
 
     UNREFERENCED_PARAMETER(Interrupt);
+    if (Adapter->PoweredDown)
+        return FALSE;
+    Status = AdrGpuRead(Adapter, ADR_RBBM_INT_0_STATUS);
     if (!(Status & ADR_INT_ENABLED))
         return FALSE;
     if (Status & ADR_INT_FATAL)
@@ -565,19 +570,30 @@ AdrHaltBus(
 
 static
 NTSTATUS
-AdrResetEngine(
+AdrHaltEngine(
     _Inout_ PADR_ADAPTER Adapter)
 {
     NTSTATUS Status;
 
     AdrGpuWrite(Adapter, ADR_RBBM_INT_0_MASK, 0);
     AdrGpuWrite(Adapter, ADR_CP_SQE_CNTL, 3);
-    /* A reset in the middle of a memory access could block the bus for the whole system */
+    /* Losing a memory access half way could block the bus for the whole system */
     Status = AdrHaltBus(Adapter, ADR_RBBM_GBIF_HALT, ADR_RBBM_GBIF_HALT_ACK, 1);
     if (NT_SUCCESS(Status))
         Status = AdrHaltBus(Adapter, ADR_GBIF_HALT, ADR_GBIF_HALT_ACK, 1);
     if (NT_SUCCESS(Status))
         Status = AdrHaltBus(Adapter, ADR_GBIF_HALT, ADR_GBIF_HALT_ACK, 2);
+    return Status;
+}
+
+static
+NTSTATUS
+AdrResetEngine(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    Status = AdrHaltEngine(Adapter);
     if (!NT_SUCCESS(Status))
         return Status;
     AdrGpuWrite(Adapter, ADR_RBBM_SW_RESET_CMD, 1);
@@ -630,20 +646,137 @@ AdrRecover(
     KeReleaseSpinLock(&Adapter->QueueLock, Irql);
 }
 
+static
+VOID
+AdrSetPoweredDown(
+    _Inout_ PADR_ADAPTER Adapter,
+    _In_ BOOLEAN PoweredDown)
+{
+    KIRQL Irql;
+
+    Irql = KeAcquireInterruptSpinLock(Adapter->Interrupt);
+    Adapter->PoweredDown = PoweredDown;
+    KeReleaseInterruptSpinLock(Adapter->Interrupt, Irql);
+}
+
+/* Lock is held, and the queues are paused */
+static
+VOID
+AdrSwitchOn(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+    KIRQL Irql;
+
+    Status = AdrPowerUp(Adapter);
+    if (NT_SUCCESS(Status))
+    {
+        AdrSetPoweredDown(Adapter, FALSE);
+        Status = AdrRunEngine(Adapter);
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("qcomadreno: switching on failed with %lx, trying once more from the start\n", Status);
+        Adapter->StaysOn = TRUE;
+        AdrSetPoweredDown(Adapter, TRUE);
+        *AdrFence(Adapter) = Adapter->Submitted;
+        InterlockedExchange(&Adapter->Hung, FALSE);
+        Status = AdrPowerCycle(Adapter);
+        if (NT_SUCCESS(Status))
+        {
+            AdrSetPoweredDown(Adapter, FALSE);
+            Status = AdrRunEngine(Adapter);
+        }
+    }
+    if (!NT_SUCCESS(Status))
+    {
+        DPRINT1("qcomadreno: the graphics block did not come back: %lx\n", Status);
+        InterlockedExchange(&Adapter->Failed, TRUE);
+    }
+    KeAcquireSpinLock(&Adapter->QueueLock, &Irql);
+    Adapter->Paused = FALSE;
+    AdrFeedEngine(Adapter);
+    KeReleaseSpinLock(&Adapter->QueueLock, Irql);
+}
+
+/* Switches the graphics block off if there is nothing to do */
+static
+VOID
+AdrSwitchOff(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    PADR_QUEUE Queue;
+    NTSTATUS Status;
+    KIRQL Irql;
+
+    ExAcquireFastMutex(&Adapter->Lock);
+    KeAcquireSpinLock(&Adapter->QueueLock, &Irql);
+    AdrFeedEngine(Adapter);
+    Queue = Adapter->ActiveQueue;
+    Adapter->Paused = !Adapter->Hung && !Adapter->Failed && IsListEmpty(&Adapter->Waiting) &&
+                      (!Queue || (IsListEmpty(&Queue->Jobs) && Queue->Finished == Queue->Started)) &&
+                      AdrFenceReached(Adapter, Adapter->Submitted);
+    if (Adapter->Paused && Queue)
+        AdrQueueActivate(Adapter, NULL);
+    KeReleaseSpinLock(&Adapter->QueueLock, Irql);
+    if (Adapter->Paused)
+    {
+        Status = AdrHaltEngine(Adapter);
+        /* The management processor uses the same bus and gets stuck without it */
+        AdrGpuWrite(Adapter, ADR_GBIF_HALT, 0);
+        AdrSetPoweredDown(Adapter, TRUE);
+        if (NT_SUCCESS(Status))
+            Status = AdrPowerDown(Adapter);
+        if (NT_SUCCESS(Status))
+        {
+            ++Adapter->Report.Sleeps;
+        }
+        else
+        {
+            DPRINT1("qcomadreno: the graphics block stays on: %lx\n", Status);
+            Adapter->StaysOn = TRUE;
+            AdrSwitchOn(Adapter);
+        }
+    }
+    ExReleaseFastMutex(&Adapter->Lock);
+}
+
 /* Nobody else restarts the engine, so a hang ends without a client that waits for it */
 VOID
 AdrWatchEngine(
     _Inout_ PADR_ADAPTER Adapter)
 {
-    LARGE_INTEGER Period, Idle;
+    LARGE_INTEGER Period, Idle, PowerDown;
+    PLARGE_INTEGER Timeout;
     BOOLEAN Busy;
     KIRQL Irql;
+    NTSTATUS Status;
 
     Period.QuadPart = -10000LL * ADR_CHECK_MS;
     Idle.QuadPart = -10000LL * ADR_IDLE_MS;
+    PowerDown.QuadPart = -10000LL * ADR_POWER_DOWN_MS;
     while (!Adapter->Stopping)
     {
-        KeWaitForSingleObject(&Adapter->WorkEvent, Executive, KernelMode, FALSE, Adapter->Level > 1 ? &Idle : NULL);
+        if (Adapter->Level > 1 && !Adapter->PoweredDown)
+            Timeout = &Idle;
+        else
+            Timeout = Adapter->PoweredDown || Adapter->StaysOn || Adapter->Failed ? NULL : &PowerDown;
+        Status = KeWaitForSingleObject(&Adapter->WorkEvent, Executive, KernelMode, FALSE, Timeout);
+        if (Adapter->Stopping)
+            break;
+        if (Status == STATUS_TIMEOUT && Timeout == &PowerDown)
+        {
+            AdrSwitchOff(Adapter);
+            continue;
+        }
+        if (Adapter->PoweredDown)
+        {
+            if (Adapter->Failed || IsListEmpty(&Adapter->Waiting))
+                continue;
+            ExAcquireFastMutex(&Adapter->Lock);
+            AdrSwitchOn(Adapter);
+            ExReleaseFastMutex(&Adapter->Lock);
+        }
         do
         {
             KeWaitForSingleObject(&Adapter->HangEvent, Executive, KernelMode, FALSE, &Period);

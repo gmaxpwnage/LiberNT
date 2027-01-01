@@ -229,7 +229,7 @@ AdrUnmapWindow(
     Window->Base = NULL;
 }
 
-/* FIXME: the graphics block is only stopped, not powered down, so it cannot be started again */
+/* FIXME: the management processor is left running, so the block cannot be started again */
 static
 VOID
 AdrStop(
@@ -244,7 +244,7 @@ AdrStop(
         ObDereferenceObject(Adapter->StartThread);
         Adapter->StartThread = NULL;
     }
-    if (Adapter->Report.State >= QcomAdrenoVerified)
+    if (Adapter->Report.State >= QcomAdrenoVerified && !Adapter->PoweredDown)
     {
         AdrGpuWrite(Adapter, ADR_RBBM_INT_0_MASK, 0);
         AdrGpuWrite(Adapter, ADR_CP_SQE_CNTL, 0);

@@ -11,6 +11,9 @@
 #define ADR_MANAGER_CODE_SIZE       0x8000
 #define ADR_MANAGER_STARTED         0xbabeface
 #define ADR_POLL_MS                 200
+/* Shorter than one tick of the system timer. Most answers come long before */
+#define ADR_SPIN_US                 2000
+#define ADR_SPIN_STEP_US            10
 
 /* SDM670 global clock controller */
 #define ADR_GCC_AXI                 0x44038
@@ -22,6 +25,7 @@
 #define ADR_GCC_ENABLE              1
 
 /* Graphics clock controller */
+#define ADR_GPUCC_GX_DOMAIN         0x100c
 #define ADR_GPUCC_CX_DOMAIN         0x106c
 #define ADR_GPUCC_GMU_CLOCK         0x1098
 #define ADR_GPUCC_CRYSTAL_CLOCK     0x109c
@@ -29,7 +33,9 @@
 #define ADR_GPUCC_GMU_SOURCE        0x1124
 #define ADR_GPUCC_CX_STATUS         0x1540
 #define ADR_GPUCC_DOMAIN_SOFTWARE   0x7
+#define ADR_GPUCC_DOMAIN_OFF        0x1
 #define ADR_GPUCC_DOMAIN_ON         0x80000000UL
+#define ADR_GPUCC_DOMAIN_RETAIN     0x800
 #define ADR_GPUCC_GMU_200MHZ        0x602
 #define ADR_GPUCC_GMU_CLOCK_ON      0xff1
 
@@ -50,9 +56,11 @@
 #define ADR_GMU_CM3_BOOT_CONFIG     0x1f801
 #define ADR_GMU_CM3_FW_INIT_RESULT  0x1f81c
 #define ADR_GMU_CM3_CFG             0x1f82d
+#define ADR_GMU_TIME                0x1f888
 #define ADR_GMU_INTER_FRAME_CTRL    0x1f8c0
 #define ADR_GMU_SPTPRAC_STATUS      0x1f8d0
 #define ADR_GMU_RPMH_CTRL           0x1f8e8
+#define ADR_GMU_POWER_STATE         0x1f8ec
 #define ADR_GMU_CP_MSG              0x1f900
 #define ADR_GMU_CP_RESP             0x1f901
 #define ADR_GMU_HFI_CTRL_STATUS     0x1f980
@@ -64,12 +72,23 @@
 #define ADR_GMU_TO_HOST_STATUS      0x1f992
 #define ADR_GMU_FROM_HOST_SET       0x1f994
 #define ADR_GMU_GENERAL_7           0x1f9cc
+#define ADR_GMU_SEQUENCER_REQUEST   0x23b07
+#define ADR_GMU_SEQUENCER_ANSWER    0x23b08
 #define ADR_GMU_RSCC                0x23400
+#define ADR_GMU_RSCC_STATUS         (ADR_GMU_RSCC + 0x4)
+#define ADR_GMU_RSCC_BUSY           (ADR_GMU_RSCC + 0x101)
+#define ADR_GMU_AHB_FENCE_CTRL      0x23b10
 #define ADR_GMU_AHB_FENCE_RANGE_0   0x23b11
 
 #define ADR_SPTPRAC_ON              0x778000
+#define ADR_SPTPRAC_OFF             0x778001
+#define ADR_SPTPRAC_STATUS_OFF      0x4
 #define ADR_SPTPRAC_STATUS_MASK     0x38
 #define ADR_SPTPRAC_STATUS_ON       0x28
+#define ADR_POWER_STATE_SLUMBER     0xf
+#define ADR_SEQUENCER_SLEEP         1
+#define ADR_SEQUENCER_WAKE          2
+#define ADR_RSCC_STATUS_ASLEEP      0x10000
 #define ADR_GMU_CHIP_ID             0x06015100
 
 /* Doorbell pairs: the bit that asks and the bit that answers */
@@ -127,12 +146,15 @@ AdrGmuPoll(
 {
     ULONG Waited, Value = 0;
 
-    for (Waited = 0; Waited < ADR_POLL_MS; ++Waited)
+    for (Waited = 0; Waited < ADR_SPIN_US / ADR_SPIN_STEP_US + ADR_POLL_MS; ++Waited)
     {
         Value = AdrGmuRead(Adapter, Register);
         if ((Value & Mask) == Expected)
             return STATUS_SUCCESS;
-        AdrSleep(1);
+        if (Waited < ADR_SPIN_US / ADR_SPIN_STEP_US)
+            KeStallExecutionProcessor(ADR_SPIN_STEP_US);
+        else
+            AdrSleep(1);
     }
     DPRINT1("qcomadreno: %s timed out, register %05lx reads %08lx\n", What, Register, Value);
     return STATUS_IO_TIMEOUT;
@@ -155,6 +177,28 @@ AdrGmuRequest(
     if (!Hold)
         AdrGmuWrite(Adapter, ADR_GMU_FROM_HOST_SET, 1UL << Answer);
     return Status;
+}
+
+static
+NTSTATUS
+AdrDomainOff(
+    _In_ PADR_ADAPTER Adapter,
+    _In_ ULONG Domain,
+    _In_ ULONG StatusRegister)
+{
+    ULONG Waited, Value = AdrRead(&Adapter->ClockController, Domain) & ~ADR_GPUCC_DOMAIN_SOFTWARE;
+
+    AdrWrite(&Adapter->ClockController, Domain, Value | ADR_GPUCC_DOMAIN_OFF);
+    for (Waited = 0; AdrRead(&Adapter->ClockController, StatusRegister) & ADR_GPUCC_DOMAIN_ON; ++Waited)
+    {
+        if (Waited == ADR_POLL_MS)
+        {
+            DPRINT1("qcomadreno: power domain %04lx did not turn off\n", Domain);
+            return STATUS_IO_TIMEOUT;
+        }
+        AdrSleep(1);
+    }
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -318,8 +362,10 @@ AdrShadersOn(
                       "shader power");
 }
 
+/* From reset until it takes requests. Its firmware and the power sequences are there */
+static
 NTSTATUS
-AdrStartManager(
+AdrBootManager(
     _Inout_ PADR_ADAPTER Adapter)
 {
     static const ADR_VALUE Start[] =
@@ -344,17 +390,7 @@ AdrStartManager(
     ULONG Index;
     NTSTATUS Status;
 
-    if (AdrGmuRead(Adapter, ADR_GMU_CM3_SYSRESET) != 1)
-    {
-        DPRINT1("qcomadreno: the management processor is already running\n");
-        return STATUS_DEVICE_BUSY;
-    }
-    Status = AdrLoadManager(Adapter);
-    if (!NT_SUCCESS(Status))
-        return Status;
     AdrHfiInitializeQueues((volatile ULONG *)(Adapter->Kernel + ADR_HFI_OFFSET));
-    AdrBankStart(Adapter, ADR_BANK_MANAGEMENT, 5, &Adapter->ManagementSpace);
-    AdrWritePowerSequences(Adapter);
     for (Index = 0; Index < RTL_NUMBER_OF(Start); ++Index)
         AdrGmuWrite(Adapter, Start[Index].Offset, Start[Index].Value);
     Status = AdrGmuPoll(Adapter, ADR_GMU_CM3_FW_INIT_RESULT, MAXULONG, ADR_MANAGER_STARTED,
@@ -378,6 +414,25 @@ AdrStartManager(
     Status = AdrExchangeMessages(Adapter);
     AdrBankReportFault(Adapter, ADR_BANK_MANAGEMENT);
     return Status;
+}
+
+NTSTATUS
+AdrStartManager(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    if (AdrGmuRead(Adapter, ADR_GMU_CM3_SYSRESET) != 1)
+    {
+        DPRINT1("qcomadreno: the management processor is already running\n");
+        return STATUS_DEVICE_BUSY;
+    }
+    Status = AdrLoadManager(Adapter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    AdrBankStart(Adapter, ADR_BANK_MANAGEMENT, 5, &Adapter->ManagementSpace);
+    AdrWritePowerSequences(Adapter);
+    return AdrBootManager(Adapter);
 }
 
 NTSTATUS
@@ -410,4 +465,123 @@ AdrKeepAwake(
     _Inout_ PADR_ADAPTER Adapter)
 {
     return AdrGmuRequest(Adapter, ADR_REQUEST_AWAKE, ADR_ANSWER_AWAKE, TRUE, "keeping the graphics block awake");
+}
+
+/* All registers of the graphics block are lost. The management processor keeps its memory, but it takes requests only
+ * after a new start. The translation banks stay on */
+NTSTATUS
+AdrPowerDown(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    AdrGmuWrite(Adapter, ADR_GMU_FROM_HOST_SET, 1UL << ADR_ANSWER_AWAKE);
+    AdrSetBits(&Adapter->ClockController, ADR_GPUCC_GX_DOMAIN, ADR_GPUCC_DOMAIN_RETAIN);
+    AdrGmuWrite(Adapter, ADR_GMU_SPTPRAC_POWER, ADR_SPTPRAC_OFF);
+    Status = AdrGmuPoll(Adapter, ADR_GMU_SPTPRAC_STATUS, ADR_SPTPRAC_STATUS_OFF, ADR_SPTPRAC_STATUS_OFF,
+                        "switching the shaders off");
+    if (!NT_SUCCESS(Status))
+        return Status;
+    AdrGmuWrite(Adapter, ADR_GMU_BOOT_SLUMBER_OPTION, 1);
+    Status = AdrGmuRequest(Adapter, ADR_REQUEST_SLUMBER, ADR_ANSWER_SLUMBER, FALSE, "slumber");
+    if (NT_SUCCESS(Status))
+        Status = AdrGmuPoll(Adapter, ADR_GMU_POWER_STATE, MAXULONG, ADR_POWER_STATE_SLUMBER, "the slumber state");
+    AdrGmuWrite(Adapter, ADR_GMU_AHB_FENCE_CTRL, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    AdrGmuWrite(Adapter, ADR_GMU_SEQUENCER_REQUEST, ADR_SEQUENCER_SLEEP);
+    Status = AdrGmuPoll(Adapter, ADR_GMU_RSCC_STATUS, ADR_RSCC_STATUS_ASLEEP, ADR_RSCC_STATUS_ASLEEP,
+                        "the power sequencer's sleep");
+    AdrGmuWrite(Adapter, ADR_GMU_SEQUENCER_REQUEST, 0);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    AdrGmuWrite(Adapter, ADR_GMU_CM3_SYSRESET, 1);
+    Adapter->Report.CurrentFrequency = 0;
+    return STATUS_SUCCESS;
+}
+
+static
+NTSTATUS
+AdrWakeSequencer(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    /* It answers only if it sleeps */
+    if (!(AdrGmuRead(Adapter, ADR_GMU_RSCC_STATUS) & ADR_RSCC_STATUS_ASLEEP))
+        return STATUS_SUCCESS;
+    AdrGmuWrite(Adapter, ADR_GMU_SEQUENCER_REQUEST, ADR_SEQUENCER_WAKE);
+    Status = AdrGmuPoll(Adapter, ADR_GMU_SEQUENCER_ANSWER, ADR_SEQUENCER_WAKE, ADR_SEQUENCER_WAKE,
+                        "the power sequencer");
+    if (NT_SUCCESS(Status))
+        Status = AdrGmuPoll(Adapter, ADR_GMU_RSCC_BUSY, MAXULONG, 0, "the end of the power sequence");
+    AdrGmuWrite(Adapter, ADR_GMU_SEQUENCER_REQUEST, 0);
+    return Status;
+}
+
+static
+NTSTATUS
+AdrBootAwake(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    Status = AdrBootManager(Adapter);
+    if (NT_SUCCESS(Status))
+        Status = AdrSetLevel(Adapter, max(Adapter->Level, 1));
+    if (NT_SUCCESS(Status))
+        Status = AdrKeepAwake(Adapter);
+    return Status;
+}
+
+/* Also after an AdrPowerDown that failed half way */
+NTSTATUS
+AdrPowerUp(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    AdrGmuWrite(Adapter, ADR_GMU_CM3_SYSRESET, 1);
+    Status = AdrWakeSequencer(Adapter);
+    if (NT_SUCCESS(Status))
+        Status = AdrBootAwake(Adapter);
+    return Status;
+}
+
+/* For a management processor that got stuck. Its memory is kept even without power, so its firmware is still there */
+NTSTATUS
+AdrPowerCycle(
+    _Inout_ PADR_ADAPTER Adapter)
+{
+    NTSTATUS Status;
+
+    AdrGmuWrite(Adapter, ADR_GMU_CM3_SYSRESET, 1);
+    Status = AdrDomainOff(Adapter, ADR_GPUCC_GX_DOMAIN, ADR_GPUCC_GX_DOMAIN);
+    /* Without power its state is lost, and the rail would never be granted again if it sleeps then */
+    if (NT_SUCCESS(Status))
+        Status = AdrWakeSequencer(Adapter);
+    if (NT_SUCCESS(Status))
+        Status = AdrDomainOff(Adapter, ADR_GPUCC_CX_DOMAIN, ADR_GPUCC_CX_STATUS);
+    if (NT_SUCCESS(Status))
+        Status = AdrPowerOn(Adapter);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    AdrBankStart(Adapter, ADR_BANK_MANAGEMENT, 5, &Adapter->ManagementSpace);
+    AdrWritePowerSequences(Adapter);
+    return AdrBootAwake(Adapter);
+}
+
+/* The counter behind the command processor's own, which also runs while the graphics block is off */
+ULONG64
+AdrReadTime(
+    _In_ PADR_ADAPTER Adapter)
+{
+    ULONG High, Low;
+
+    do
+    {
+        High = AdrGmuRead(Adapter, ADR_GMU_TIME + 1);
+        Low = AdrGmuRead(Adapter, ADR_GMU_TIME);
+    } while (High != AdrGmuRead(Adapter, ADR_GMU_TIME + 1));
+    return ((ULONG64)High << 32) | Low;
 }

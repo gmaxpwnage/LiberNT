@@ -590,7 +590,11 @@ AdrQuery(
     Query->ClientRestarts = Client->Queue.Restarts;
     if (Adapter->Failed)
         Query->State = QcomAdrenoFailed;
-    if (Query->State == QcomAdrenoReady)
+    if (Query->State == QcomAdrenoReady && Adapter->PoweredDown)
+    {
+        Query->Timestamp = AdrReadTime(Adapter);
+    }
+    else if (Query->State == QcomAdrenoReady)
     {
         do
         {
