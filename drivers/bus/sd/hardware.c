@@ -1151,6 +1151,38 @@ SdBusHardwareSetHs400EnhancedStrobe(
     return HardwareExtension->Ops->SetHs400EnhancedStrobe(FdoExtension, Enable);
 }
 
+VOID
+SdBusHardwarePrepareClock(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG TargetClockKhz)
+{
+    PSDBUS_HARDWARE_EXTENSION HardwareExtension = FdoExtension->HardwareExtension;
+
+    if (HardwareExtension && HardwareExtension->Ops && HardwareExtension->Ops->PrepareClock)
+        HardwareExtension->Ops->PrepareClock(FdoExtension, TargetClockKhz);
+}
+
+NTSTATUS
+SdBusHardwareTune(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_HARDWARE_EXTENSION HardwareExtension = FdoExtension->HardwareExtension;
+
+    if (!HardwareExtension || !HardwareExtension->Ops || !HardwareExtension->Ops->Tune)
+        return STATUS_NOT_SUPPORTED;
+    return HardwareExtension->Ops->Tune(FdoExtension);
+}
+
+VOID
+SdBusHardwareRestoreTiming(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    PSDBUS_HARDWARE_EXTENSION HardwareExtension = FdoExtension->HardwareExtension;
+
+    if (HardwareExtension && HardwareExtension->Ops && HardwareExtension->Ops->RestoreTiming)
+        HardwareExtension->Ops->RestoreTiming(FdoExtension);
+}
+
 static
 NTSTATUS
 SdBusAcpiRequest(

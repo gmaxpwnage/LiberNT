@@ -10,6 +10,7 @@
 #define NDEBUG
 #include <debug.h>
 
+#include "hardware.h"
 #include "sdhost.h"
 #include "dwmmc.h"
 
@@ -636,21 +637,6 @@ SdBusPutScatterGatherListAtDispatch(
     }
 }
 
-static USHORT
-SdBusAdma2EncodeLength(
-    _In_ ULONG Length)
-{
-    ASSERT(Length > 0);
-    ASSERT(Length <= SDHCI_ADMA2_MAX_LENGTH);
-
-    if (Length == SDHCI_ADMA2_MAX_LENGTH)
-    {
-        return 0;
-    }
-
-    return (USHORT)Length;
-}
-
 static VOID
 SdBusAdma2SetDescriptor(
     _In_ PFDO_EXTENSION FdoExtension,
@@ -658,23 +644,12 @@ SdBusAdma2SetDescriptor(
     _In_ ULONG Length,
     _In_ ULONGLONG Address)
 {
-    if (FdoExtension->Adma2Use64)
-    {
-        PSDHCI_ADMA2_DESCRIPTOR_64 Desc = (PSDHCI_ADMA2_DESCRIPTOR_64)FdoExtension->Adma2Table + Index;
-
-        Desc->Attributes = SDHCI_ADMA2_ACT_TRAN | SDHCI_ADMA2_VALID;
-        Desc->Length = SdBusAdma2EncodeLength(Length);
-        Desc->AddressLow = (ULONG)Address;
-        Desc->AddressHigh = (ULONG)(Address >> 32);
-    }
-    else
-    {
-        PSDHCI_ADMA2_DESCRIPTOR_32 Desc = FdoExtension->Adma2Table + Index;
-
-        Desc->Attributes = SDHCI_ADMA2_ACT_TRAN | SDHCI_ADMA2_VALID;
-        Desc->Length = SdBusAdma2EncodeLength(Length);
-        Desc->Address = (ULONG)Address;
-    }
+    SdBusAdma2WriteDescriptor(FdoExtension,
+                              FdoExtension->Adma2Table,
+                              Index,
+                              SDHCI_ADMA2_ACT_TRAN | SDHCI_ADMA2_VALID,
+                              Length,
+                              Address);
 }
 
 static VOID
@@ -1397,21 +1372,8 @@ SdBusSendSdhciCommand(
 
         if (SdBusTransferPathUsesAdma2(TransferPath))
         {
-            UCHAR HostCtrl;
-
             /* ADMA2: no SDMA boundary bits needed in block size register */
-
-            /* Select ADMA2 mode in host control register */
-            HostCtrl = SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL);
-            HostCtrl &= ~SDHCI_HC_DMA_SELECT_MASK;
-            HostCtrl |= FdoExtension->Adma2Use64 ? SDHCI_HC_DMA_SELECT_ADMA2_64 : SDHCI_HC_DMA_SELECT_ADMA2;
-            SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostCtrl);
-
-            /* Write ADMA2 descriptor table physical address */
-            SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_LOW,
-                            FdoExtension->Adma2TablePhysical.LowPart);
-            SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH,
-                            FdoExtension->Adma2Use64 ? (ULONG)FdoExtension->Adma2TablePhysical.HighPart : 0);
+            SdBusAdma2SelectTable(FdoExtension, FdoExtension->Adma2TablePhysical);
         }
         else if (TransferPath == SdTransferPathSdma)
         {
@@ -3170,6 +3132,7 @@ SdBusHandleDeviceCommand(
         if (HasData)
         {
             SdBusRecoverDataState(FdoExtension, PdoExtension);
+            SdBusHardwareRestoreTiming(FdoExtension);
         }
     }
 

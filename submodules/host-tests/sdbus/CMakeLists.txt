@@ -19,3 +19,8 @@ add_test(NAME sdbus.write_fence COMMAND sdbus_write_fence)
 host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_protected_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/sd/protected.c
     FUNCTIONS SdBusProtectedTransfer SdBusFindEmmc SdBusProtectedStorage)
 host_c_test(NAME sdbus.protected SOURCE t_protected.c SOURCES ${CMAKE_CURRENT_BINARY_DIR}/sdbus_protected_code.h INCLUDES ${CMAKE_CURRENT_BINARY_DIR})
+
+host_extract(${CMAKE_CURRENT_BINARY_DIR}/sdbus_qcom_code.h SOURCE ${LIBERNT_HOST_SOURCE_ROOT}/drivers/bus/sd/enum.c
+    FUNCTIONS SdBusProgramClock)
+host_c_test(NAME sdbus.qcom SOURCE t_qcom.c COMPONENT sdbus SOURCES ${CMAKE_CURRENT_BINARY_DIR}/sdbus_qcom_code.h
+            INCLUDES ${CMAKE_CURRENT_BINARY_DIR})

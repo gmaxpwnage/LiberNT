@@ -151,6 +151,10 @@ typedef struct _FDO_EXTENSION {
     USHORT SpecVersion;
     UCHAR CurrentBusWidth;
     BOOLEAN HostHighSpeed;
+    /* HS400 did not work once: not tried again until the next start */
+    BOOLEAN Hs400Failed;
+    /* In HS400 the host receives nothing, not even an answer, before the clock runs at full speed */
+    BOOLEAN Hs400NeedsFullClock;
     BOOLEAN EmmcPartitionConfigValid;
     UCHAR EmmcPartitionConfig;
 
@@ -171,6 +175,8 @@ typedef struct _FDO_EXTENSION {
     BOOLEAN Adma2Use64;
     BOOLEAN PciDevice;
     BOOLEAN Adma2ViaAdapter;
+    /* Set by the hardware support: the host reaches all memory with 64-bit descriptors */
+    BOOLEAN Adma2Allow64;
     BOOLEAN Adma2NoZeroLengthDescriptor;
     BOOLEAN Adma2TableFromAdapter;
 
@@ -459,6 +465,10 @@ SdBusSetTransferClock(
     _In_ PFDO_EXTENSION FdoExtension,
     _In_ PPDO_EXTENSION PdoExtension,
     _In_ BOOLEAN AfterHs200);
+
+NTSTATUS
+SdBusReadTuningBlock(
+    _In_ PFDO_EXTENSION FdoExtension);
 
 VOID
 SdBusHardwareSetPllClock(
@@ -1119,6 +1129,51 @@ SdBusWriteReg8(
     _In_ UCHAR Value)
 {
     SDHCI_WRITE8(FdoExtension->RegisterBase, Register, Value);
+}
+
+static __inline VOID
+SdBusAdma2WriteDescriptor(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _Out_ PVOID Table,
+    _In_ ULONG Index,
+    _In_ USHORT Attributes,
+    _In_ ULONG Length,
+    _In_ ULONGLONG Address)
+{
+    ASSERT(Length != 0 && Length <= SDHCI_ADMA2_MAX_LENGTH);
+    ASSERT(FdoExtension->Adma2Use64 || Address <= MAXULONG);
+
+    /* The longest length is written as 0 */
+    if (FdoExtension->Adma2Use64)
+    {
+        PSDHCI_ADMA2_DESCRIPTOR_64 Descriptor = (PSDHCI_ADMA2_DESCRIPTOR_64)Table + Index;
+
+        Descriptor->Attributes = Attributes;
+        Descriptor->Length = (USHORT)Length;
+        Descriptor->AddressLow = (ULONG)Address;
+        Descriptor->AddressHigh = (ULONG)(Address >> 32);
+    }
+    else
+    {
+        PSDHCI_ADMA2_DESCRIPTOR_32 Descriptor = (PSDHCI_ADMA2_DESCRIPTOR_32)Table + Index;
+
+        Descriptor->Attributes = Attributes;
+        Descriptor->Length = (USHORT)Length;
+        Descriptor->Address = (ULONG)Address;
+    }
+}
+
+static __inline VOID
+SdBusAdma2SelectTable(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PHYSICAL_ADDRESS Table)
+{
+    UCHAR HostControl = SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL) & ~SDHCI_HC_DMA_SELECT_MASK;
+
+    HostControl |= FdoExtension->Adma2Use64 ? SDHCI_HC_DMA_SELECT_ADMA2_64 : SDHCI_HC_DMA_SELECT_ADMA2;
+    SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostControl);
+    SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_LOW, Table.LowPart);
+    SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH, FdoExtension->Adma2Use64 ? (ULONG)Table.HighPart : 0);
 }
 
 NTSTATUS

@@ -257,6 +257,9 @@ VOID SdBusHardwareSetPllClock(PFDO_EXTENSION FdoExtension, ULONG TargetClockKhz)
 VOID SdBusHardwareSelectPins(PFDO_EXTENSION FdoExtension, BOOLEAN MmcTiming) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(MmcTiming); }
 VOID SdBusHardwareInitializeController(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
 VOID SdBusHardwareAnswerPowerRequests(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
+VOID SdBusHardwarePrepareClock(PFDO_EXTENSION FdoExtension, ULONG TargetClockKhz) { UNREFERENCED_PARAMETER(FdoExtension); UNREFERENCED_PARAMETER(TargetClockKhz); }
+VOID SdBusHardwareRestoreTiming(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
+NTSTATUS SdBusHardwareTune(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); return STATUS_NOT_SUPPORTED; }
 VOID SdBusRefreshCardInterrupt(PFDO_EXTENSION FdoExtension) { UNREFERENCED_PARAMETER(FdoExtension); }
 VOID NTAPI IoInvalidateDeviceRelations(PDEVICE_OBJECT DeviceObject, DEVICE_RELATION_TYPE Type) { UNREFERENCED_PARAMETER(DeviceObject); UNREFERENCED_PARAMETER(Type); }
 
@@ -1231,8 +1234,9 @@ static struct
 NTSTATUS SdBusHardwareSetHs400EnhancedStrobe(PFDO_EXTENSION FdoExtension, BOOLEAN Enable)
 {
     UNREFERENCED_PARAMETER(FdoExtension);
-    UNREFERENCED_PARAMETER(Enable);
-    Card.Unsafe++;
+    /* Switching it off only asks whether the host has it */
+    if (Enable)
+        Card.Unsafe++;
     return STATUS_NOT_SUPPORTED;
 }
 

@@ -189,7 +189,7 @@ SdBusReleaseDmaAdapter(
     if (FdoExtension->Adma2TableFromAdapter)
     {
         ASSERT(FdoExtension->DmaAdapter != NULL);
-        ASSERT(FdoExtension->Adma2Table != NULL && !FdoExtension->Adma2Use64);
+        ASSERT(FdoExtension->Adma2Table != NULL);
         FdoExtension->DmaAdapter->DmaOperations->FreeCommonBuffer(FdoExtension->DmaAdapter,
                                                                   FdoExtension->Adma2MaxDescriptors *
                                                                       SdBusAdma2DescriptorSize(FdoExtension),
@@ -257,9 +257,8 @@ SdBusReleaseControllerResources(
 /**
  * @brief Initialize DMA adapter used for MDL -> bus-address mapping.
  *
- * The current ADMA implementation uses 32-bit descriptors. Configure the DMA
- * adapter for 32-bit addresses so HAL map-register translation keeps transfer
- * segments below 4 GB when needed.
+ * With 32-bit ADMA2 descriptors, the adapter is configured for 32-bit addresses
+ * so HAL map-register translation keeps transfer segments below 4 GB.
  *
  * @param[in] FdoExtension  Pointer to the host controller FDO extension.
  *
@@ -292,15 +291,15 @@ SdBusInitializeDmaAdapter(
     DeviceDescription.Master = TRUE;
     DeviceDescription.ScatterGather = TRUE;
     /*
-     * Our ADMA descriptor format is currently 32-bit only. Request 32-bit
-     * DMA addresses from HAL so map-register translation/bounce keeps SG
-     * elements below 4GB even on controllers that advertise 64-bit DMA.
+     * With 32-bit descriptors, request 32-bit DMA addresses from HAL so
+     * map-register translation/bounce keeps SG elements below 4GB even on
+     * controllers that advertise 64-bit DMA.
      */
-    DeviceDescription.Dma32BitAddresses = TRUE;
-    DeviceDescription.Dma64BitAddresses = FALSE;
+    DeviceDescription.Dma32BitAddresses = !FdoExtension->Adma2Use64;
+    DeviceDescription.Dma64BitAddresses = FdoExtension->Adma2Use64;
     DeviceDescription.InterfaceType = InterfaceType;
     DeviceDescription.BusNumber = FdoExtension->BusNumber;
-    DeviceDescription.DmaWidth = Width32Bits;
+    DeviceDescription.DmaWidth = FdoExtension->Adma2Use64 ? Width64Bits : Width32Bits;
     DeviceDescription.DmaSpeed = Compatible;
     DeviceDescription.MaximumLength = MAXULONG;
 
@@ -313,8 +312,9 @@ SdBusInitializeDmaAdapter(
         return STATUS_INSUFFICIENT_RESOURCES;
     }
 
-    DPRINT1("SDHCI: DMA adapter initialized (requested 32-bit addresses, "
+    DPRINT1("SDHCI: DMA adapter initialized (requested %u-bit addresses, "
             "controller 64-bit capability: %s, map registers: %lu)\n",
+            FdoExtension->Adma2Use64 ? 64 : 32,
             ControllerSupports64BitDma ? "yes" : "no",
             FdoExtension->DmaMapRegisters);
 
@@ -509,7 +509,7 @@ SdBusInitializeController(
     Caps = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES);
     Caps2 = SdBusReadReg32(FdoExtension, SDHCI_CAPABILITIES2);
     SdBusHardwareGetSlotCapabilities(FdoExtension, &Caps, &Caps2);
-    FdoExtension->Adma2Use64 = (FdoExtension->PciDevice &&
+    FdoExtension->Adma2Use64 = ((FdoExtension->PciDevice || FdoExtension->Adma2Allow64) &&
                                 FdoExtension->SpecVersion >= SDHCI_SPEC_300 &&
                                 (Caps & SDHCI_CAP_ADMA2_SUPPORT) &&
                                 (Caps & SDHCI_CAP_64BIT_SYSTEM_BUS));
@@ -633,7 +633,6 @@ SdBusInitializeController(
     {
         PHYSICAL_ADDRESS Logical;
 
-        ASSERT(!FdoExtension->Adma2Use64);
         ASSERT(!FdoExtension->Adma2TableFromAdapter && FdoExtension->Adma2Table == NULL);
         FdoExtension->Adma2MaxDescriptors = 512;
         FdoExtension->Adma2Table = (PSDHCI_ADMA2_DESCRIPTOR_32)
@@ -644,14 +643,15 @@ SdBusInitializeController(
                 FALSE);
         if (FdoExtension->Adma2Table != NULL)
         {
-            ASSERT(Logical.HighPart == 0);
+            ASSERT(FdoExtension->Adma2Use64 || Logical.HighPart == 0);
             ASSERT((Logical.LowPart & 3) == 0);
             FdoExtension->Adma2TablePhysical = Logical;
             FdoExtension->Adma2TableFromAdapter = TRUE;
             FdoExtension->UseAdma2 = TRUE;
             FdoExtension->UseDmaMappingForAdma2 = TRUE;
 
-            DPRINT1("SDHCI: 32-bit ADMA2 table at VA=%p PA=0x%I64x (%lu descriptors), mapped through the DMA adapter\n",
+            DPRINT1("SDHCI: %u-bit ADMA2 table at VA=%p PA=0x%I64x (%lu descriptors), mapped through the DMA adapter\n",
+                    FdoExtension->Adma2Use64 ? 64 : 32,
                     FdoExtension->Adma2Table,
                     FdoExtension->Adma2TablePhysical.QuadPart,
                     FdoExtension->Adma2MaxDescriptors);

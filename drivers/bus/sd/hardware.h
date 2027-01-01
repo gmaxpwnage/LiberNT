@@ -29,6 +29,13 @@ typedef struct _SDBUS_HARDWARE_OPS
                                        _In_ BOOLEAN Enable);
     /* For a host that waits for an answer when a reset or the power control register changes the bus power */
     VOID (*AnswerPowerRequests)(_In_ PFDO_EXTENSION FdoExtension);
+    /* Gets the source of the card clock ready for a speed. The card clock is off during the call */
+    VOID (*PrepareClock)(_In_ PFDO_EXTENSION FdoExtension,
+                         _In_ ULONG TargetClockKhz);
+    /* For a host without the standard tuning: finds the sampling point for HS200 with SdBusReadTuningBlock */
+    NTSTATUS (*Tune)(_In_ PFDO_EXTENSION FdoExtension);
+    /* After a transfer with a damaged command or damaged data, with the card ready for the next command */
+    VOID (*RestoreTiming)(_In_ PFDO_EXTENSION FdoExtension);
 } SDBUS_HARDWARE_OPS, *PSDBUS_HARDWARE_OPS;
 
 typedef struct _SDBUS_HARDWARE_EXTENSION
@@ -87,6 +94,20 @@ NTSTATUS
 SdBusHardwareSetHs400EnhancedStrobe(
     _In_ PFDO_EXTENSION FdoExtension,
     _In_ BOOLEAN Enable);
+
+VOID
+SdBusHardwarePrepareClock(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ ULONG TargetClockKhz);
+
+/* STATUS_NOT_SUPPORTED means that the host has the standard tuning */
+NTSTATUS
+SdBusHardwareTune(
+    _In_ PFDO_EXTENSION FdoExtension);
+
+VOID
+SdBusHardwareRestoreTiming(
+    _In_ PFDO_EXTENSION FdoExtension);
 
 NTSTATUS
 SdBusHardwareAttach(

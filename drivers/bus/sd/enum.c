@@ -513,22 +513,18 @@ SdBusPrepareSmallDmaRead(
     _In_ PFDO_EXTENSION FdoExtension,
     _In_ ULONG Length)
 {
-    PSDHCI_ADMA2_DESCRIPTOR_32 Descriptor = FdoExtension->Adma2Table;
-    UCHAR HostControl;
-
-    ASSERT(FdoExtension->Adma2TableFromAdapter && !FdoExtension->Adma2Use64);
-    ASSERT(FdoExtension->Adma2MaxDescriptors * sizeof(*Descriptor) >= PAGE_SIZE);
+    ASSERT(FdoExtension->Adma2TableFromAdapter);
+    ASSERT(FdoExtension->Adma2MaxDescriptors * SdBusAdma2DescriptorSize(FdoExtension) >= PAGE_SIZE);
     ASSERT(Length != 0 && Length <= SD_DEFAULT_BLOCK_SIZE);
 
-    Descriptor->Attributes = SDHCI_ADMA2_VALID | SDHCI_ADMA2_END | SDHCI_ADMA2_ACT_TRAN;
-    Descriptor->Length = (USHORT)Length;
-    Descriptor->Address = FdoExtension->Adma2TablePhysical.LowPart + SDBUS_SMALL_READ_OFFSET;
+    SdBusAdma2WriteDescriptor(FdoExtension,
+                              FdoExtension->Adma2Table,
+                              0,
+                              SDHCI_ADMA2_VALID | SDHCI_ADMA2_END | SDHCI_ADMA2_ACT_TRAN,
+                              Length,
+                              FdoExtension->Adma2TablePhysical.QuadPart + SDBUS_SMALL_READ_OFFSET);
     KeMemoryBarrier();
-
-    HostControl = SdBusReadReg8(FdoExtension, SDHCI_HOST_CONTROL) & ~SDHCI_HC_DMA_SELECT_MASK;
-    SdBusWriteReg8(FdoExtension, SDHCI_HOST_CONTROL, HostControl | SDHCI_HC_DMA_SELECT_ADMA2);
-    SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_LOW, FdoExtension->Adma2TablePhysical.LowPart);
-    SdBusWriteReg32(FdoExtension, SDHCI_ADMA_ADDRESS_HIGH, 0);
+    SdBusAdma2SelectTable(FdoExtension, FdoExtension->Adma2TablePhysical);
 }
 
 static NTSTATUS
@@ -1010,6 +1006,7 @@ SdBusEnableSdUhs(
 
 #define SDBUS_EMMC_HS200_KHZ 200000
 #define SDBUS_EMMC_TUNING_MS 150
+#define SDBUS_EMMC_HS400_READY_MS 500
 #define SDBUS_EMMC_TUNING_BLOCKS 40
 
 static NTSTATUS
@@ -1087,6 +1084,46 @@ SdBusSendTuningBlock(
     if (Bits & (SDHCI_INT_ERROR | SDHCI_INT_ERROR_MASK))
         return SdBusInterruptErrorToStatus(Bits);
     return Status;
+}
+
+/* Reads the tuning block of an eMMC on 8 data lines. A failure leaves the command and data lines ready for the next command. */
+NTSTATUS
+SdBusReadTuningBlock(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    /* JESD84-B51, 6.6.5.1 */
+    static const UCHAR Pattern[128] =
+    {
+        0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc, 0xcc,
+        0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff, 0xff, 0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee, 0xff,
+        0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd, 0xdd, 0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff, 0xbb,
+        0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff, 0xff, 0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee, 0xff,
+        0xff, 0xff, 0xff, 0x00, 0xff, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0xcc, 0xcc, 0xcc, 0x33, 0xcc,
+        0xcc, 0xcc, 0x33, 0x33, 0xcc, 0xcc, 0xcc, 0xff, 0xff, 0xff, 0xee, 0xff, 0xff, 0xff, 0xee, 0xee,
+        0xff, 0xff, 0xff, 0xdd, 0xff, 0xff, 0xff, 0xdd, 0xdd, 0xff, 0xff, 0xff, 0xbb, 0xff, 0xff, 0xff,
+        0xbb, 0xbb, 0xff, 0xff, 0xff, 0x77, 0xff, 0xff, 0xff, 0x77, 0x77, 0xff, 0x77, 0xbb, 0xdd, 0xee
+    };
+    ULONG Block[sizeof(Pattern) / sizeof(ULONG)];
+    NTSTATUS Status;
+
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ASSERT(FdoExtension->CurrentBusWidth == 8);
+
+    RtlZeroMemory(Block, sizeof(Block));
+    Status = SdBusSendDataReadCommand(FdoExtension,
+                                      SDCMD_SEND_TUNING_BLOCK_MMC,
+                                      0,
+                                      SDHCI_CMD_RESP_48 | SDHCI_CMD_CRC_CHECK | SDHCI_CMD_INDEX_CHECK,
+                                      Block,
+                                      sizeof(Block),
+                                      NULL);
+    if (!NT_SUCCESS(Status))
+    {
+        /* Takes 1 ms or longer, in which the card ends its block */
+        (void)SdBusResetHost(FdoExtension, SDHCI_RESET_CMD | SDHCI_RESET_DATA);
+        return Status;
+    }
+    return RtlEqualMemory(Block, Pattern, sizeof(Pattern)) ? STATUS_SUCCESS : STATUS_DEVICE_DATA_ERROR;
 }
 
 static NTSTATUS
@@ -1242,6 +1279,7 @@ SdBusEnableEmmcHs200(
     SdBusWriteReg16(FdoExtension, SDHCI_HOST_CONTROL2, HostCtrl2 | SDHCI_HC2_V18_SIGNAL_ENABLE);
     Settle.QuadPart = -50000;
     KeDelayExecutionThread(KernelMode, FALSE, &Settle);
+    SdBusHardwareAnswerPowerRequests(FdoExtension);
     if (!(SdBusReadReg16(FdoExtension, SDHCI_HOST_CONTROL2) & SDHCI_HC2_V18_SIGNAL_ENABLE))
     {
         DPRINT1("SdBusEnableEmmcHs200: the host keeps 3.3 V signalling\n");
@@ -1261,6 +1299,17 @@ SdBusEnableEmmcHs200(
     Status = SdBusProgramClock(FdoExtension, SDBUS_EMMC_HS200_KHZ);
     if (!NT_SUCCESS(Status))
         return SdBusLeaveEmmcHs200(FdoExtension, PdoExtension, Rca);
+
+    Status = SdBusHardwareTune(FdoExtension);
+    if (Status != STATUS_NOT_SUPPORTED)
+    {
+        if (NT_SUCCESS(Status))
+            Status = SdBusCheckEmmcTiming(FdoExtension, Rca, NULL);
+        if (NT_SUCCESS(Status))
+            return Status;
+        DPRINT1("SdBusEnableEmmcHs200: no HS200 after the host's own tuning (0x%08lx)\n", Status);
+        return SdBusLeaveEmmcHs200(FdoExtension, PdoExtension, Rca);
+    }
 
     for (Attempt = 0; Attempt < 2; Attempt++)
     {
@@ -1506,7 +1555,8 @@ SdBusEnableEmmcHs400EnhancedStrobe(
     {
         Status = SdBusHardwareSetHs400EnhancedStrobe(FdoExtension, TRUE);
     }
-    if (NT_SUCCESS(Status))
+    /* Otherwise SdBusSetEmmcHs400Clock asks the card */
+    if (NT_SUCCESS(Status) && !FdoExtension->Hs400NeedsFullClock)
     {
         Status = SdBusEmmcWaitReadyByRca(FdoExtension, Rca, SD_DATA_TIMEOUT_MS);
     }
@@ -1515,11 +1565,34 @@ SdBusEnableEmmcHs400EnhancedStrobe(
         DPRINT1("SdBusEnableEmmcHs400EnhancedStrobe: HS400 switch failed (0x%08lx), keeping High Speed\n",
                 Status);
         SdBusLeaveEmmcHs400(FdoExtension, Rca);
+        FdoExtension->Hs400Failed = TRUE;
         return;
     }
 
     PdoExtension->ExtCsd[EMMC_EXT_CSD_HS_TIMING] = EMMC_TIMING_HS400;
     DPRINT1("SdBusEnumerateCard: eMMC HS400 enhanced strobe enabled\n");
+}
+
+/* HS400 with enhanced strobe needs no tuning and comes before HS200 */
+static BOOLEAN
+SdBusCanUseHs400(
+    _In_ PFDO_EXTENSION FdoExtension,
+    _In_ PPDO_EXTENSION PdoExtension)
+{
+    return !FdoExtension->Hs400Failed &&
+           FdoExtension->CurrentBusWidth == 8 &&
+           (PdoExtension->ExtCsd[EMMC_EXT_CSD_DEVICE_TYPE] & EMMC_DEVICE_TYPE_HS400_18) &&
+           PdoExtension->ExtCsd[EMMC_EXT_CSD_STROBE_SUPPORT] == 1 &&
+           NT_SUCCESS(SdBusHardwareSetHs400EnhancedStrobe(FdoExtension, FALSE));
+}
+
+static BOOLEAN
+SdBusHostSupportsHs200(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    return FdoExtension->HostType == SdBusHostSdhci &&
+           (FdoExtension->HostCapabilities2 & SDHCI_CAP2_SDR104_SUPPORT) &&
+           (FdoExtension->HostCapabilities & SDHCI_CAP_VOLTAGE_180);
 }
 
 static BOOLEAN
@@ -2342,10 +2415,9 @@ SdBusIdentifyCard(
 
             BOOLEAN Hs200 = FALSE;
 
-            if (!RecoverMmc && FdoExtension->CurrentBusWidth != 1 && FdoExtension->HostType == SdBusHostSdhci &&
+            if (!RecoverMmc && FdoExtension->CurrentBusWidth != 1 && SdBusHostSupportsHs200(FdoExtension) &&
                 (DeviceType & EMMC_DEVICE_TYPE_HS200_18) &&
-                (FdoExtension->HostCapabilities2 & SDHCI_CAP2_SDR104_SUPPORT) &&
-                (FdoExtension->HostCapabilities & SDHCI_CAP_VOLTAGE_180))
+                !SdBusCanUseHs400(FdoExtension, PdoExtension))
             {
                 *TriedHs200 = TRUE;
                 Status = SdBusEnableEmmcHs200(FdoExtension, PdoExtension, Rca);
@@ -2409,9 +2481,7 @@ SdBusIdentifyCard(
                         EMMC_TIMING_HIGH_SPEED;
                     DPRINT1("SdBusEnumerateCard: eMMC high-speed mode enabled\n");
 
-                    if (!Fallback && FdoExtension->CurrentBusWidth == 8 &&
-                        (DeviceType & EMMC_DEVICE_TYPE_HS400_18) &&
-                        PdoExtension->ExtCsd[EMMC_EXT_CSD_STROBE_SUPPORT] == 1)
+                    if (!Fallback && SdBusCanUseHs400(FdoExtension, PdoExtension))
                     {
                         SdBusEnableEmmcHs400EnhancedStrobe(FdoExtension, PdoExtension, Rca);
                     }
@@ -2574,6 +2644,7 @@ SdBusProgramClock(
     {
         return STATUS_SUCCESS;
     }
+    SdBusHardwarePrepareClock(FdoExtension, TargetClockKhz);
 
     /* Compute divisor */
     if (FdoExtension->MaxClockFrequency > 0)
@@ -2774,6 +2845,11 @@ SdBusSetEmmcHs400Clock(
     {
         Status = SdBusHardwareSetHs400EnhancedStrobe(FdoExtension, TRUE);
     }
+    if (NT_SUCCESS(Status) && FdoExtension->Hs400NeedsFullClock)
+    {
+        /* The first status since the switch to HS400, which also tells whether the card took it */
+        Status = SdBusEmmcWaitReadyByRca(FdoExtension, PdoExtension->RelativeAddress, SDBUS_EMMC_HS400_READY_MS);
+    }
     if (NT_SUCCESS(Status))
     {
         Status = SdBusVerifyCardResponds(FdoExtension, PdoExtension);
@@ -2798,6 +2874,7 @@ SdBusSetEmmcHs400Clock(
             Status);
     (VOID)SdBusProgramClock(FdoExtension, MMC_HIGH_SPEED_KHZ);
     SdBusLeaveEmmcHs400(FdoExtension, PdoExtension->RelativeAddress);
+    FdoExtension->Hs400Failed = TRUE;
     PdoExtension->ExtCsd[EMMC_EXT_CSD_HS_TIMING] = EMMC_TIMING_HIGH_SPEED;
     return Status;
 }
@@ -2986,17 +3063,37 @@ SdBusVerifyEmmcLegacyClock(
     return SdBusCheckEmmcTiming(FdoExtension, PdoExtension->RelativeAddress, NULL);
 }
 
+/* Back to the state after the reset of the host, where a card can be identified */
+static NTSTATUS
+SdBusPrepareIdentification(
+    _In_ PFDO_EXTENSION FdoExtension)
+{
+    NTSTATUS Status;
+
+    ASSERT(FdoExtension->HostType == SdBusHostSdhci);
+
+    FdoExtension->EmmcPartitionConfigValid = FALSE;
+    Status = SdBusProgramClock(FdoExtension, SD_INIT_CLOCK_KHZ);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    SdBusSetEmmcHostTiming(FdoExtension, EMMC_TIMING_LEGACY);
+    SdBusSetEmmcHostBusWidth(FdoExtension, EMMC_BUS_WIDTH_1);
+    return SdBusResetHost(FdoExtension, SDHCI_RESET_CMD | SDHCI_RESET_DATA);
+}
+
 NTSTATUS
 SdBusEnumerateCard(
     _In_ PFDO_EXTENSION FdoExtension,
     _Out_ PPDO_EXTENSION PdoExtension,
     _In_ BOOLEAN ForceNoUhs)
 {
+    BOOLEAN Hs400Failed = FdoExtension->Hs400Failed;
     NTSTATUS Status;
     BOOLEAN TriedHs200;
 
     ASSERT(KeGetCurrentIrql() == PASSIVE_LEVEL);
 
+Identify:
     Status = SdBusIdentifyCard(FdoExtension, PdoExtension, ForceNoUhs, FALSE, &TriedHs200);
     if (NT_SUCCESS(Status) && (PdoExtension->CardType == SdCardTypeEmmc || PdoExtension->CardType == SdCardTypeMmc))
     {
@@ -3006,6 +3103,15 @@ SdBusEnumerateCard(
             Status = SdBusVerifyEmmcLegacyClock(FdoExtension, PdoExtension);
         else
             Status = SdBusSetTransferClock(FdoExtension, PdoExtension, TriedHs200);
+        if (FdoExtension->Hs400Failed && !Hs400Failed && SdBusHostSupportsHs200(FdoExtension))
+        {
+            /* The next best mode is HS200, which starts from legacy timing */
+            Hs400Failed = TRUE;
+            Status = SdBusPrepareIdentification(FdoExtension);
+            if (!NT_SUCCESS(Status))
+                return Status;
+            goto Identify;
+        }
         if (NT_SUCCESS(Status))
             return Status;
         DPRINT1("SdBusEnumerateCard: MMC timing verification failed (0x%08lx)\n", Status);
@@ -3015,15 +3121,8 @@ SdBusEnumerateCard(
     else if (NT_SUCCESS(Status) || !TriedHs200)
         return Status;
 
-    ASSERT(FdoExtension->HostType == SdBusHostSdhci);
     DPRINT1("SdBusEnumerateCard: uncertain eMMC timing (0x%08lx), identifying again at legacy timing\n", Status);
-    FdoExtension->EmmcPartitionConfigValid = FALSE;
-    Status = SdBusProgramClock(FdoExtension, SD_INIT_CLOCK_KHZ);
-    if (!NT_SUCCESS(Status))
-        return Status;
-    SdBusSetEmmcHostTiming(FdoExtension, EMMC_TIMING_LEGACY);
-    SdBusSetEmmcHostBusWidth(FdoExtension, EMMC_BUS_WIDTH_1);
-    Status = SdBusResetHost(FdoExtension, SDHCI_RESET_CMD | SDHCI_RESET_DATA);
+    Status = SdBusPrepareIdentification(FdoExtension);
     if (!NT_SUCCESS(Status))
         return Status;
 

@@ -30,6 +30,9 @@ typedef struct _SD_DUMP_CONTEXT
     BOOLEAN Masked;
     ULONG SavedStatusEnable;
     ULONG SavedSignalEnable;
+    /* For a host without a data port: one ADMA2 descriptor, then from the next page on room for the largest transfer */
+    PVOID Dma;
+    PHYSICAL_ADDRESS DmaLogical;
     UCHAR Block[PAGE_SIZE];
 } SD_DUMP_CONTEXT, *PSD_DUMP_CONTEXT;
 
@@ -189,25 +192,50 @@ SdDumpPrepare(
 }
 
 static BOOLEAN
-SdDumpCopyBlock(
-    _In_ PSD_DUMP_CONTEXT Dump,
-    _In_ PHYSICAL_ADDRESS Source)
+SdDumpCopy(
+    _Out_writes_bytes_(Length) PUCHAR Target,
+    _In_ PHYSICAL_ADDRESS Source,
+    _In_ ULONG Length)
 {
     ULONG Copied = 0;
 
     /* The source can be any RAM, also above what a 32-bit DMA engine reaches: the CPU moves it. */
-    while (Copied < Dump->BytesPerSector)
+    while (Copied < Length)
     {
         ULONG Offset = BYTE_OFFSET(Source.QuadPart);
-        ULONG Chunk = min(Dump->BytesPerSector - Copied, PAGE_SIZE - Offset);
+        ULONG Chunk = min(Length - Copied, PAGE_SIZE - Offset);
         PVOID Virtual = MmGetVirtualForPhysical(Source);
 
         if (Virtual == NULL)
             return FALSE;
-        RtlCopyMemory(&Dump->Block[Copied], Virtual, Chunk);
+        RtlCopyMemory(&Target[Copied], Virtual, Chunk);
         Copied += Chunk;
         Source.QuadPart += Chunk;
     }
+    return TRUE;
+}
+
+static BOOLEAN
+SdDumpPrepareDma(
+    _In_ PSD_DUMP_CONTEXT Dump,
+    _In_ PHYSICAL_ADDRESS Source,
+    _In_ ULONG Length)
+{
+    PFDO_EXTENSION Fdo = Dump->Fdo;
+
+    ASSERT(Length != 0 && Length <= SD_DUMP_MAX_TRANSFER);
+    ASSERT(!Fdo->Adma2NoZeroLengthDescriptor);
+
+    if (!SdDumpCopy((PUCHAR)Dump->Dma + PAGE_SIZE, Source, Length))
+        return FALSE;
+    SdBusAdma2WriteDescriptor(Fdo,
+                              Dump->Dma,
+                              0,
+                              SDHCI_ADMA2_VALID | SDHCI_ADMA2_END | SDHCI_ADMA2_ACT_TRAN,
+                              Length,
+                              Dump->DmaLogical.QuadPart + PAGE_SIZE);
+    KeMemoryBarrier();
+    SdBusAdma2SelectTable(Fdo, Dump->DmaLogical);
     return TRUE;
 }
 
@@ -237,6 +265,13 @@ SdDumpWriteBlocks(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    if (Dump->Dma != NULL)
+    {
+        if (!SdDumpPrepareDma(Dump, Source, BlockCount * Dump->BytesPerSector))
+            return STATUS_INVALID_ADDRESS;
+        Mode |= SDHCI_TRNS_DMA_ENABLE;
+    }
+
     SdBusWriteReg32(Fdo, SDHCI_INT_STATUS, SDHCI_INT_ALL_MASK);
     SdBusWriteReg32(Fdo, SDHCI_BLOCK_SIZE, (BlockCount << 16) | Dump->BytesPerSector);
     SdBusWriteReg32(Fdo, SDHCI_ARGUMENT, Argument);
@@ -254,12 +289,12 @@ SdDumpWriteBlocks(
         return STATUS_IO_DEVICE_ERROR;
     }
 
-    for (Block = 0; Block < BlockCount; Block++)
+    for (Block = 0; Block < BlockCount && Dump->Dma == NULL; Block++)
     {
         PULONG Data = (PULONG)Dump->Block;
         ULONG Word;
 
-        if (!SdDumpCopyBlock(Dump, Source))
+        if (!SdDumpCopy(Dump->Block, Source, Dump->BytesPerSector))
             return STATUS_INVALID_ADDRESS;
         Source.QuadPart += Dump->BytesPerSector;
 
@@ -342,8 +377,7 @@ SdBusGetDumpInterface(
     /* TODO: crash-time path for the BCM2835 SDHost and DesignWare hosts */
     if (Fdo->HostType != SdBusHostSdhci)
         return STATUS_NOT_SUPPORTED;
-    /* TODO: the crash-time path writes through the data port only */
-    if (Fdo->NoDataPort)
+    if (Fdo->NoDataPort && !Fdo->Adma2TableFromAdapter)
         return STATUS_NOT_SUPPORTED;
 
     if ((Pdo->CardType == SdCardTypeSdio) || (Pdo->TotalSectors == 0))
@@ -365,6 +399,19 @@ SdBusGetDumpInterface(
         Dump->BytesPerSector = BytesPerSector;
         Dump->TotalSectors = Pdo->TotalSectors;
         Dump->HighCapacity = Pdo->HighCapacity;
+        if (Fdo->NoDataPort)
+        {
+            Dump->Dma = Fdo->DmaAdapter->DmaOperations->AllocateCommonBuffer(Fdo->DmaAdapter,
+                                                                            PAGE_SIZE + SD_DUMP_MAX_TRANSFER,
+                                                                            &Dump->DmaLogical,
+                                                                            FALSE);
+            if (Dump->Dma == NULL)
+            {
+                ExFreePoolWithTag(Dump, SD_DUMP_CONTEXT_TAG);
+                return STATUS_INSUFFICIENT_RESOURCES;
+            }
+            ASSERT(Fdo->Adma2Use64 || Dump->DmaLogical.HighPart == 0);
+        }
         Pdo->DumpContext = Dump;
     }
 
