@@ -744,6 +744,11 @@ QcomDwc3DispatchOther(_In_ PDEVICE_OBJECT DeviceObject, _Inout_ PIRP Irp)
 
     if (Extension->Type == QCOM_DWC3_PDO)
     {
+        UCHAR MajorFunction = IoGetCurrentIrpStackLocation(Irp)->MajorFunction;
+
+        /* Nothing below answers a control request, and its sender takes the status it came with for success */
+        if (MajorFunction == IRP_MJ_DEVICE_CONTROL || MajorFunction == IRP_MJ_INTERNAL_DEVICE_CONTROL)
+            Irp->IoStatus.Status = STATUS_INVALID_DEVICE_REQUEST;
         Status = Irp->IoStatus.Status;
         IoCompleteRequest(Irp, IO_NO_INCREMENT);
         return Status;
