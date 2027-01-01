@@ -158,7 +158,8 @@ QcmCellWait(
 {
     if (Device->Stopping)
         return STATUS_DEVICE_NOT_READY;
-    /* The request is marked as pending in every case */
+    /* The queue only marks the requests that it keeps. Without the mark the program never learns of one that is completed here. */
+    IoMarkIrpPending(Irp);
     if (!NT_SUCCESS(IoCsqInsertIrpEx(&Device->WaitQueue, Irp, NULL, NULL)))
     {
         Irp->IoStatus.Status = STATUS_SUCCESS;

@@ -13,26 +13,37 @@ static QCM_DEVICE *Device;
 static FILE_OBJECT Files[2];
 static ULONG Completed;
 
+/* A program is only told about the end of its request if the request was marked before it ended */
+static BOOLEAN IsMarked(PIRP Irp)
+{
+    return (IoGetCurrentIrpStackLocation(Irp)->Control & SL_PENDING_RETURNED) != 0;
+}
+
 /* What the function left on its stack does not matter to a request that waits */
 static NTSTATUS Wait(PIRP Irp, PULONG Buffer, ULONG File)
 {
     PIO_STACK_LOCATION Stack;
+    NTSTATUS Status;
 
     Irp->StackCount = Irp->CurrentLocation = 1;
     Stack = Irp->Tail.Overlay.CurrentStackLocation = (PIO_STACK_LOCATION)(Irp + 1);
     Stack->MajorFunction = IRP_MJ_DEVICE_CONTROL;
+    Stack->Control = 0;
     Stack->FileObject = &Files[File];
     Stack->Parameters.DeviceIoControl.IoControlCode = IOCTL_CELLRADIO_WAIT;
     Stack->Parameters.DeviceIoControl.InputBufferLength = Stack->Parameters.DeviceIoControl.OutputBufferLength = sizeof(ULONG);
     Irp->AssociatedIrp.SystemBuffer = Buffer;
     Irp->IoStatus.Status = STATUS_PENDING;
-    return QcmCellControl(Device, Irp);
+    Status = QcmCellControl(Device, Irp);
+    HOST_CHECK(IsMarked(Irp) == (Status == STATUS_PENDING));
+    return Status;
 }
 
 VOID FASTCALL IofCompleteRequest(PIRP Irp, CCHAR Boost)
 {
     (void)Boost;
     HOST_CHECK(Irp->IoStatus.Status != STATUS_PENDING);
+    HOST_CHECK(IsMarked(Irp));
     ++Completed;
 }
 
