@@ -21,6 +21,10 @@
  * The GPU accesses images in blocks, which can reach past the end of the memory: it may do so for Padding bytes */
 #define IOCTL_QCOM_ADRENO_BO_IMPORT CTL_CODE(FILE_DEVICE_VIDEO, 0x945, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
+/* Waits until the work that other clients submitted before on an imported buffer is done, so that the processor can use
+ * the memory. Without time it only asks */
+#define IOCTL_QCOM_ADRENO_BO_WAIT   CTL_CODE(FILE_DEVICE_VIDEO, 0x946, METHOD_BUFFERED, FILE_ANY_ACCESS)
+
 #define QCOM_ADRENO_MAX_COMMANDS    512
 #define QCOM_ADRENO_MAX_SHARED      32
 
@@ -102,3 +106,9 @@ typedef struct _QCOM_ADRENO_WAIT
     ULONG Fence;
     ULONG Milliseconds;
 } QCOM_ADRENO_WAIT, *PQCOM_ADRENO_WAIT;
+
+typedef struct _QCOM_ADRENO_BO_WAIT
+{
+    ULONG Handle;
+    ULONG Milliseconds;
+} QCOM_ADRENO_BO_WAIT, *PQCOM_ADRENO_BO_WAIT;

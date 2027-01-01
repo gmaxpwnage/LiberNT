@@ -16,6 +16,7 @@
 #define TICKS       1000000
 #define FIRST       0xffffff00
 #define EVERYTHING  ((1 << SURFACES) - 1)
+#define SURFACE(Index)  (0x90000 + (Index))
 
 typedef struct _WORK
 {
@@ -38,7 +39,7 @@ static ADR_ADAPTER Adapter;
 static ADR_QUEUE Queue[CLIENTS];
 /* Of the simulated engine: what it was given and has not finished, and the address space it uses */
 static WORK Ring[ADR_ENGINE_JOBS + 1];
-static ULONG RingCount, Switches, Flushes, Restarts;
+static ULONG RingCount, Switches, Flushes, Restarts, Questions;
 static LONG Allocations;
 static PADR_SPACE Bank;
 static LONGLONG Clock;
@@ -127,6 +128,14 @@ ULONG AdrRingRun(PADR_ADAPTER Owner, const QCOM_ADRENO_COMMAND *Command, ULONG C
     WORK *Work = &Ring[RingCount++];
     ULONG Mine, Index;
 
+    if (!Count)
+    {
+        Work->Client = (ULONG)(Adapter.ActiveQueue - Queue);
+        Work->Number = Given[Work->Client];
+        Work->Fence = ++Adapter.Submitted;
+        ++Questions;
+        return Work->Fence;
+    }
     Work->Client = Command[0].Reserved;
     Work->Number = Command[0].Dwords;
     Work->Fence = ++Adapter.Submitted;
@@ -177,7 +186,7 @@ static VOID Start(ULONG Fence)
     ExInitializeFastMutex(&Adapter.Lock);
     KeInitializeEvent(&Adapter.HangEvent, SynchronizationEvent, FALSE);
     Bank = &Adapter.GraphicsSpace;
-    RingCount = Switches = Flushes = Restarts = Uses = OldestUse = 0;
+    RingCount = Switches = Flushes = Restarts = Questions = Uses = OldestUse = 0;
     Restless = Stuck = Terminating = FALSE;
     for (Index = 0; Index < CLIENTS; ++Index)
         StartClient(Index, Fence);
@@ -236,7 +245,7 @@ static PADR_JOB MakeJob(ULONG Client, ULONG Number, ULONG Surfaces)
     for (Index = 0; Index < SURFACES; ++Index)
     {
         if (Surfaces & (1 << Index))
-            Job->Shared[Job->SharedCount++] = 0x90000 + Index;
+            Job->Shared[Job->SharedCount++] = SURFACE(Index);
     }
     if (Surfaces == EVERYTHING)
         Job->SharedCount = QCOM_ADRENO_MAX_SHARED + 1;
@@ -524,6 +533,45 @@ static VOID TestRestart(VOID)
     HOST_CHECK_MSG(Done[2] == 6 && Done[3] == 1 && Done[4] == 1, "work was lost with the restart");
 }
 
+/* The processor may use a surface when everybody's work on it is done, and asks without delay when it is free */
+static VOID TestProcessor(VOID)
+{
+    Start(0);
+    Clock = 0;
+    HOST_CHECK(AdrWaitShared(&Adapter, &Queue[0], SURFACE(0), 100, TRUE) == STATUS_SUCCESS);
+    Submit(1, 2);
+    Submit(0, 1);
+    HOST_CHECK_MSG(AdrWaitShared(&Adapter, &Queue[0], SURFACE(0), 100, TRUE) == STATUS_SUCCESS && !Clock && !Questions,
+                   "a free surface costs time");
+    HOST_CHECK_MSG(AdrWaitShared(&Adapter, &Queue[2], SURFACE(1), 0, TRUE) == STATUS_IO_TIMEOUT && !Clock && !Questions,
+                   "work under way is not seen");
+    HOST_CHECK_MSG(AdrWaitShared(&Adapter, &Queue[2], SURFACE(0), 0, TRUE) == STATUS_IO_TIMEOUT,
+                   "waiting work is not seen");
+    HOST_CHECK(AdrWaitShared(&Adapter, &Queue[2], SURFACE(2), 0, TRUE) == STATUS_SUCCESS);
+    HOST_CHECK(AdrWaitShared(&Adapter, &Queue[2], SURFACE(0), 1000, TRUE) == STATUS_SUCCESS);
+    HOST_CHECK_MSG(Done[0] == 1 && Questions == 1, "the surface was not free yet");
+    Drain();
+    HOST_CHECK(AdrWaitShared(&Adapter, &Queue[2], SURFACE(0), 0, TRUE) == STATUS_SUCCESS);
+
+    /* Work that names too many surfaces may use any of them */
+    Submit(1, EVERYTHING);
+    HOST_CHECK(AdrWaitShared(&Adapter, &Queue[2], SURFACE(5), 0, TRUE) == STATUS_IO_TIMEOUT);
+    Drain();
+
+    /* Work that came later is not waited for */
+    Submit(1, 1);
+    Stuck = TRUE;
+    Clock = 0;
+    HOST_CHECK(AdrWaitShared(&Adapter, &Queue[2], SURFACE(0), 50, TRUE) == STATUS_IO_TIMEOUT);
+    HOST_CHECK_MSG(Clock == TICKS * 50 / 1000, "a wait took too long");
+    Stuck = FALSE;
+    Submit(3, 1);
+    HOST_CHECK(AdrWait(&Adapter, &Queue[2], Queue[2].Submitted, 1000, TRUE) == STATUS_SUCCESS && !Done[3]);
+    Close(1);
+    Drain();
+    HOST_CHECK(Done[3] == 1);
+}
+
 int main(void)
 {
     ULONG Seed;
@@ -534,6 +582,7 @@ int main(void)
     TestShared();
     TestWaits();
     TestRestart();
+    TestProcessor();
     HOST_CHECK_MSG(!Allocations, "work was not freed");
     return HOST_CHECK_DONE();
 }

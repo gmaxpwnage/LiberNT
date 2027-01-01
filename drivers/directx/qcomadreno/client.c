@@ -553,6 +553,24 @@ AdrClientSubmit(
 }
 
 static
+NTSTATUS
+AdrClientWaitShared(
+    _Inout_ PADR_ADAPTER Adapter,
+    _Inout_ PADR_CLIENT Client,
+    _In_ const QCOM_ADRENO_BO_WAIT *Request)
+{
+    PFN_NUMBER Memory;
+    NTSTATUS Status;
+
+    Status = AdrNameShared(Client, &Request->Handle, 1, &Memory);
+    if (NT_SUCCESS(Status))
+        Status = AdrWait(Adapter, &Client->Queue, Client->Queue.Submitted - ADR_MAX_WAITING, MAXULONG, TRUE);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    return AdrWaitShared(Adapter, &Client->Queue, Memory, Request->Milliseconds, TRUE);
+}
+
+static
 VOID
 AdrQuery(
     _Inout_ PADR_ADAPTER Adapter,
@@ -651,6 +669,15 @@ AdrDeviceControl(
             else
                 Status = AdrWait(Adapter, &Client->Queue, ((PQCOM_ADRENO_WAIT)Buffer)->Fence,
                                  ((PQCOM_ADRENO_WAIT)Buffer)->Milliseconds, TRUE);
+            break;
+
+        case IOCTL_QCOM_ADRENO_BO_WAIT:
+            if (Input < sizeof(QCOM_ADRENO_BO_WAIT))
+                break;
+            if (Adapter->Report.State != QcomAdrenoReady)
+                Status = STATUS_DEVICE_NOT_READY;
+            else
+                Status = AdrClientWaitShared(Adapter, Client, Buffer);
             break;
 
         default:

@@ -11,6 +11,26 @@
 #define ADR_WAIT_SLICE_MS           20
 #define ADR_EXIT_TIMEOUT_MS         500
 
+/* Work that the engine is done with is no longer needed. All of it goes when nothing more will finish */
+static
+VOID
+AdrForgetRunning(
+    _Inout_ PADR_QUEUE Queue,
+    _In_ ULONG Finished)
+{
+    ULONG Index, Fence;
+
+    for (Index = 0; Index < ADR_ENGINE_JOBS; ++Index)
+    {
+        Fence = Queue->Started - Index;
+        if (Queue->Running[Fence % ADR_ENGINE_JOBS] && (LONG)(Finished - Fence) >= 0)
+        {
+            ExFreePoolWithTag(Queue->Running[Fence % ADR_ENGINE_JOBS], ADR_TAG);
+            Queue->Running[Fence % ADR_ENGINE_JOBS] = NULL;
+        }
+    }
+}
+
 VOID
 AdrQueueInitialize(
     _Out_ PADR_QUEUE Queue)
@@ -40,6 +60,7 @@ AdrQueueAdvance(
     }
     if (Finished == Queue->Finished)
         return;
+    AdrForgetRunning(Queue, Finished);
     WriteULongRelease(&Queue->Finished, Finished);
     for (Entry = Queue->Waiters.Flink; Entry != &Queue->Waiters; Entry = Entry->Flink)
     {
@@ -184,7 +205,8 @@ AdrFeedEngine(
             RemoveEntryList(&Job->SharedLink);
         Queue->EngineFence[(Queue->Started + 1) % ADR_ENGINE_JOBS] = AdrRingRun(Adapter, Job->Command, Job->Count);
         ++Queue->Started;
-        ExFreePoolWithTag(Job, ADR_TAG);
+        ASSERT(!Queue->Running[Queue->Started % ADR_ENGINE_JOBS]);
+        Queue->Running[Queue->Started % ADR_ENGINE_JOBS] = Job;
     }
     if (IsListEmpty(&Adapter->Waiting))
         Adapter->Contended = 0;
@@ -213,6 +235,7 @@ AdrQueueSubmit(
     {
         if (IsListEmpty(&Queue->Jobs) && Queue != Adapter->ActiveQueue)
             InsertTailList(&Adapter->Waiting, &Queue->Link);
+        Job->Queue = Queue;
         InsertTailList(&Queue->Jobs, &Job->Link);
         if (Job->SharedCount)
             InsertTailList(&Adapter->SharedJobs, &Job->SharedLink);
@@ -293,6 +316,72 @@ AdrWait(
     return Reached ? STATUS_SUCCESS : Status;
 }
 
+/* Whether other clients have work to do on the memory. Called with the queues locked */
+static
+BOOLEAN
+AdrSharedIsBusy(
+    _Inout_ PADR_ADAPTER Adapter,
+    _In_ PADR_QUEUE Queue,
+    _In_ const ADR_JOB *Question)
+{
+    PLIST_ENTRY Entry;
+    ULONG Index;
+    PADR_JOB Job;
+
+    AdrQueueAdvance(Adapter);
+    if (Adapter->ActiveQueue && Adapter->ActiveQueue != Queue)
+    {
+        for (Index = 0; Index < ADR_ENGINE_JOBS; ++Index)
+        {
+            Job = Adapter->ActiveQueue->Running[Index];
+            if (Job && AdrJobsShare(Job, Question))
+                return TRUE;
+        }
+    }
+    for (Entry = Adapter->SharedJobs.Flink; Entry != &Adapter->SharedJobs; Entry = Entry->Flink)
+    {
+        Job = CONTAINING_RECORD(Entry, ADR_JOB, SharedLink);
+        if (Job->Queue != Queue && AdrJobsShare(Job, Question))
+            return TRUE;
+    }
+    return FALSE;
+}
+
+/* Waits for what the other clients were going to do with shared memory until now. Work on the same memory keeps its
+ * order, so that is done when the client's own work without any commands is done */
+NTSTATUS
+AdrWaitShared(
+    _Inout_ PADR_ADAPTER Adapter,
+    _Inout_ PADR_QUEUE Queue,
+    _In_ PFN_NUMBER Memory,
+    _In_ ULONG Milliseconds,
+    _In_ BOOLEAN Interruptible)
+{
+    PADR_JOB Job;
+    BOOLEAN Busy;
+    ULONG Fence;
+    NTSTATUS Status;
+    KIRQL Irql;
+
+    Job = ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(*Job) + sizeof(Job->Shared[0]), ADR_TAG);
+    if (!Job)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(Job, sizeof(*Job));
+    Job->Shared = (PPFN_NUMBER)(Job + 1);
+    Job->Shared[0] = Memory;
+    Job->SharedCount = 1;
+    KeAcquireSpinLock(&Adapter->QueueLock, &Irql);
+    Busy = AdrSharedIsBusy(Adapter, Queue, Job);
+    KeReleaseSpinLock(&Adapter->QueueLock, Irql);
+    Status = !Busy ? STATUS_SUCCESS : Milliseconds ? AdrQueueSubmit(Adapter, Queue, Job, &Fence) : STATUS_IO_TIMEOUT;
+    if (!Busy || !Milliseconds || !NT_SUCCESS(Status))
+    {
+        ExFreePoolWithTag(Job, ADR_TAG);
+        return Status;
+    }
+    return AdrWait(Adapter, Queue, Fence, Milliseconds, Interruptible);
+}
+
 /* The client is gone: work that the engine was not given yet is dropped, and what is under way gets a moment to end.
  * Afterwards the engine no longer uses the client's memory */
 VOID
@@ -330,6 +419,7 @@ AdrQueueClose(
     KeAcquireSpinLock(&Adapter->QueueLock, &Irql);
     if (Adapter->ActiveQueue == Queue)
         AdrQueueActivate(Adapter, NULL);
+    AdrForgetRunning(Queue, Queue->Started);
     KeReleaseSpinLock(&Adapter->QueueLock, Irql);
     ExReleaseFastMutex(&Adapter->Lock);
 }

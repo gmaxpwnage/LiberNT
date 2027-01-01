@@ -123,6 +123,7 @@ typedef struct _ADR_JOB
 {
     LIST_ENTRY Link;
     LIST_ENTRY SharedLink;
+    struct _ADR_QUEUE *Queue;
     PPFN_NUMBER Shared;
     ULONG SharedCount;
     ULONG Count;
@@ -140,7 +141,7 @@ typedef struct _ADR_WAITER
 #define ADR_ENGINE_JOBS                     2
 
 /* The work of one client in its order. Fences count the client's submissions: up to Finished they are done, up to
- * Started the engine has them, each with a fence of its own, and the rest are in Jobs */
+ * Started the engine has them, each with a fence of its own, in Running, and the rest are in Jobs */
 typedef struct _ADR_QUEUE
 {
     LIST_ENTRY Link;
@@ -151,6 +152,7 @@ typedef struct _ADR_QUEUE
     volatile ULONG Started;
     volatile ULONG Submitted;
     ULONG EngineFence[ADR_ENGINE_JOBS];
+    PADR_JOB Running[ADR_ENGINE_JOBS];
     ULONG Restarts;
     BOOLEAN Closed;
 } ADR_QUEUE, *PADR_QUEUE;
@@ -268,6 +270,8 @@ NTSTATUS AdrQueueSubmit(_Inout_ PADR_ADAPTER Adapter, _Inout_ PADR_QUEUE Queue, 
 VOID AdrQueueFlush(_Inout_ PADR_ADAPTER Adapter, _In_ PADR_QUEUE Queue);
 NTSTATUS AdrWait(_Inout_ PADR_ADAPTER Adapter, _In_ PADR_QUEUE Queue, _In_ ULONG Fence, _In_ ULONG Milliseconds,
                  _In_ BOOLEAN Interruptible);
+NTSTATUS AdrWaitShared(_Inout_ PADR_ADAPTER Adapter, _Inout_ PADR_QUEUE Queue, _In_ PFN_NUMBER Memory,
+                       _In_ ULONG Milliseconds, _In_ BOOLEAN Interruptible);
 VOID AdrQueueClose(_Inout_ PADR_ADAPTER Adapter, _Inout_ PADR_QUEUE Queue);
 
 /* protect.c */
