@@ -172,11 +172,15 @@ typedef struct _ADR_ADAPTER
     volatile BOOLEAN Stopping;
     FAST_MUTEX Lock;
 
-    /* ImportLock covers the list of imported buffers and what their addresses lead to. It is taken before Lock */
+    /* ImportLock covers the lists of clients and of imported buffers, and what the addresses of these lead to. It is
+     * taken before Lock */
     FAST_MUTEX ImportLock;
+    LIST_ENTRY Clients;
     LIST_ENTRY Imports;
     PCALLBACK_OBJECT UnmapCallback;
     PVOID UnmapRegistration;
+    PCALLBACK_OBJECT MemoryCallback;
+    PVOID MemoryRegistration;
 
     ADR_WINDOW Gpu;
     ADR_WINDOW Gmu;

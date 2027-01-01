@@ -8,6 +8,8 @@
 #include "softgpu.h"
 #include "softgpu_2d_core.h"
 #include <libernt/drivers/fdtdrv.h>
+#include <libernt/drivers/namedcallback.h>
+#include <libernt/drivers/directx/renderermemory.h>
 #include "qcomdpu.h"
 #include "panel.h"
 
@@ -27,6 +29,7 @@ typedef struct _QCOM_DPU
     CM_PARTIAL_RESOURCE_DESCRIPTOR InterruptResource;
     PKINTERRUPT Interrupt;
     PQCOM_PANEL Panel;
+    PCALLBACK_OBJECT RendererMemory;
 
     KSPIN_LOCK Lock;
     ULONG Address;
@@ -171,6 +174,21 @@ QcomDpuBugCheck(
 }
 
 static
+ULONG64
+QcomDpuRendererUsage(
+    _In_ PSOFTGPU_DEVICE Device,
+    _In_ PEPROCESS Process)
+{
+    PQCOM_DPU Dpu = Device->PlatformContext;
+    RENDERER_MEMORY_QUESTION Question;
+
+    Question.Process = Process;
+    Question.Usage = 0;
+    ExNotifyCallback(Dpu->RendererMemory, &Question, NULL);
+    return Question.Usage;
+}
+
+static
 NTSTATUS
 QcomDpuOpen(
     _In_ PDXGK_INTERFACE DxgkInterface,
@@ -205,8 +223,14 @@ QcomDpuOpen(
         if (!Dpu->Registers)
             Status = STATUS_DEVICE_CONFIGURATION_ERROR;
     }
+    if (NT_SUCCESS(Status))
+        Status = OpenNamedCallback(RENDERER_MEMORY_CALLBACK, &Dpu->RendererMemory);
     if (!NT_SUCCESS(Status))
     {
+        if (Dpu->Panel)
+            QcomPanelClose(Dpu->Panel);
+        if (Dpu->Registers)
+            MmUnmapIoSpace(Dpu->Registers, Dpu->RegistersSize);
         ExFreePoolWithTag(Dpu, QCOM_DPU_TAG);
         return Status;
     }
@@ -289,6 +313,7 @@ SoftGpuPlatformQueryStart(
     Dpu->BootAddress = PostDisplay.PhysicAddress.LowPart;
     Dpu->BootPitch = PostDisplay.Pitch;
     Device->PlatformContext = Dpu;
+    Device->PlatformRendererUsage = QcomDpuRendererUsage;
     return STATUS_SUCCESS;
 }
 
@@ -393,7 +418,9 @@ SoftGpuPlatformStopScanout(
         Device->PlatformHardwarePointer = FALSE;
         MmFreeContiguousMemorySpecifyCache(Dpu->PointerImages, 2 * QCOM_DPU_POINTER_SIZE, MmWriteCombined);
     }
+    Device->PlatformRendererUsage = NULL;
     Device->PlatformContext = NULL;
+    ObDereferenceObject(Dpu->RendererMemory);
     if (Dpu->Panel)
         QcomPanelClose(Dpu->Panel);
     MmUnmapIoSpace(Dpu->Registers, Dpu->RegistersSize);

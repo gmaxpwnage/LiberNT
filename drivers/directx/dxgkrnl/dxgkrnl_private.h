@@ -91,6 +91,7 @@
 #include <dispmprt.h>
 #include <d3dkmthk.h>
 #include <libernt/drivers/directx/dxgmms2.h>
+#include <libernt/drivers/directx/renderermemory.h>
 #include "d3dkmt.h"
 
 /* ---- ReactOS WDDM private adapter-level interface ---------------------- */
@@ -4327,6 +4328,17 @@ DxgkpMiniportQueryInterface(
     _In_ PDXGKRNL_ADAPTER Adapter,
     _In_ ULONG DeviceUid,
     _In_ PIO_STACK_LOCATION Stack);
+
+VOID
+DxgkQueryRendererMemory(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PEPROCESS Process,
+    _Out_ PDXGK_RENDERER_MEMORY Memory);
+
+VOID
+DxgkShareRendererMemory(
+    _In_ const DXGK_RENDERER_MEMORY *Memory,
+    _Inout_ D3DKMT_SEGMENTSIZEINFO *Sizes);
 
 /* d3dkmt.c: stored gamma for a source, as the path of a VidPN being committed
  * should carry it. */

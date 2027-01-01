@@ -12,6 +12,7 @@
 #include "drivers/directx/qcomadreno/client.c"
 #include "drivers/directx/qcomadreno/qcomadreno.c"
 #include <libernt/drivers/userpages.h>
+#include <libernt/drivers/directx/renderermemory.h>
 #include <hostrt.h>
 
 #define SURFACE         0x7f0000000000ULL
@@ -30,8 +31,12 @@ static DEVICE_OBJECT Device, Parent;
 static ADR_ADAPTER *Adapter;
 static ULONG Program, OtherProgram;
 static PEPROCESS Current = (PEPROCESS)&Program;
-static PCALLBACK_FUNCTION Listener;
-static PVOID ListenerContext;
+/* The callbacks for unmapped pages and for the memory of a program */
+static struct
+{
+    PCALLBACK_FUNCTION Function;
+    PVOID Context;
+} Listeners[2];
 static ULONG Flushes, Unlocks;
 static BOOLEAN UnmapWhileLocking, Busy;
 
@@ -54,20 +59,31 @@ NTSTATUS NTAPI IoCreateSymbolicLink(PUNICODE_STRING Link, PUNICODE_STRING Name) 
 NTSTATUS NTAPI ExCreateCallback(PCALLBACK_OBJECT *Callback, POBJECT_ATTRIBUTES Attributes, BOOLEAN Create,
                                 BOOLEAN Multiple)
 {
-    static const UNICODE_STRING Name = RTL_CONSTANT_STRING(USER_PAGES_CALLBACK);
+    static const UNICODE_STRING Names[] = { RTL_CONSTANT_STRING(USER_PAGES_CALLBACK),
+                                            RTL_CONSTANT_STRING(RENDERER_MEMORY_CALLBACK) };
+    ULONG Index;
 
-    HOST_CHECK_MSG(Attributes->ObjectName->Length == Name.Length &&
-                   !memcmp(Attributes->ObjectName->Buffer, Name.Buffer, Name.Length), "the wrong callback");
+    for (Index = 0; Index < RTL_NUMBER_OF(Names); ++Index)
+    {
+        if (Attributes->ObjectName->Length == Names[Index].Length &&
+            !memcmp(Attributes->ObjectName->Buffer, Names[Index].Buffer, Names[Index].Length))
+            break;
+    }
+    HOST_CHECK_MSG(Index < RTL_NUMBER_OF(Names), "the wrong callback");
+    if (Index == RTL_NUMBER_OF(Names))
+        return STATUS_OBJECT_NAME_NOT_FOUND;
     HOST_CHECK_MSG(Create && Multiple, "the order of the two drivers' starts matters");
-    *Callback = (PCALLBACK_OBJECT)&Listener;
+    *Callback = (PCALLBACK_OBJECT)&Listeners[Index];
     return STATUS_SUCCESS;
 }
 
 PVOID NTAPI ExRegisterCallback(PCALLBACK_OBJECT Callback, PCALLBACK_FUNCTION Function, PVOID Context)
 {
-    Listener = Function;
-    ListenerContext = Context;
-    return &Listener;
+    ULONG Index = Callback == (PCALLBACK_OBJECT)&Listeners[1];
+
+    Listeners[Index].Function = Function;
+    Listeners[Index].Context = Context;
+    return &Listeners[Index];
 }
 
 PVOID NTAPI MmAllocateContiguousMemorySpecifyCache(SIZE_T Bytes, PHYSICAL_ADDRESS Low, PHYSICAL_ADDRESS High,
@@ -125,8 +141,17 @@ static VOID Unmap(PEPROCESS Process, ULONG64 Address, ULONG Length)
 {
     USER_PAGES_UNMAPPED Range = { Process, (ULONG_PTR)Address, Length };
 
-    if (Listener)
-        Listener(ListenerContext, &Range, NULL);
+    if (Listeners[0].Function)
+        Listeners[0].Function(Listeners[0].Context, &Range, NULL);
+}
+
+static ULONG64 Usage(PVOID Process)
+{
+    RENDERER_MEMORY_QUESTION Question = { Process, 0 };
+
+    if (Listeners[1].Function)
+        Listeners[1].Function(Listeners[1].Context, &Question, NULL);
+    return Question.Usage;
 }
 
 VOID NTAPI MmProbeAndLockPages(PMDL Mdl, KPROCESSOR_MODE Mode, LOCK_OPERATION Operation)
@@ -200,6 +225,27 @@ static NTSTATUS Import(PADR_CLIENT Client, QCOM_ADRENO_BO *Bo, ULONG First, ULON
     return AdrBufferCreate(Adapter, Client, Bo, TRUE);
 }
 
+/* A program sees what it allocated itself: an imported surface already counts with the allocations of Windows */
+static VOID TestUsage(PADR_CLIENT Client)
+{
+    QCOM_ADRENO_BO First = { .Size = 3 * PAGE_SIZE }, Second = { .Size = PAGE_SIZE }, Surface;
+    PADR_CLIENT SecondClient = Open();
+
+    HOST_CHECK(!Usage(&Program));
+    HOST_CHECK(NT_SUCCESS(AdrBufferCreate(Adapter, Client, &First, FALSE)));
+    HOST_CHECK(NT_SUCCESS(AdrBufferCreate(Adapter, SecondClient, &Second, FALSE)));
+    HOST_CHECK_MSG(Usage(&Program) == First.Size + Second.Size, "the program's use is %llu",
+                   (unsigned long long)Usage(&Program));
+    HOST_CHECK_MSG(!Usage(&OtherProgram), "another program's memory counts");
+    HOST_CHECK(NT_SUCCESS(Import(Client, &Surface, 0, PAGES, 0)));
+    HOST_CHECK_MSG(Usage(&Program) == First.Size + Second.Size, "an imported surface counts twice");
+    HOST_CHECK(NT_SUCCESS(AdrBufferClose(Adapter, Client, Surface.Handle)));
+    HOST_CHECK(NT_SUCCESS(AdrBufferClose(Adapter, Client, First.Handle)));
+    HOST_CHECK_MSG(Usage(&Program) == Second.Size, "closed memory still counts");
+    HOST_CHECK(NT_SUCCESS(AdrBufferClose(Adapter, SecondClient, Second.Handle)));
+    HOST_CHECK(!Usage(&Program));
+}
+
 int main(void)
 {
     QCOM_ADRENO_BO Bo, Other, Again;
@@ -256,5 +302,6 @@ int main(void)
     HOST_CHECK(NT_SUCCESS(AdrBufferClose(Adapter, Client, Bo.Handle)));
     HOST_CHECK(NT_SUCCESS(AdrBufferClose(Adapter, Client, Other.Handle)));
     HOST_CHECK_MSG(Unlocks == Before + 2, "pages stay pinned");
+    TestUsage(Client);
     return HOST_CHECK_DONE();
 }

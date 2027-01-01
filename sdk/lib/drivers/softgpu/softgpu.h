@@ -183,6 +183,12 @@ typedef VOID
     _Inout_ struct _SOFTGPU_DEVICE *Device,
     _In_ BOOLEAN Enable);
 
+/* What a process uses of the memory that SharesSystemMemory stands for */
+typedef ULONG64
+(*PSOFTGPU_PLATFORM_RENDERER_USAGE)(
+    _In_ struct _SOFTGPU_DEVICE *Device,
+    _In_ PEPROCESS Process);
+
 #ifndef SOFTGPU_MAX_OVERLAYS
 #define SOFTGPU_MAX_OVERLAYS            0UL
 #endif
@@ -366,6 +372,7 @@ typedef struct _SOFTGPU_DEVICE
      * SetVidPnSourceAddress and keeps a surface until it has left the screen.
      */
     PSOFTGPU_PLATFORM_CONTROL_VSYNC PlatformControlVsync;
+    PSOFTGPU_PLATFORM_RENDERER_USAGE PlatformRendererUsage;
     KDPC                FlipDpc;
     /* The surface of a flip for FlipDpc: pitch and offset in the slab */
     DECLSPEC_ALIGN(8) volatile LONG64 ArmedFlip;

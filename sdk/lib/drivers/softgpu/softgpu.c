@@ -25,6 +25,7 @@
 
 #include "softgpu.h"
 #include "softgpu_2d_core.h"
+#include <libernt/drivers/directx/renderermemory.h>
 #include "vsync_policy_core.h"
 #include "slab_handoff_core.h"
 
@@ -920,6 +921,22 @@ SoftGpuDdiQueryInterface(
         Interface.Present = SoftGpuDdiPresentDisplayOnly;
         *(PRXGK_SHADOW_PRESENT_INTERFACE)QueryInterface->Interface =
             Interface;
+        return STATUS_SUCCESS;
+    }
+
+    if (RtlEqualMemory(QueryInterface->InterfaceType, &DXGK_RENDERER_MEMORY_GUID, sizeof(DXGK_RENDERER_MEMORY_GUID)))
+    {
+        PDXGK_RENDERER_MEMORY Memory = (PDXGK_RENDERER_MEMORY)QueryInterface->Interface;
+
+        if (Device->SharedMemorySize == 0 || QueryInterface->Version != DXGK_RENDERER_MEMORY_VERSION)
+            return STATUS_NOT_SUPPORTED;
+        if (QueryInterface->Size < sizeof(*Memory))
+            return STATUS_BUFFER_TOO_SMALL;
+        if (QueryInterface->InterfaceSpecificData == NULL)
+            return STATUS_INVALID_PARAMETER;
+        Memory->Shared = Device->SharedMemorySize;
+        Memory->Usage = Device->PlatformRendererUsage == NULL ? 0 :
+                        Device->PlatformRendererUsage(Device, (PEPROCESS)QueryInterface->InterfaceSpecificData);
         return STATUS_SUCCESS;
     }
 
@@ -1862,7 +1879,8 @@ SoftGpuDdiGetNodeMetadata(
 
 /* General allocations use segment 1; an optional DMA workspace is segment 2.
  * The shared memory segment counts for the budgets and holds no allocation. It
- * is no aperture: the kernel would then use virtual addresses for its presents. */
+ * is no aperture: the kernel would then use virtual addresses for its presents.
+ * DXGK_RENDERER_MEMORY tells it that nobody set this memory aside. */
 #define SOFTGPU_FILL_SEGMENT_DESC(pDesc, Dev, Index)                        \
     do {                                                                    \
         RtlZeroMemory((pDesc), sizeof(*(pDesc)));                           \

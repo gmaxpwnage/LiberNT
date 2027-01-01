@@ -18805,6 +18805,40 @@ Done:
     return Status;
 }
 
+/* A driver whose renderer uses memory beside the driver's own allocations tells how much. Others have none */
+VOID
+DxgkQueryRendererMemory(
+    _In_ PDXGKRNL_ADAPTER Adapter,
+    _In_ PEPROCESS Process,
+    _Out_ PDXGK_RENDERER_MEMORY Memory)
+{
+    IO_STACK_LOCATION Stack;
+
+    PAGED_CODE();
+    ASSERT(Process != NULL);
+    RtlZeroMemory(Memory, sizeof(*Memory));
+    RtlZeroMemory(&Stack, sizeof(Stack));
+    Stack.Parameters.QueryInterface.InterfaceType = &DXGK_RENDERER_MEMORY_GUID;
+    Stack.Parameters.QueryInterface.Size = sizeof(*Memory);
+    Stack.Parameters.QueryInterface.Version = DXGK_RENDERER_MEMORY_VERSION;
+    Stack.Parameters.QueryInterface.Interface = (PINTERFACE)Memory;
+    Stack.Parameters.QueryInterface.InterfaceSpecificData = Process;
+    if (!NT_SUCCESS(DxgkpMiniportQueryInterface(Adapter, DISPLAY_ADAPTER_HW_ID, &Stack)))
+        RtlZeroMemory(Memory, sizeof(*Memory));
+}
+
+/* Such a segment is no aperture, so it was counted as memory that is set aside */
+VOID
+DxgkShareRendererMemory(
+    _In_ const DXGK_RENDERER_MEMORY *Memory,
+    _Inout_ D3DKMT_SEGMENTSIZEINFO *Sizes)
+{
+    const ULONG64 Shared = min(Memory->Shared, Sizes->DedicatedSystemMemorySize);
+
+    Sizes->DedicatedSystemMemorySize -= Shared;
+    Sizes->SharedSystemMemorySize += Shared;
+}
+
 /*
  * DxgkpMiniportPowerDispatch
  *

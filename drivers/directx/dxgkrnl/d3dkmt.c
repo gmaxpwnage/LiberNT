@@ -4503,12 +4503,15 @@ DxgkpQueryAdapterInfoCaptured(
              */
             {
                 D3DKMT_SEGMENTGROUPSIZEINFO GroupInfo;
+                DXGK_RENDERER_MEMORY Renderer;
                 NTSTATUS SegStatus;
 
                 RtlZeroMemory(&GroupInfo, sizeof(GroupInfo));
                 SegStatus = DxgkVidMmQuerySegmentSizes(Adapter, &GroupInfo);
                 if (!NT_SUCCESS(SegStatus))
                     DXGKP_QUERY_RETURN(SegStatus);
+                DxgkQueryRendererMemory(Adapter, PsGetCurrentProcess(), &Renderer);
+                DxgkShareRendererMemory(&Renderer, &GroupInfo.LegacyInfo);
                 SegInfo = GroupInfo.LegacyInfo;
             }
             _SEH2_TRY
@@ -5108,6 +5111,7 @@ DxgkpQueryAdapterInfoCaptured(
         case KMTQAITYPE_GETSEGMENTGROUPSIZE:
         {
             D3DKMT_SEGMENTGROUPSIZEINFO GroupInfo;
+            DXGK_RENDERER_MEMORY Renderer;
             NTSTATUS Status = STATUS_UNSUCCESSFUL;
 
             if (pQueryAdapterInfo->pPrivateDriverData == NULL ||
@@ -5128,6 +5132,8 @@ DxgkpQueryAdapterInfoCaptured(
             Status = DxgkVidMmQuerySegmentSizes(Adapter, &GroupInfo);
             if (!NT_SUCCESS(Status))
                 DXGKP_QUERY_RETURN(Status);
+            DxgkQueryRendererMemory(Adapter, PsGetCurrentProcess(), &Renderer);
+            DxgkShareRendererMemory(&Renderer, &GroupInfo.LegacyInfo);
             _SEH2_TRY
             {
                 *(D3DKMT_SEGMENTGROUPSIZEINFO *)pQueryAdapterInfo->pPrivateDriverData = GroupInfo;
@@ -8599,6 +8605,7 @@ DxgkpQueryStatisticsProcessSegmentGroup(
     UINT64 Usage = 0;
     UINT64 Reservation = 0;
     UINT64 AvailableForReservation = 0;
+    DXGK_RENDERER_MEMORY Renderer;
     NTSTATUS Status;
 
     PAGED_CODE();
@@ -8615,6 +8622,11 @@ DxgkpQueryStatisticsProcessSegmentGroup(
     if (!NT_SUCCESS(Status))
         return Status;
 
+    if (Group == D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL)
+    {
+        DxgkQueryRendererMemory(Adapter, Process, &Renderer);
+        Usage += Renderer.Usage;
+    }
     Information->Budget = Budget;
     Information->Usage = Usage;
     /* What the process asked to be guaranteed is its reservation; a budget
@@ -11350,6 +11362,7 @@ NTAPI
 DxgkQueryVideoMemoryInfo(
     _Inout_ D3DKMT_QUERYVIDEOMEMORYINFO *pData)
 {
+    DXGK_RENDERER_MEMORY Renderer;
     PDXGKRNL_ADAPTER Adapter;
     PEPROCESS Process;
     NTSTATUS Status;
@@ -11381,6 +11394,11 @@ DxgkQueryVideoMemoryInfo(
     }
 
     Status = DxgkVidMmQueryProcessBudget(Adapter, Process, pData->MemorySegmentGroup, &pData->Budget, &pData->CurrentUsage, &pData->CurrentReservation, &pData->AvailableForReservation);
+    if (NT_SUCCESS(Status) && pData->MemorySegmentGroup == D3DKMT_MEMORY_SEGMENT_GROUP_LOCAL)
+    {
+        DxgkQueryRendererMemory(Adapter, Process, &Renderer);
+        pData->CurrentUsage += Renderer.Usage;
+    }
     ObDereferenceObject(Process);
     DxgkDereferenceAdapter(Adapter);
     return Status;

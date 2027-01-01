@@ -8,6 +8,7 @@
 #include "adreno.h"
 #include <libernt/drivers/namedcallback.h>
 #include <libernt/drivers/userpages.h>
+#include <libernt/drivers/directx/renderermemory.h>
 #include <pseh/pseh2.h>
 
 #define ADR_CLIENT_BASE         0x80000000UL
@@ -47,6 +48,9 @@ typedef struct _ADR_CLIENT
     RTL_BITMAP Pages;
     PULONG PageBits;
     PMDL Padding;
+    /* Under the lock of the imports */
+    LIST_ENTRY Link;
+    LONG64 Allocated;
 } ADR_CLIENT, *PADR_CLIENT;
 
 static
@@ -154,6 +158,44 @@ AdrMemoryUnmapped(
     ExReleaseFastMutex(&Adapter->ImportLock);
 }
 
+/* Imported buffers belong to somebody who counts them already */
+static
+VOID
+NTAPI
+AdrTellMemory(
+    _In_opt_ PVOID Context,
+    _In_opt_ PVOID Argument1,
+    _In_opt_ PVOID Argument2)
+{
+    PRENDERER_MEMORY_QUESTION Question = Argument1;
+    PADR_ADAPTER Adapter = Context;
+    PLIST_ENTRY Entry;
+    PADR_CLIENT Client;
+
+    UNREFERENCED_PARAMETER(Argument2);
+    ASSERT(KeGetCurrentIrql() <= APC_LEVEL);
+    ExAcquireFastMutex(&Adapter->ImportLock);
+    for (Entry = Adapter->Clients.Flink; Entry != &Adapter->Clients; Entry = Entry->Flink)
+    {
+        Client = CONTAINING_RECORD(Entry, ADR_CLIENT, Link);
+        if (Client->Process == Question->Process)
+            Question->Usage += Client->Allocated;
+    }
+    ExReleaseFastMutex(&Adapter->ImportLock);
+}
+
+static
+VOID
+AdrCountMemory(
+    _Inout_ PADR_ADAPTER Adapter,
+    _Inout_ PADR_CLIENT Client,
+    _In_ LONG64 Change)
+{
+    ExAcquireFastMutex(&Adapter->ImportLock);
+    Client->Allocated += Change;
+    ExReleaseFastMutex(&Adapter->ImportLock);
+}
+
 static
 NTSTATUS
 AdrListen(
@@ -179,16 +221,31 @@ NTSTATUS
 AdrWatchMemory(
     _Inout_ PADR_ADAPTER Adapter)
 {
+    NTSTATUS Status;
+
     ExInitializeFastMutex(&Adapter->ImportLock);
+    InitializeListHead(&Adapter->Clients);
     InitializeListHead(&Adapter->Imports);
-    return AdrListen(Adapter, USER_PAGES_CALLBACK, AdrMemoryUnmapped, &Adapter->UnmapCallback,
-                     &Adapter->UnmapRegistration);
+    Status = AdrListen(Adapter, USER_PAGES_CALLBACK, AdrMemoryUnmapped, &Adapter->UnmapCallback,
+                       &Adapter->UnmapRegistration);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Status = AdrListen(Adapter, RENDERER_MEMORY_CALLBACK, AdrTellMemory, &Adapter->MemoryCallback,
+                       &Adapter->MemoryRegistration);
+    if (!NT_SUCCESS(Status))
+    {
+        ExUnregisterCallback(Adapter->UnmapRegistration);
+        ObDereferenceObject(Adapter->UnmapCallback);
+    }
+    return Status;
 }
 
 VOID
 AdrForgetMemory(
     _Inout_ PADR_ADAPTER Adapter)
 {
+    ExUnregisterCallback(Adapter->MemoryRegistration);
+    ObDereferenceObject(Adapter->MemoryCallback);
     ExUnregisterCallback(Adapter->UnmapRegistration);
     ObDereferenceObject(Adapter->UnmapCallback);
 }
@@ -208,6 +265,7 @@ AdrBufferFree(
     {
         AdrSpaceUnmap(&Client->Queue.Space, Buffer->GpuAddress, Buffer->Size);
         AdrQueueFlush(Adapter, &Client->Queue);
+        AdrCountMemory(Adapter, Client, -(LONG64)Buffer->Size);
     }
     RtlClearBits(&Client->Pages, (Buffer->GpuAddress - ADR_CLIENT_BASE) >> PAGE_SHIFT, Buffer->Size >> PAGE_SHIFT);
     AdrBufferRelease(Buffer);
@@ -442,6 +500,8 @@ AdrBufferCreate(
         goto Failed;
     }
     Client->Buffer[Slot] = Buffer;
+    if (!Import)
+        AdrCountMemory(Adapter, Client, Buffer->Size);
     Request->Size = Buffer->Size;
     Request->GpuAddress = Buffer->GpuAddress;
     if (!Import)
@@ -744,6 +804,9 @@ AdrCreate(
     InitializeListHead(&Client->Closed);
     Client->Process = PsGetCurrentProcess();
     ObReferenceObject(Client->Process);
+    ExAcquireFastMutex(&Adapter->ImportLock);
+    InsertTailList(&Adapter->Clients, &Client->Link);
+    ExReleaseFastMutex(&Adapter->ImportLock);
     IoGetCurrentIrpStackLocation(Irp)->FileObject->FsContext = Client;
 
 Done:
@@ -792,12 +855,16 @@ AdrClose(
     _Inout_ PIRP Irp)
 {
     PFILE_OBJECT FileObject = IoGetCurrentIrpStackLocation(Irp)->FileObject;
+    PADR_ADAPTER Adapter = DeviceObject->DeviceExtension;
     PADR_CLIENT Client = FileObject->FsContext;
 
-    UNREFERENCED_PARAMETER(DeviceObject);
     if (Client)
     {
         FileObject->FsContext = NULL;
+        ExAcquireFastMutex(&Adapter->ImportLock);
+        ASSERT(!Client->Allocated);
+        RemoveEntryList(&Client->Link);
+        ExReleaseFastMutex(&Adapter->ImportLock);
         AdrSpaceDestroy(&Client->Queue.Space);
         AdrFreePages(Client->Padding);
         if (Client->Buffer)
