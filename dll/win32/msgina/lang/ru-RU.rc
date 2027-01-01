@@ -70,4 +70,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Вызов"
     IDS_LOGONUI_CALL_UNKNOWN "Неизвестный номер"
     IDS_LOGONUI_CALL_FAILED "Не получилось. Повторите попытку."
+    IDS_LOGONUI_CALL_MUTE "Выкл. микрофон"
+    IDS_LOGONUI_CALL_UNMUTE "Вкл. микрофон"
 END

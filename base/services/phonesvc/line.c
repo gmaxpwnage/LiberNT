@@ -314,12 +314,13 @@ LineGetCall(
     _Out_ PDWORD Call,
     _Out_ PDWORD State,
     _Out_ PDWORD Seconds,
+    _Out_ PDWORD Muted,
     _In_ DWORD Length,
     _Out_writes_z_(Length) PWSTR Number)
 {
     ULONG Picked, Index;
 
-    *Call = *Seconds = 0;
+    *Call = *Seconds = *Muted = 0;
     *State = CELLRADIO_CALL_NONE;
     *Number = UNICODE_NULL;
     EnterCriticalSection(&Lock);
@@ -328,6 +329,7 @@ LineGetCall(
     {
         *Call = Status.Calls[Picked].Id;
         *State = Status.Calls[Picked].State;
+        *Muted = Status.Muted != 0;
         for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
         {
             if (!Followed[Index].Used || Followed[Index].Id != *Call)

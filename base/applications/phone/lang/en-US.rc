@@ -56,4 +56,6 @@ BEGIN
     IDS_MISSED_CALL "Missed call"
     IDS_REPLY "Reply"
     IDS_MARK_READ "Mark as read"
+    IDS_MUTE "Mute"
+    IDS_UNMUTE "Unmute"
 END

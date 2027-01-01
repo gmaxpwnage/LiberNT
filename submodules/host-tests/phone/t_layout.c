@@ -91,7 +91,7 @@ static void CheckPadding(const PHONE_VIEW *View, const PHONE_PLACES *Places)
 /* No two parts lie on each other, and none is outside or below the keyboard */
 static void Check(const PHONE_VIEW *View, PHONE_PLACES *Places)
 {
-    const RECT *Parts[41];
+    const RECT *Parts[42];
     ULONG Count = 0, First, Second;
     int Bottom = min((LONG)View->Height, View->Keyboard);
 
@@ -103,7 +103,7 @@ static void Check(const PHONE_VIEW *View, PHONE_PLACES *Places)
 #define PART(Name) Parts[Count++] = &Places->Name
     PART(Status), PART(CallBar), PART(ListTitle), PART(ListAction), PART(Search), PART(List), PART(Back), PART(Title), PART(TitleAction);
     PART(To), PART(Delete), PART(Thread), PART(SendState), PART(Text), PART(Send), PART(Number), PART(Call);
-    PART(CallNumber), PART(CallState), PART(Tones), PART(Answer), PART(End);
+    PART(CallNumber), PART(CallState), PART(Tones), PART(Answer), PART(Mute), PART(End);
     for (First = 0; First < Count; ++First)
     {
         if (Empty(Parts[First]))
@@ -126,13 +126,15 @@ int main(void)
 
     for (Size = 0; Size < ARRAYSIZE(Sizes); ++Size)
     {
-        for (Flags = 0; Flags < 256; ++Flags)
+        for (Flags = 0; Flags < 512; ++Flags)
         {
             memset(&View, 0, sizeof(View));
             View.Width = Sizes[Size].Width, View.Height = Sizes[Size].Height, View.Dpi = Sizes[Size].Dpi;
             View.Caption = MulDiv(32, View.Dpi, 96);
             View.Calls = Flags & 1, View.Detail = !!(Flags & 2), View.NewMessage = !!(Flags & 4) && !View.Calls;
             View.Conversation = !!(Flags & 8), View.InCall = !!(Flags & 16), View.Tones = !!(Flags & 64), View.State = !!(Flags & 128);
+            /* The other side only hears the keys of a call that was answered */
+            View.Ringing = !!(Flags & 256) && View.InCall && !View.Tones;
             View.Keyboard = Flags & 32 ? View.Height * 6 / 10 : PHONE_NO_KEYBOARD;
             /* The smallest window has no room next to a keyboard */
             if ((Flags & 32) && View.Keyboard - View.Caption < MulDiv(ROOM_LEAST, View.Dpi, 96) + MulDiv(80, View.Dpi, 96))
@@ -150,11 +152,23 @@ int main(void)
             }
             if (View.InCall && View.Calls && (View.Detail || Places.Wide))
             {
-                HOST_CHECK(!Empty(&Places.End) && !Empty(&Places.Answer) && Empty(&Places.CallBar));
+                const RECT *Left = View.Ringing ? &Places.Answer : &Places.Call;
+                int Gap = MulDiv(8, View.Dpi, 96), Difference = (Places.End.right - Places.End.left) - (Left->right - Left->left);
+
+                HOST_CHECK(!Empty(&Places.End) && !Empty(Left) && Empty(&Places.CallBar));
+                HOST_CHECK(Empty(&Places.Answer) == !View.Ringing && Empty(&Places.Call) == View.Ringing && Empty(&Places.Mute) == View.Ringing);
                 /* Next to each other, of the same size */
-                HOST_CHECK(Places.End.top == Places.Answer.top && Places.End.bottom == Places.Answer.bottom);
-                HOST_CHECK(Places.End.left - Places.Answer.right == MulDiv(8, View.Dpi, 96) || Places.End.left - Places.Answer.right == MulDiv(8, View.Dpi, 96) + 1);
-                HOST_CHECK(Places.End.right - Places.End.left == Places.Answer.right - Places.Answer.left);
+                HOST_CHECK(Places.End.top == Left->top && Places.End.bottom == Left->bottom);
+                HOST_CHECK(Places.End.left - Left->right == Gap || Places.End.left - Left->right == Gap + 1);
+                HOST_CHECK(Difference >= -1 && Difference <= 1);
+                if (!View.Ringing)
+                {
+                    HOST_CHECK(Places.Mute.top == Left->top && Places.Mute.bottom == Left->bottom && Left->left - Places.Mute.right == Gap);
+                    /* Room for the name */
+                    HOST_CHECK(Places.Mute.right - Places.Mute.left >= MulDiv(80, View.Dpi, 96));
+                }
+                if (!Empty(&Places.Keys[0]))
+                    HOST_CHECK(Places.Mute.right == Places.Keys[0].right && Left->left == Places.Keys[1].left && Places.End.left == Places.Keys[2].left);
             }
             else if (View.InCall)
                 HOST_CHECK(!Empty(&Places.CallBar));

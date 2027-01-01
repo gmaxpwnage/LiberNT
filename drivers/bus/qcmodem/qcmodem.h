@@ -230,6 +230,11 @@ VOID
 QcmCellSetReceiver(
     _Inout_ PQCM_DEVICE Device);
 
+/* Returns TRUE while there is a call */
+BOOLEAN
+QcmCellFollowCalls(
+    _Inout_ PQCM_DEVICE Device);
+
 VOID
 QcmCellHandleClients(
     _Inout_ PQCM_DEVICE Device);

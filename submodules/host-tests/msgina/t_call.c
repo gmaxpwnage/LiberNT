@@ -17,7 +17,7 @@
 #define TRACE(...) ((void)0)
 #define ERR(...) ((void)0)
 
-static struct { DWORD Error, Number, Call, State, Seconds; PCWSTR Text; } Service;
+static struct { DWORD Error, Number, Call, State, Seconds, Muted; PCWSTR Text; } Service;
 static struct { ULONG Kind, Call, Count; DWORD Error; } Asked;
 static struct { HWND Window; UINT Message; WPARAM Failed; ULONG Count; } Posted;
 static LPTHREAD_START_ROUTINE Started;
@@ -40,7 +40,7 @@ static DWORD PhoneSvcWait(HANDLE Binding, DWORD Seen, DWORD Milliseconds, DWORD 
     return Service.Error;
 }
 
-static DWORD PhoneSvcGetCall(HANDLE Binding, DWORD *Call, DWORD *State, DWORD *Seconds, DWORD Length, WCHAR *Number)
+static DWORD PhoneSvcGetCall(HANDLE Binding, DWORD *Call, DWORD *State, DWORD *Seconds, DWORD *Muted, DWORD Length, WCHAR *Number)
 {
     (void)Binding;
     HOST_CHECK(Length == 41);
@@ -49,6 +49,7 @@ static DWORD PhoneSvcGetCall(HANDLE Binding, DWORD *Call, DWORD *State, DWORD *S
     *Call = Service.Call;
     *State = Service.State;
     *Seconds = Service.Seconds;
+    *Muted = Service.Muted;
     wcscpy(Number, Service.Text);
     return 0;
 }
@@ -172,6 +173,11 @@ int main(void)
     State = Read(CELLRADIO_CALL_ACTIVE);
     HOST_CHECK(State.Present && !State.Ringing && State.Answered && State.Seconds == 65 && State.Ticks == 5000);
     HOST_CHECK(Read(CELLRADIO_CALL_HELD).Answered);
+    HOST_CHECK(!State.Muted);
+    Service.Muted = 1;
+    HOST_CHECK(Read(CELLRADIO_CALL_ACTIVE).Muted);
+    HOST_CHECK(!Read(CELLRADIO_CALL_NONE).Muted);
+    Service.Muted = 0;
     State = Read(CELLRADIO_CALL_ALERTING);
     HOST_CHECK(State.Present && !State.Ringing && !State.Answered);
     HOST_CHECK(!Read(CELLRADIO_CALL_NONE).Present);
@@ -183,6 +189,10 @@ int main(void)
     HOST_CHECK(Asked.Count == 1 && Asked.Kind == CellRadioAnswer && Asked.Call == 3 && !Posted.Count);
     CallEnd(255);
     HOST_CHECK(Asked.Count == 2 && Asked.Kind == CellRadioEnd && Asked.Call == 255 && !Posted.Count);
+    CallMute(TRUE);
+    HOST_CHECK(Asked.Count == 3 && Asked.Kind == CellRadioMute && Asked.Call == 1 && !Posted.Count);
+    CallMute(FALSE);
+    HOST_CHECK(Asked.Count == 4 && Asked.Kind == CellRadioMute && !Asked.Call && !Posted.Count);
     Asked.Error = ERROR_BUSY;
     CallAnswer(3);
     HOST_CHECK(!Posted.Count);

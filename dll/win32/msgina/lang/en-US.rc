@@ -68,4 +68,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Calling"
     IDS_LOGONUI_CALL_UNKNOWN "Unknown number"
     IDS_LOGONUI_CALL_FAILED "That didn't work. Try again."
+    IDS_LOGONUI_CALL_MUTE "Mute"
+    IDS_LOGONUI_CALL_UNMUTE "Unmute"
 END

@@ -89,10 +89,10 @@ ReadCall(
     _In_ RPC_BINDING_HANDLE Binding,
     _Out_ PCALL_STATE Call)
 {
-    DWORD Error, State = CELLRADIO_CALL_NONE;
+    DWORD Error, State = CELLRADIO_CALL_NONE, Muted = 0;
 
     ZeroMemory(Call, sizeof(*Call));
-    PHONE_CALL(Error, PhoneSvcGetCall(Binding, &Call->Id, &State, &Call->Seconds, _countof(Call->Number), Call->Number));
+    PHONE_CALL(Error, PhoneSvcGetCall(Binding, &Call->Id, &State, &Call->Seconds, &Muted, _countof(Call->Number), Call->Number));
     if (Error == ERROR_NOT_FOUND)
     {
         ZeroMemory(Call, sizeof(*Call));
@@ -105,6 +105,7 @@ ReadCall(
     Call->Present = TRUE;
     Call->Ringing = State == CELLRADIO_CALL_INCOMING || State == CELLRADIO_CALL_WAITING;
     Call->Answered = State == CELLRADIO_CALL_ACTIVE || State == CELLRADIO_CALL_HELD;
+    Call->Muted = Muted != 0;
     return ERROR_SUCCESS;
 }
 
@@ -236,7 +237,7 @@ Request(
     _In_ ULONG Kind,
     _In_ DWORD Id)
 {
-    C_ASSERT(CellRadioSendTones < 1 << KIND_BITS);
+    C_ASSERT(CellRadioMute < 1 << KIND_BITS);
     /* The modem's numbers of calls are bytes */
     ASSERT(Id <= MAXUCHAR);
     if (!QueueUserWorkItem(RequestWork, (PVOID)(((ULONG_PTR)Id << KIND_BITS) | Kind), WT_EXECUTELONGFUNCTION))
@@ -255,4 +256,11 @@ CallEnd(
     _In_ DWORD Id)
 {
     Request(CellRadioEnd, Id);
+}
+
+VOID
+CallMute(
+    _In_ BOOL Muted)
+{
+    Request(CellRadioMute, Muted != FALSE);
 }

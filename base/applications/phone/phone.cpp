@@ -70,7 +70,8 @@ enum
     ID_TO,
     ID_DELETE,
     ID_KEY_FIRST,
-    ID_CALL = ID_KEY_FIRST + PHONE_KEY_COUNT,
+    ID_MUTE = ID_KEY_FIRST + PHONE_KEY_COUNT,
+    ID_CALL,
     ID_ANSWER,
     ID_END,
     ID_THREAD,
@@ -167,6 +168,8 @@ static HANG_UP HangUp;
 
 /* The requests that the modem works on, 0 = none */
 static ULONG Requests[CELLRADIO_REQUEST_CLASSES];
+/* What the button shows */
+static BOOL Muted;
 /* The message that is being sent is the first */
 static OUTGOING *Outgoing;
 static ULONG SendPart, SendCount;
@@ -756,6 +759,12 @@ CheckRequests(VOID)
             MessageBeep(MB_ICONWARNING);
         SendTones();
     }
+    if (Requests[CELLRADIO_CLASS_SOUND] && Status.RequestDone[CELLRADIO_CLASS_SOUND] == Requests[CELLRADIO_CLASS_SOUND])
+    {
+        Requests[CELLRADIO_CLASS_SOUND] = 0;
+        if (Status.RequestError[CELLRADIO_CLASS_SOUND])
+            MessageBeep(MB_ICONWARNING);
+    }
     if (CallDone)
         Requests[CELLRADIO_CLASS_CALLS] = 0;
     if (SendDone)
@@ -918,6 +927,18 @@ EndAllCalls(VOID)
     EndCalls();
 }
 
+/* The button only changes once the radio has done it */
+static
+VOID
+UpdateMute(VOID)
+{
+    if (!Muted == !Status.Muted)
+        return;
+    Muted = Status.Muted != 0;
+    SetWindowTextW(CONTROL(ID_MUTE), Text(Muted ? IDS_UNMUTE : IDS_MUTE));
+    InvalidateRect(CONTROL(ID_MUTE), NULL, FALSE);
+}
+
 /* The upper edge of the on-screen keyboard, if it covers a part of the window */
 static
 LONG
@@ -947,6 +968,7 @@ EnableControls(VOID)
         { ID_CALL, Free && !Call.State },
         { ID_TITLE_ACTION, Free && !Call.State },
         { ID_ANSWER, Free && IsRinging() },
+        { ID_MUTE, Call.State && Call.State != CELLRADIO_CALL_DISCONNECTING },
         { ID_END, Call.State && Call.State != CELLRADIO_CALL_DISCONNECTING },
         { ID_SEND, Status.MessagesReady && !Outgoing },
     };
@@ -999,6 +1021,7 @@ Poll(VOID)
     if (Radio != INVALID_HANDLE_VALUE)
         TakeItems();
     UpdateCall();
+    UpdateMute();
     EnableControls();
     /* Its message box handles other messages meanwhile */
     CheckRequests();
@@ -1616,6 +1639,7 @@ Refresh(VOID)
     View.Conversation = Selected[0] != UNICODE_NULL;
     View.State = SendState[0] != UNICODE_NULL;
     View.InCall = Call.State != CELLRADIO_CALL_NONE;
+    View.Ringing = IsRinging() != FALSE;
     View.Tones = Call.State == CELLRADIO_CALL_ACTIVE;
     PhoneArrange(&View, &Places);
 
@@ -1636,12 +1660,9 @@ Refresh(VOID)
     Place(ID_DELETE, Places.Delete);
     for (Index = 0; Index < PHONE_KEY_COUNT; ++Index)
         Place(ID_KEY_FIRST + Index, Places.Keys[Index]);
-    /* During a call the button that ends it is next to the one that started it */
-    Place(ID_CALL, View.InCall && !IsRinging() ? Places.Answer : Places.Call);
-    if (IsRinging())
-        Place(ID_ANSWER, Places.Answer);
-    else
-        ShowWindow(CONTROL(ID_ANSWER), SW_HIDE);
+    Place(ID_CALL, Places.Call);
+    Place(ID_ANSWER, Places.Answer);
+    Place(ID_MUTE, Places.Mute);
     Place(ID_END, Places.End);
     Place(ID_THREAD, Places.Thread);
     Place(ID_TEXT, Places.Text);
@@ -1707,7 +1728,8 @@ PaintButton(
             Ink = Style.IsHighContrast() ? c.AccentText : RGB(255, 255, 255);
             Colored = TRUE;
         }
-        else if (Item->CtlID == ID_CALL || Item->CtlID == ID_SEND || Item->CtlID == ID_RETURN || (Item->CtlID == ID_LIST_ACTION && !ShowCalls))
+        else if (Item->CtlID == ID_CALL || Item->CtlID == ID_SEND || Item->CtlID == ID_RETURN || (Item->CtlID == ID_LIST_ACTION && !ShowCalls) ||
+                 (Item->CtlID == ID_MUTE && Muted))
         {
             Fill = c.Accent;
             Ink = c.AccentText;
@@ -1892,6 +1914,7 @@ CreateControls(VOID)
         { ID_DELETE, IDS_DELETE, 0 },
         { ID_CALL, IDS_CALL, 0 },
         { ID_ANSWER, IDS_ANSWER, 0 },
+        { ID_MUTE, IDS_MUTE, 0 },
         { ID_END, IDS_END, 0 },
         { ID_THREAD, 0, 0 },
         { ID_TEXT, 0, ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN },
@@ -2053,6 +2076,12 @@ Command(
             if (IsRinging())
                 Requests[CELLRADIO_CLASS_CALLS] = PhoneAnswer(Radio, Call.Id);
             Poll();
+            break;
+
+        case ID_MUTE:
+            Requests[CELLRADIO_CLASS_SOUND] = PhoneMute(Radio, !Muted);
+            if (!Requests[CELLRADIO_CLASS_SOUND])
+                MessageBeep(MB_ICONWARNING);
             break;
 
         case ID_END:

@@ -79,4 +79,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Wird angerufen"
     IDS_LOGONUI_CALL_UNKNOWN "Unbekannte Nummer"
     IDS_LOGONUI_CALL_FAILED "Das hat nicht funktioniert. Versuchen Sie es noch einmal."
+    IDS_LOGONUI_CALL_MUTE "Stummschalten"
+    IDS_LOGONUI_CALL_UNMUTE "Stumm aufheben"
 END

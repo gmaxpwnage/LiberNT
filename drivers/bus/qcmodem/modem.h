@@ -135,6 +135,8 @@ typedef struct _QCM_SOUND
     /* Earpiece and microphone, then the loudspeaker */
     BOOLEAN Ready;
     BOOLEAN SpeakerReady;
+    /* The other side of the call does not hear the microphone */
+    BOOLEAN Muted;
 } QCM_SOUND, *PQCM_SOUND;
 
 /* Memory that changes its owner. Mapped uncached. */
@@ -1096,6 +1098,12 @@ VOID
 QcmSoundSwitch(
     _Inout_ PQCM_LINK Link,
     _In_ BOOLEAN On);
+
+/* Also before the call has sound */
+NTSTATUS
+QcmSoundMute(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN Muted);
 
 /* The clock of the port must run */
 VOID

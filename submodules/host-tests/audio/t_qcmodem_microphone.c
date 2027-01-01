@@ -13,7 +13,7 @@
 static QCM_LINK *Link;
 static UCHAR Power[256], AudioPins[QCM_AUDIO_PINS_SPAN];
 static ULONG Now, SupplyOnAt;
-static BOOLEAN Supplied;
+static BOOLEAN Supplied, Deaf;
 static struct { UCHAR Chip; ULONG Register, Value; } Chips[CHIP_REGISTERS];
 static ULONG ChipCount;
 
@@ -78,6 +78,9 @@ NTSTATUS QcmChipRead(PUCHAR Bus, UCHAR Chip, ULONG Register, PULONG Value)
 NTSTATUS QcmChipWrite(PUCHAR Bus, UCHAR Chip, ULONG Register, ULONG Value)
 {
     (void)Bus;
+    /* Without its clock the converter answers, but keeps the old value */
+    if (Deaf && Chip == QCM_CHIP_MICROPHONE)
+        return STATUS_SUCCESS;
     *ChipRegister(Chip, Register) = Value;
     if (Chip == QCM_CHIP_MICROPHONE && Register == QCM_MIC_VOLUME && !(Value & (1UL << 7)))
     {
@@ -86,6 +89,44 @@ NTSTATUS QcmChipWrite(PUCHAR Bus, UCHAR Chip, ULONG Register, ULONG Value)
         HOST_CHECK(Now - SupplyOnAt >= 80);
     }
     return STATUS_SUCCESS;
+}
+
+static BOOLEAN IsHeard(void)
+{
+    return Supplied && !(*ChipRegister(QCM_CHIP_MICROPHONE, QCM_MIC_VOLUME) & (1UL << 7));
+}
+
+/* As QcmAudioPoll does it */
+static VOID Switch(BOOLEAN On)
+{
+    Link->Audio.Step = On ? QcmAudioRunning : QcmAudioIdle;
+    QcmSoundSwitch(Link, On);
+}
+
+static VOID CheckMute(void)
+{
+    /* During the call */
+    Switch(TRUE);
+    HOST_CHECK(IsHeard());
+    HOST_CHECK(QcmSoundMute(Link, TRUE) == STATUS_SUCCESS && Link->Sound.Muted && !IsHeard());
+    HOST_CHECK(QcmSoundMute(Link, FALSE) == STATUS_SUCCESS && !Link->Sound.Muted && IsHeard());
+
+    /* Nobody is told that the microphone is off while it is on */
+    Deaf = TRUE;
+    HOST_CHECK(!NT_SUCCESS(QcmSoundMute(Link, TRUE)) && !Link->Sound.Muted && IsHeard());
+    Deaf = FALSE;
+    Switch(FALSE);
+
+    /* Before the call has sound. The supply is off, which the model would notice. */
+    HOST_CHECK(QcmSoundMute(Link, TRUE) == STATUS_SUCCESS && QcmSoundMute(Link, FALSE) == STATUS_SUCCESS);
+    HOST_CHECK(QcmSoundMute(Link, TRUE) == STATUS_SUCCESS);
+    Switch(TRUE);
+    HOST_CHECK(Supplied && !IsHeard());
+    HOST_CHECK(QcmSoundMute(Link, FALSE) == STATUS_SUCCESS && IsHeard());
+    Switch(FALSE);
+
+    Link->Sound.Ready = FALSE;
+    HOST_CHECK(QcmSoundMute(Link, TRUE) == STATUS_DEVICE_NOT_READY && !Link->Sound.Muted);
 }
 
 int main(void)
@@ -115,6 +156,7 @@ int main(void)
         HOST_CHECK(Power[0x46] == 0x01 && !(Power[0x40] & 0x80));
         Now += 1000;
     }
+    CheckMute();
     free(Link);
     return HOST_CHECK_DONE();
 }

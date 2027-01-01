@@ -25,6 +25,7 @@ typedef struct _PHONE_VIEW
     BOOLEAN Conversation;
     BOOLEAN State;                      /* There is something to say about the message */
     BOOLEAN InCall;
+    BOOLEAN Ringing;                    /* The call waits for an answer */
     BOOLEAN Tones;                      /* The other side of the call can hear the keys */
 } PHONE_VIEW, *PPHONE_VIEW;
 
@@ -56,6 +57,7 @@ typedef struct _PHONE_PLACES
     RECT CallState;
     RECT Tones;                         /* The keys pressed during the call */
     RECT Answer;
+    RECT Mute;
     RECT End;
 } PHONE_PLACES, *PPHONE_PLACES;
 

@@ -68,4 +68,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Hívás"
     IDS_LOGONUI_CALL_UNKNOWN "Ismeretlen szám"
     IDS_LOGONUI_CALL_FAILED "Nem sikerült. Próbálja újra."
+    IDS_LOGONUI_CALL_MUTE "Némítás"
+    IDS_LOGONUI_CALL_UNMUTE "Némítás feloldása"
 END

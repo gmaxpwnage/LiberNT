@@ -68,6 +68,8 @@ int main(void)
     HOST_CHECK(Say(CELLRADIO_SIM_READY, CELLRADIO_SEARCHING) == IDS_SEARCHING);
     HOST_CHECK(PhoneSendTones(NULL, 3, L"1*0#") == 7);
     HOST_CHECK(Asked.Kind == CellRadioSendTones && Asked.Call == 3 && !strcmp(Asked.Number, "1*0#"));
+    HOST_CHECK(PhoneMute(NULL, TRUE) == 7 && Asked.Kind == CellRadioMute && Asked.Call);
+    HOST_CHECK(PhoneMute(NULL, FALSE) == 7 && Asked.Kind == CellRadioMute && !Asked.Call);
     HOST_CHECK(PhoneDial(NULL, L"+1 (555) 010-1234") == 7 && Asked.Kind == CellRadioDial && !strcmp(Asked.Number, "+15550101234"));
     HOST_CHECK(!PhoneDial(NULL, L"BANK") && !PhoneDial(NULL, L""));
     return HOST_CHECK_DONE();

@@ -250,6 +250,48 @@ QcmCellPacket(
         Device->NetworkPacket(Device->NetworkContext, Packet, Length);
 }
 
+/* Returns TRUE while there is a call. After the last one the microphone is no longer muted. */
+BOOLEAN
+QcmCellFollowCalls(
+    _Inout_ PQCM_DEVICE Device)
+{
+    PCELLRADIO_STATUS Status = &Device->Link.Cell.Status;
+    ULONG Index;
+
+    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
+    {
+        if (Status->Calls[Index].State)
+            return TRUE;
+    }
+    if (Status->Muted)
+    {
+        ASSERT(Device->Audio);
+        Device->Audio->Sound.Muted = FALSE;
+        Status->Muted = FALSE;
+        QcmCellChanged(&Device->Link);
+    }
+    return FALSE;
+}
+
+static
+NTSTATUS
+QcmCellMute(
+    _Inout_ PQCM_DEVICE Device,
+    _In_ BOOLEAN Muted)
+{
+    NTSTATUS Status;
+
+    if (!Device->Audio || !QcmCellFollowCalls(Device))
+        return STATUS_DEVICE_NOT_READY;
+    Status = QcmSoundMute(Device->Audio, Muted);
+    if (!NT_SUCCESS(Status))
+        return Status;
+    Device->Link.Cell.Status.Muted = Muted;
+    QcmCellChanged(&Device->Link);
+    QcmCellRequestDone(&Device->Link, CELLRADIO_CLASS_SOUND, 0);
+    return STATUS_SUCCESS;
+}
+
 static
 VOID
 QcmCellRunRequest(
@@ -297,6 +339,10 @@ QcmCellRunRequest(
 
             case CellRadioSendTones:
                 Status = QcmCellSendTones(&Device->Link, (UCHAR)Request.Call, Request.Number);
+                break;
+
+            case CellRadioMute:
+                Status = QcmCellMute(Device, Request.Call != 0);
                 break;
         }
     }
@@ -392,10 +438,11 @@ QcmCellTakeRequest(
     KIRQL Irql;
 
     *Number = 0;
-    if (Request->Kind > CellRadioSendTones || Request->Number[CELLRADIO_NUMBER_LENGTH] || Request->Call > MAXUCHAR)
+    if (Request->Kind > CellRadioMute || Request->Number[CELLRADIO_NUMBER_LENGTH] || Request->Call > MAXUCHAR)
         return STATUS_INVALID_PARAMETER;
     Slot = &Device->CellRequests[Request->Kind == CellRadioSendMessage ? CELLRADIO_CLASS_MESSAGES :
-                                 Request->Kind == CellRadioSendTones ? CELLRADIO_CLASS_TONES : CELLRADIO_CLASS_CALLS];
+                                 Request->Kind == CellRadioSendTones ? CELLRADIO_CLASS_TONES :
+                                 Request->Kind == CellRadioMute ? CELLRADIO_CLASS_SOUND : CELLRADIO_CLASS_CALLS];
     if (Device->Failed || (Request->Kind == CellRadioDial && !Device->AudioReady))
         return STATUS_DEVICE_NOT_READY;
     KeAcquireSpinLock(&Device->CellLock, &Irql);

@@ -63,6 +63,12 @@ PhoneSendTones(
     _In_ ULONG Call,
     _In_z_ PCWSTR Keys);
 
+/* Turns the microphone off or on, until the call ends */
+ULONG
+PhoneMute(
+    _In_ HANDLE Radio,
+    _In_ BOOL Muted);
+
 /* The first message or ended call behind the one with the number After, as a line of the history. Returns FALSE if there is none. */
 BOOL
 PhoneGetItem(

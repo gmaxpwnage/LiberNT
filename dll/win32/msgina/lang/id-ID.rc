@@ -68,4 +68,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Memanggil"
     IDS_LOGONUI_CALL_UNKNOWN "Nomor tidak dikenal"
     IDS_LOGONUI_CALL_FAILED "Tidak berhasil. Coba lagi."
+    IDS_LOGONUI_CALL_MUTE "Bisukan"
+    IDS_LOGONUI_CALL_UNMUTE "Bunyikan"
 END

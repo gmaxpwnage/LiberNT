@@ -72,4 +72,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Po telefonohet"
     IDS_LOGONUI_CALL_UNKNOWN "Numër i panjohur"
     IDS_LOGONUI_CALL_FAILED "Nuk funksionoi. Provoni përsëri."
+    IDS_LOGONUI_CALL_MUTE "Hiq zërin"
+    IDS_LOGONUI_CALL_UNMUTE "Kthe zërin"
 END

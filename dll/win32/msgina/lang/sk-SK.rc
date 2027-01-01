@@ -76,4 +76,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Vytáča sa"
     IDS_LOGONUI_CALL_UNKNOWN "Neznáme číslo"
     IDS_LOGONUI_CALL_FAILED "Nepodarilo sa to. Skúste to znova."
+    IDS_LOGONUI_CALL_MUTE "Stlmiť"
+    IDS_LOGONUI_CALL_UNMUTE "Zrušiť stlmenie"
 END

@@ -46,6 +46,8 @@ extern "C" {
 #define LOGONUI_CALL_ANSWER_HOT RGB(24, 143, 24)
 #define LOGONUI_CALL_END        RGB(196, 43, 28)
 #define LOGONUI_CALL_END_HOT    RGB(214, 58, 48)
+#define LOGONUI_CALL_MUTE       RGB(76, 76, 76)
+#define LOGONUI_CALL_MUTE_HOT   RGB(92, 92, 92)
 #define LOGONUI_CUE_PROP        L"LiberNTLogonCue"
 #define LOGONUI_COVER_CLASS     L"LiberNTLogonCover"
 #define LOGONUI_OSK_CLASS       L"OSKMainWindow"
@@ -93,6 +95,7 @@ enum Hit
     HitCallCard,
     HitCallAnswer,
     HitCallEnd,
+    HitCallMute,
     HitUser = 100,
     HitOption = 200
 };
@@ -1404,6 +1407,12 @@ public:
         return Call.Present && !Dismissed && (Current == Page::Lock || Current == Page::SignIn);
     }
 
+    /* It is where "Answer" was, so that a second touch of that one must not reach it */
+    BOOL MuteShown() const
+    {
+        return !Call.Ringing && (!Call.Answered || CallLength());
+    }
+
     void CallChanged()
     {
         CALL_STATE Before = Call;
@@ -1987,6 +1996,10 @@ public:
         {
             CallEnd(Call.Id);
         }
+        else if (Target == HitCallMute)
+        {
+            CallMute(!Call.Muted);
+        }
         else if (Target == HitCallCard)
         {
             return;
@@ -2096,6 +2109,8 @@ public:
         {
             if (Call.Ringing && PtInRect(&CallYes, Point))
                 return HitCallAnswer;
+            if (MuteShown() && PtInRect(&CallYes, Point))
+                return HitCallMute;
             if (PtInRect(&CallNo, Point))
                 return HitCallEnd;
             if (PtInRect(&CallCard, Point))
@@ -2292,6 +2307,10 @@ public:
         if (Call.Ringing)
             DrawCallButton(Graphics, Dc, CallYes, IDS_LOGONUI_CALL_ANSWER,
                            Hover == HitCallAnswer ? LOGONUI_CALL_ANSWER_HOT : LOGONUI_CALL_ANSWER);
+        else if (MuteShown())
+            DrawCallButton(Graphics, Dc, CallYes, Call.Muted ? IDS_LOGONUI_CALL_UNMUTE : IDS_LOGONUI_CALL_MUTE,
+                           Call.Muted ? (Hover == HitCallMute ? LOGONUI_ACCENT_HOT : LOGONUI_ACCENT)
+                                      : (Hover == HitCallMute ? LOGONUI_CALL_MUTE_HOT : LOGONUI_CALL_MUTE));
         DrawCallButton(Graphics, Dc, CallNo, Call.Ringing ? IDS_LOGONUI_CALL_DECLINE : IDS_LOGONUI_CALL_END,
                        Hover == HitCallEnd ? LOGONUI_CALL_END_HOT : LOGONUI_CALL_END);
     }
@@ -2859,7 +2878,7 @@ LogonUiDialogProc(HWND Dialog, UINT Message, WPARAM wParam, LPARAM lParam)
 
             Screen->Pressed = HitNone;
             /* A card can appear or change under the finger */
-            if ((Target == HitCallAnswer || Target == HitCallEnd) && Target != Pressed)
+            if ((Target == HitCallAnswer || Target == HitCallEnd || Target == HitCallMute) && Target != Pressed)
                 return TRUE;
             if (Target != HitNone)
                 Screen->Activate(Target);

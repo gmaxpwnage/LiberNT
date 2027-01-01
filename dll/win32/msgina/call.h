@@ -18,6 +18,7 @@ typedef struct _CALL_STATE
     BOOL Present;
     BOOL Ringing;
     BOOL Answered;
+    BOOL Muted;
     DWORD Id;
     DWORD Seconds;                      /* Since it was answered, at the time Ticks */
     DWORD Ticks;
@@ -52,6 +53,11 @@ CallAnswer(
 VOID
 CallEnd(
     _In_ DWORD Id);
+
+/* The microphone, until the call ends */
+VOID
+CallMute(
+    _In_ BOOL Muted);
 
 #ifdef __cplusplus
 }

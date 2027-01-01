@@ -21,7 +21,8 @@ DEFINE_GUID(GUID_DEVINTERFACE_CELLRADIO, 0x002eef0a, 0xbecf, 0x4ece, 0x80, 0xe7,
 #define CELLRADIO_CLASS_CALLS          0
 #define CELLRADIO_CLASS_MESSAGES       1
 #define CELLRADIO_CLASS_TONES          2
-#define CELLRADIO_REQUEST_CLASSES      3
+#define CELLRADIO_CLASS_SOUND          3
+#define CELLRADIO_REQUEST_CLASSES      4
 
 /* The radio did not answer: the request may have been carried out */
 #define CELLRADIO_ERROR_NO_ANSWER      0xffffffff
@@ -96,6 +97,7 @@ typedef struct _CELLRADIO_STATUS
     UCHAR Roaming;
     UCHAR VoiceReady;                   /* Calls and messages over LTE */
     UCHAR MessagesReady;
+    UCHAR Muted;                        /* The other side of the call does not hear the microphone */
     CELLRADIO_ADDRESSES Data;
     CELLRADIO_CALL Calls[CELLRADIO_CALL_COUNT];
     /* The last requests the radio has answered, and their errors, 0 = success */
@@ -112,7 +114,9 @@ typedef enum _CELLRADIO_REQUEST_KIND
     CellRadioEnd,
     CellRadioSendMessage,
     /* The keys of Number, one after the other, to the other side of the call */
-    CellRadioSendTones
+    CellRadioSendTones,
+    /* Turns the microphone off, or on again if Call is zero. Without a call it is refused, and each call starts with it on. */
+    CellRadioMute
 } CELLRADIO_REQUEST_KIND;
 
 typedef struct _CELLRADIO_REQUEST

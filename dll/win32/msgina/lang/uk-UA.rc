@@ -76,4 +76,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Виклик"
     IDS_LOGONUI_CALL_UNKNOWN "Невідомий номер"
     IDS_LOGONUI_CALL_FAILED "Не вдалося. Спробуйте ще раз."
+    IDS_LOGONUI_CALL_MUTE "Вимк. мікрофон"
+    IDS_LOGONUI_CALL_UNMUTE "Увімк. мікрофон"
 END

@@ -68,4 +68,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "A chamar"
     IDS_LOGONUI_CALL_UNKNOWN "Número desconhecido"
     IDS_LOGONUI_CALL_FAILED "Não funcionou. Tente novamente."
+    IDS_LOGONUI_CALL_MUTE "Desativar som"
+    IDS_LOGONUI_CALL_UNMUTE "Ativar som"
 END

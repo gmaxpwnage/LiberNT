@@ -82,6 +82,30 @@ ArrangeMessages(
         ArrangeKeys(View, Places, Left, Right, Top + Line + Gap, (View->State ? Places->SendState.top : Places->Text.top) - Gap);
 }
 
+/* The button that ends a call is next to the one that starts it, in the columns of the keys */
+static
+VOID
+ArrangeCallButtons(
+    _In_ const PHONE_VIEW *View,
+    _Inout_ PPHONE_PLACES Places,
+    _In_ int Left,
+    _In_ int Right,
+    _In_ int Top,
+    _In_ int Bottom)
+{
+    int Gap = SCALE(GAP), Half = (Right - Left - Gap) / 2;
+
+    if (View->Ringing)
+    {
+        SetRect(&Places->Answer, Left, Top, Left + Half, Bottom);
+        SetRect(&Places->End, Right - Half, Top, Right, Bottom);
+        return;
+    }
+    SetRect(&Places->Mute, Left, Top, COLUMN(Left, Right, 1) - Gap, Bottom);
+    SetRect(&Places->Call, COLUMN(Left, Right, 1), Top, COLUMN(Left, Right, 2) - Gap, Bottom);
+    SetRect(&Places->End, COLUMN(Left, Right, 2), Top, Right, Bottom);
+}
+
 static
 VOID
 ArrangeCalls(
@@ -92,7 +116,7 @@ ArrangeCalls(
     _In_ int Top,
     _In_ int Bottom)
 {
-    int Gap = SCALE(GAP), Line = SCALE(44), Width = Right - Left, Middle;
+    int Gap = SCALE(GAP), Line = SCALE(44), Width, Middle;
 
     if (View->InCall && View->Tones)
     {
@@ -103,8 +127,7 @@ ArrangeCalls(
             SetRect(&Places->CallNumber, Left, Top, Right, Top + Line);
             SetRect(&Places->CallState, Left, Top + Line, Right, Top + Line + SCALE(24));
             SetRect(&Places->Tones, Left, Top + Line + SCALE(24), Right, Top + Line + 2 * SCALE(24));
-            SetRect(&Places->Answer, Left, Middle, Left + (Width - Gap) / 2, Middle + Line);
-            SetRect(&Places->End, Right - (Width - Gap) / 2, Middle, Right, Middle + Line);
+            ArrangeCallButtons(View, Places, Left, Right, Middle, Middle + Line);
             return;
         }
     }
@@ -117,8 +140,7 @@ ArrangeCalls(
         SetRect(&Places->CallNumber, Left, Middle - Line, Right, Middle);
         SetRect(&Places->CallState, Left, Middle, Right, Middle + SCALE(24));
         Middle = min(Middle + SCALE(24) + 3 * Gap, Bottom - Line);
-        SetRect(&Places->Answer, Left, Middle, Left + (Width - Gap) / 2, Middle + Line);
-        SetRect(&Places->End, Right - (Width - Gap) / 2, Middle, Right, Middle + Line);
+        ArrangeCallButtons(View, Places, Left, Right, Middle, Middle + Line);
         return;
     }
     SetRect(&Places->Number, Left, Top, COLUMN(Left, Right, 2) - Gap, Top + Line);

@@ -77,4 +77,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Llamando"
     IDS_LOGONUI_CALL_UNKNOWN "Número desconocido"
     IDS_LOGONUI_CALL_FAILED "No ha funcionado. Inténtalo de nuevo."
+    IDS_LOGONUI_CALL_MUTE "Silenciar"
+    IDS_LOGONUI_CALL_UNMUTE "Activar micrófono"
 END

@@ -77,4 +77,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Chiamata in corso"
     IDS_LOGONUI_CALL_UNKNOWN "Numero sconosciuto"
     IDS_LOGONUI_CALL_FAILED "Operazione non riuscita. Riprova."
+    IDS_LOGONUI_CALL_MUTE "Disattiva microfono"
+    IDS_LOGONUI_CALL_UNMUTE "Attiva microfono"
 END

@@ -183,9 +183,8 @@ QcmPollAudio(
     _In_ ULONG Milliseconds)
 {
     PQCM_LINK Link = Device->Audio;
-    BOOLEAN Call = FALSE, More;
     NTSTATUS Status;
-    ULONG Index;
+    BOOLEAN More;
 
     if (!Link)
         return FALSE;
@@ -203,10 +202,8 @@ QcmPollAudio(
         Device->AudioOpen = TRUE;
     }
     More = QcmLinkPoll(Link);
-    for (Index = 0; Index < CELLRADIO_CALL_COUNT; ++Index)
-        Call |= Device->Link.Cell.Status.Calls[Index].State != 0;
     Link->Playback.Wanted = Device->SoundOn;
-    QcmAudioPoll(Link, Call, Milliseconds);
+    QcmAudioPoll(Link, QcmCellFollowCalls(Device), Milliseconds);
     QcmPollSensors(Device, Milliseconds);
     /* What that asked for should not wait until something else happens */
     if (Link->Channels[QCM_CHANNEL_AUDIO].FirstPacket || Link->Channels[QCM_CHANNEL_ROUTER].FirstPacket ||

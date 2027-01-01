@@ -60,7 +60,7 @@ interface phonesvc
         [in] handle_t Binding,
         [in] DWORD Number);
 
-    /* The call to show to the user: one that rings before the others. Seconds have passed since it was answered. ERROR_NOT_FOUND if there is none. */
+    /* The call to show to the user: one that rings before the others. Seconds have passed since it was answered. Muted tells about the microphone. ERROR_NOT_FOUND if there is none. */
     DWORD
     __stdcall
     PhoneSvcGetCall(
@@ -68,6 +68,7 @@ interface phonesvc
         [out] DWORD *Call,
         [out] DWORD *State,
         [out] DWORD *Seconds,
+        [out] DWORD *Muted,
         [in, range(1, 256)] DWORD Length,
         [out, size_is(Length)] WCHAR *Number);
 }

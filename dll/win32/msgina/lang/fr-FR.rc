@@ -68,4 +68,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Appel en cours"
     IDS_LOGONUI_CALL_UNKNOWN "Numéro inconnu"
     IDS_LOGONUI_CALL_FAILED "Cela n'a pas fonctionné. Réessayez."
+    IDS_LOGONUI_CALL_MUTE "Couper le micro"
+    IDS_LOGONUI_CALL_UNMUTE "Activer le micro"
 END

@@ -70,4 +70,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Aranıyor"
     IDS_LOGONUI_CALL_UNKNOWN "Bilinmeyen numara"
     IDS_LOGONUI_CALL_FAILED "İşe yaramadı. Yeniden deneyin."
+    IDS_LOGONUI_CALL_MUTE "Sessize al"
+    IDS_LOGONUI_CALL_UNMUTE "Sesi aç"
 END

@@ -79,4 +79,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Łączenie"
     IDS_LOGONUI_CALL_UNKNOWN "Nieznany numer"
     IDS_LOGONUI_CALL_FAILED "Nie udało się. Spróbuj ponownie."
+    IDS_LOGONUI_CALL_MUTE "Wycisz"
+    IDS_LOGONUI_CALL_UNMUTE "Wyłącz wyciszenie"
 END

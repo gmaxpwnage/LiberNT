@@ -147,14 +147,15 @@ PhoneSvcGetCall(
     DWORD *Call,
     DWORD *State,
     DWORD *Seconds,
+    DWORD *Muted,
     DWORD Length,
     WCHAR *Number)
 {
     DWORD Error = CheckCaller(Binding);
 
-    *Call = *State = *Seconds = 0;
+    *Call = *State = *Seconds = *Muted = 0;
     ZeroMemory(Number, Length * sizeof(WCHAR));
-    return Error ? Error : LineGetCall(Call, State, Seconds, Length, Number);
+    return Error ? Error : LineGetCall(Call, State, Seconds, Muted, Length, Number);
 }
 
 RPC_STATUS

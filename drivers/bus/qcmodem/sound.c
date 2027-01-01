@@ -68,7 +68,8 @@
 #define QCM_MIC_POWER               QCM_MIC_REGISTER(0x2008)
 #define QCM_MIC_VOLUME              QCM_MIC_REGISTER(0x2190)
 #define QCM_MIC_VOLUME_ON           (0x00020401 | (43 << 1))
-#define QCM_MIC_VOLUME_MUTED        (QCM_MIC_VOLUME_ON | (1UL << 7))
+#define QCM_MIC_MUTE                (1UL << 7)
+#define QCM_MIC_VOLUME_MUTED        (QCM_MIC_VOLUME_ON | QCM_MIC_MUTE)
 #define QCM_MIC_CLOCKS              QCM_MIC_REGISTER(0x2104)
 #define QCM_MIC_CLOCKS_IDLE         0x38020442
 #define QCM_MIC_CLOCKS_ON           (QCM_MIC_CLOCKS_IDLE | (1UL << 23))
@@ -498,6 +499,43 @@ QcmAmpOff(
     QcmChipChange(Bus, Chip, QCM_AMP_PORT_ENABLE, QCM_AMP_PORT_RECEIVE, 0);
 }
 
+/* The converter must have its clock */
+static
+NTSTATUS
+QcmMicrophoneMute(
+    _In_ PUCHAR Bus,
+    _In_ BOOLEAN Muted)
+{
+    ULONG Value;
+    NTSTATUS Status;
+
+    Status = QcmChipWrite(Bus, QCM_CHIP_MICROPHONE, QCM_MIC_VOLUME, Muted ? QCM_MIC_VOLUME_MUTED : QCM_MIC_VOLUME_ON);
+    /* Nobody may believe that they are not heard when they are */
+    if (NT_SUCCESS(Status))
+        Status = QcmChipRead(Bus, QCM_CHIP_MICROPHONE, QCM_MIC_VOLUME, &Value);
+    if (NT_SUCCESS(Status) && !(Value & QCM_MIC_MUTE) != !Muted)
+        Status = STATUS_IO_DEVICE_ERROR;
+    return Status;
+}
+
+NTSTATUS
+QcmSoundMute(
+    _Inout_ PQCM_LINK Link,
+    _In_ BOOLEAN Muted)
+{
+    NTSTATUS Status = STATUS_SUCCESS;
+
+    if (!Link->Sound.Ready)
+        return STATUS_DEVICE_NOT_READY;
+    /* Before that, the switch follows it */
+    if (Link->Audio.Step == QcmAudioRunning)
+        Status = QcmMicrophoneMute(Link->Sound.Bus, Muted);
+    if (NT_SUCCESS(Status))
+        Link->Sound.Muted = Muted;
+    DPRINT1("qcmodem: microphone %s: 0x%08lx\n", Muted ? "muted" : "on", Status);
+    return Status;
+}
+
 /* The clocks of both ports must run */
 VOID
 QcmSoundSwitch(
@@ -522,7 +560,7 @@ QcmSoundSwitch(
         /* This also gives the converter its clock, without which the volume register takes no value */
         QcmSleep(QCM_MIC_SETTLE_MILLISECONDS);
         if (NT_SUCCESS(Status))
-            Status = QcmChipWrite(Bus, QCM_CHIP_MICROPHONE, QCM_MIC_VOLUME, QCM_MIC_VOLUME_ON);
+            Status = QcmMicrophoneMute(Bus, Link->Sound.Muted);
     }
     else
     {

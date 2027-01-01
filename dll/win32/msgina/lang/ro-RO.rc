@@ -77,4 +77,6 @@ BEGIN
     IDS_LOGONUI_CALL_DIALING "Se apelează"
     IDS_LOGONUI_CALL_UNKNOWN "Număr necunoscut"
     IDS_LOGONUI_CALL_FAILED "Nu a funcționat. Încercați din nou."
+    IDS_LOGONUI_CALL_MUTE "Dezactivați sunetul"
+    IDS_LOGONUI_CALL_UNMUTE "Activați sunetul"
 END

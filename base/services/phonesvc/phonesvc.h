@@ -87,5 +87,6 @@ LineGetCall(
     _Out_ PDWORD Call,
     _Out_ PDWORD State,
     _Out_ PDWORD Seconds,
+    _Out_ PDWORD Muted,
     _In_ DWORD Length,
     _Out_writes_z_(Length) PWSTR Number);

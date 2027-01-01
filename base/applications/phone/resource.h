@@ -54,3 +54,5 @@
 #define IDS_MISSED_CALL             154
 #define IDS_REPLY                   155
 #define IDS_MARK_READ               156
+#define IDS_MUTE                    157
+#define IDS_UNMUTE                  158

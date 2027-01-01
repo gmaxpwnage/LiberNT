@@ -14,10 +14,12 @@ What the driver of a cellular radio offers so that the Phone Service and the Pho
 |---|---|
 | `IOCTL_CELLRADIO_GET_STATUS` | Network, SIM card and calls at this moment |
 | `IOCTL_CELLRADIO_WAIT` | Ends when the state is another than the one the caller has seen |
-| `IOCTL_CELLRADIO_REQUEST` | Dials, answers, ends, sends a message or tones. One request of each class at a time |
+| `IOCTL_CELLRADIO_REQUEST` | Dials, answers, ends, sends a message or tones, mutes the microphone. One request of each class at a time |
 | `IOCTL_CELLRADIO_READ_MESSAGE` | Takes the oldest message that arrived |
 
 The driver holds received messages only until they are read. The service keeps them until a program has taken them.
+
+The driver mutes the microphone itself and tells in `Muted` whether the other side hears it. It must only report what the hardware has done. When no call is left, it turns the microphone on again.
 
 A structure with another size is refused, so a driver and the service must come from the same version of the header.
 

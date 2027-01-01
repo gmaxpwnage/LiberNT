@@ -220,6 +220,16 @@ PhoneSendTones(
     return PhoneRequest(Radio, &Request);
 }
 
+ULONG
+PhoneMute(
+    _In_ HANDLE Radio,
+    _In_ BOOL Muted)
+{
+    CELLRADIO_REQUEST Request = { CellRadioMute, Muted != FALSE };
+
+    return PhoneRequest(Radio, &Request);
+}
+
 BOOL
 PhoneGetItem(
     _In_ HANDLE Radio,
